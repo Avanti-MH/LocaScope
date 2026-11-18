@@ -127,10 +127,4 @@ if [ "$GPUS" -gt 1 ] || [ "$NODES" -gt 1 ]; then
   { for f in $(ls "$LOG".r[0-9]* 2>/dev/null | sort -V); do echo "######## ${f##*/}"; cat "$f"; echo; done; } > "$LOG.ranks"
   echo "  the processes' logs: $LOG.r<rank>, together $LOG.ranks"
 fi
-# a smoke run shares its job name, so its log is written over by the next: keep a copy by job id
-case "${SLURM_JOB_NAME:-}" in
-  Smoke*) KEEP=/work/u26130998/scratch/gloret/smoke_logs; mkdir -p "$KEEP"
-          cp -p "$LOG" "$KEEP/$SLURM_JOB_NAME.$SLURM_JOB_ID"
-          [ -f "$LOG.ranks" ] && cp -p "$LOG.ranks" "$KEEP/$SLURM_JOB_NAME.$SLURM_JOB_ID.ranks" ;;
-esac
 exit $status

@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 #: Real photos (ki67_with_photo) only validate: no slide of it is trained on (DataConfig.forbidden), no setting here is chosen from
-#: them, and nothing of the training flow reads them. The validation photos: scratch/diag/coae_val_fovs.py.
+#: them, and nothing of the training flow reads them. The validation photos: scratch/diag/a1_phase/coae_val_fovs.py.
 
 FRAMES: Tuple[str, ...] = ('scan', 'input')
 SIGNALS: Tuple[str, ...] = ('localphase', 'congruency', 't_weighted')

@@ -9,9 +9,9 @@ definition) and holds the labs.
     base = frame(ref_read, geo, photo_px)                      # uint8 [photo_px, photo_px, 3]: the CPU's framing (the tests' reference)
     shot = draw_shot(lab, rng)                                 # the lab's drawn parameters, no pixel made
 
-THE SIMULATORS are scratch/diag/diag_domain_gap.py's `LabGap` / `lab_simulate` (ExpPhaseSeparation's `sim-*` queries), copied here so
+THE SIMULATORS are scratch/diag/domain_gap/diag_domain_gap.py's `LabGap` / `lab_simulate` (ExpPhaseSeparation's `sim-*` queries), copied here so
 that training does not import scratch: `bench` and `bench-real` are the FoV recipes' gaps without their codec, photometric only; `ad-chroma4` is bench-real
-with defocus 2, noise 3, chromatic shift 4, colour temperature +-0.12 (scratch/diag/pca_groups_raw.py `AD`). `probe_labs` adds
+with defocus 2, noise 3, chromatic shift 4, colour temperature +-0.12 (scratch/diag/domain_gap/pca_groups_raw.py `AD`). `probe_labs` adds
 the two sources the probe holds out (no arm trains on them).
 
 THE GEOMETRY maps a photo pixel to the reference (continuous coordinates, a pixel k covering [k, k + 1)):
@@ -34,7 +34,7 @@ from locascope.core.query_sim.augment.lens import apply_distortion
 from locascope.core.query_sim.pipeline import simulate_with_gt
 from locascope.training.CoAE.Config import DataConfig, Level
 
-#: ad-chroma4 on top of bench-real (scratch/diag/pca_groups_raw.py `AD`)
+#: ad-chroma4 on top of bench-real (scratch/diag/domain_gap/pca_groups_raw.py `AD`)
 AD_CHROMA4: str = 'defocus_radius=2|noise_sigma=3.0|chromatic_shift=4|color_temp_range=-0.12..0.12'
 
 #: RGB -> grey (ITU-R 601), the one definition: the blank rule here and the Co-figure targets (train.targets_of) both use it
