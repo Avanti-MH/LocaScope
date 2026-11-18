@@ -174,8 +174,8 @@ class HomographyPairDataset(Dataset):
         found_rungs: List[float] = []
 
         # ONE CORPUS, BY ADDRESS. A cache legitimately holds two corpora of
-        # the same slides -- stage A and stage B, on purpose -- and reading
-        # both would call their union a corpus. `corpus` is one draw, so the
+        # the same slides -- drawn with other recipes or rungs, on purpose --
+        # and reading them all would call their union a corpus. `corpus` is one draw, so the
         # union cannot be formed. It is passed by the caller, not stored on
         # `cfg`: it selects the data, it is not a property of the training
         # distribution.

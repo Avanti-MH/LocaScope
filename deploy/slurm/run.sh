@@ -57,9 +57,6 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 #     --wsi /work/u26130998/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test/Group_AT/Type_ADH/BRACS_1003691.svs \
 #           /work/u26130998/datasets/Ki67_with_photo/S1103520_G7E_110126_mrxs/S1103520,G7E,110126.mrxs
 
-# python -m locascope.core.networks.migrate_checkpoint \
-#   /work/u26130998/result/ClassifyingRoutingHead/weights/*mlp*.pt  --write
-
 # python tests/test_cache.py
 # python tests/test_tissue_mask.py
 # python tests/test_tile_sampler.py
@@ -67,7 +64,6 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 # python tests/test_patching_lib.py
 # python -m locascope.cli.build_cache.make_dataset --catalog --recipe pure legacy
 # python tests/test_store.py
-# python tests/TestSuperPathPoint/test_chain_stack.py
 # python tests/TestSuperPathPoint/test_superpathpoint.py
 # sbatch deploy/slurm/SuperPathPointJobs/TestSuperPathPoint.sh
 # # once those pass, a small real extraction (it prints the corpus key at the top of the log):

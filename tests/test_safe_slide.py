@@ -11,7 +11,7 @@ was diagnosed on.
   1. good read    — an ordinary read is untouched, no reopen, no hole recorded
   2. bad read     — subdivision recovers tissue the whole-rect blank threw away,
                     scored against min_chunk=0, the whole-rect blank
-  3. survival     — metadata and further reads still work afterwards. This is
+  3. still usable — metadata and further reads still work afterwards. This is
                     the whole point: a bare handle fails here
   4. sharing      — a second holder of the SAME object recovers too, which is
                     why LocaScopePipeline can hand one slide to every stage

@@ -10,14 +10,14 @@ reads it back after, so there is no extraction step: the positions are the
 draw's index, and the pixels are read from the slide when they are asked for
 (`Corpus.read`), the same read for every consumer. Every knob is known before a
 slide is opened, so a reader computes the address it needs instead of
-searching a root for something that looks right: stage A and stage B of the
-same slides sit side by side on purpose, and a lookup by (slide, ds) would read
-the union or pick whichever sorted first.
+searching a root for something that looks right: draws of one slide made with
+different recipes or rungs sit side by side on purpose, and a lookup by
+(slide, ds) would read the union or pick whichever sorted first.
 
-THE ONE DEFINITION OF EACH CORPUS'S KNOBS. `RECIPES` names them,
-`prepare_chain_stack` picks its three axes' corpora from them, and every reader
-addresses a corpus through `corpus_of` -- so a number written here is written
-nowhere else, and changing one moves every reader to the new draw at once.
+THE ONE DEFINITION OF EACH CORPUS'S KNOBS. `RECIPES` names them, and every
+reader addresses a corpus through `corpus_of` -- so a number written here is
+written nowhere else, and changing one moves every reader to the new draw at
+once.
 
 THE RUNGS ARE PART OF THE ADDRESS. A chain is only a chain over the rungs that
 were sampled together (`_choose_centres` runs once over all of them), so a
@@ -66,10 +66,8 @@ def pretile_spec(tile: int, factor: int = PRE_TILE_FACTOR) -> ReadSpec:
 
 
 #: The named corpora, every field written out (test_config_identity's recipe
-#: lint). `stageA` is the training corpus; the other two are F's and C's own
-#: tiles for the survival analysis (prepare_chain_stack.py). All three share RichnessConfig's floors and caps
-#: and differ in the rest. `max_tries_per_tile` is a budget of 2500 tries a
-#: rung spread over n.
+#: lint). `stageA` is the training corpus. `max_tries_per_tile` is a budget of
+#: 2500 tries a rung spread over n.
 RECIPES = {
     'stageA': SamplerConfig(
         n_per_rung=100, seed=0,
@@ -86,40 +84,7 @@ RECIPES = {
         inherit=InheritConfig(stack_kind='F', share=0.0, source_rung=None,
                               on_incomplete='drop'),
         candidates='lattice', max_tries_per_tile=25, reserve_in_region=False),
-    'stageB-fOwn': SamplerConfig(
-        n_per_rung=200, seed=0,
-        richness=RichnessConfig(
-            scorer='background', edges=(0.15, 0.30, 0.50, 0.70, 0.85, 0.95),
-            floors=(0.05, 0.15, 0.50, 0.0, 0.0, 0.0, 0.0),
-            caps=(0.15, 0.25, 0.60, 0.20, 0.20, 0.0, 0.0),
-            bucket_frame='at_inherit', floor_frame='ask'),
-        overlap=OverlapConfig(
-            step=0.5, max_overlap_ratio=0.5, overlapping_share=1.0,
-            jitter_offsets=((0.25, 1.0), (1.0, 0.25), (0.75, 1.0),
-                            (1.0, 0.75), (1.25, 1.25)),
-            jitter_cap=0.0),
-        inherit=InheritConfig(stack_kind='F', share=1.0, source_rung=16.0,
-                              on_incomplete='drop'),
-        candidates='lattice', max_tries_per_tile=12, reserve_in_region=False),
-    'stageB-cOwn': SamplerConfig(
-        n_per_rung=10, seed=0,
-        richness=RichnessConfig(
-            scorer='background', edges=(0.15, 0.30, 0.50, 0.70, 0.85, 0.95),
-            floors=(0.05, 0.15, 0.50, 0.0, 0.0, 0.0, 0.0),
-            caps=(0.15, 0.25, 0.60, 0.20, 0.20, 0.0, 0.0),
-            bucket_frame='per_rung', floor_frame='ask'),
-        overlap=OverlapConfig(
-            step=1.0, max_overlap_ratio=0.0, overlapping_share=0.0,
-            jitter_offsets=((0.25, 1.0), (1.0, 0.25), (0.75, 1.0),
-                            (1.0, 0.75), (1.25, 1.25)),
-            jitter_cap=0.0),
-        inherit=InheritConfig(stack_kind='F', share=0.0, source_rung=None,
-                              on_incomplete='drop'),
-        candidates='lattice', max_tries_per_tile=250, reserve_in_region=False),
 }
-
-#: Which recipe is each survival axis's own corpus. R reads stageA's tiles.
-AXIS_RECIPE = {'F': 'stageB-fOwn', 'R': 'stageA', 'C': 'stageB-cOwn'}
 
 
 def recipe_config(name: str) -> SamplerConfig:

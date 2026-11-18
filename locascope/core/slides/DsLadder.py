@@ -13,9 +13,8 @@ leaves ds 2 and ds 8 supplied by Ki67 ALONE -- and Ki67 is DAB brown while BRACS
 is H&E pink. Resolution and stain become correlated in the training set, and
 nothing raises. spec.md 6.5 has the measured pyramids.
 
-The relative-rung labels of Stage C make the same point from the other side: a
-rung step has to mean the same thing on both datasets, and "the next pyramid
-level" means 4x on one and 2x on the other.
+The same point from the other side: a rung step has to mean the same thing on
+both datasets, and "the next pyramid level" means 4x on one and 2x on the other.
 
 THE LEVEL RULE
 ---------------
@@ -76,8 +75,8 @@ class RungPlan:
     #: (resolution stack: footprint held, the tile degraded and restored).
     #: The ladder builds 'F' -- reading a coarser level IS the wider field --
     #: and 'R' is constructed by a caller that wants the other question.
-    #: In `TileSampler`'s identity, because a survival number that does not say
-    #: which stack it measured is not a number anyone can use.
+    #: In `TileSampler`'s identity, because a result that does not say which
+    #: stack it measured is not a result anyone can use.
     stack_kind:   str = 'F'
 
     #: The camera's FoV in level-0 px when it is NOT the footprint square: a
@@ -125,8 +124,8 @@ class DsLadder:
     The rungs are relative to each slide's own level 0, so they are NOT
     comparable across slides in physical units -- BRACS level 0 is 0.252 um/px
     and Ki67 is 0.243, and other datasets differ far more. That is deliberate and
-    it is why Stage C's labels are RELATIVE (spec.md 3.3): a rung step is a
-    factor, and a factor has no units.
+    it is why a rung is read as a RELATIVE step: a rung step is a factor, and a
+    factor has no units.
     """
     rungs: Tuple[float, ...] = DEFAULT_RUNGS
 

@@ -19,13 +19,13 @@ WHAT WOULD RUN AND BE WRONG
 2. Inherited positions run through the overlap bound. At ds 32 the footprint
    is 8192 px, so carried centres a few hundred px apart almost coincide and
    most of them are dropped -- leaving `inherit_id`s that do not resolve, which
-   a survival analysis reads as "the keypoint died".
+   a reader of the chain takes as "the keypoint died".
 3. `bucket_frame` doing nothing. The two values are supposed to give different
    corpora; if the carried bucket is silently recomputed, `at_inherit` becomes
    `per_rung` while `sampler_id` still separates them, and two identical
    corpora sit under two names.
 4. A chain returned four rungs long as if it were six. "Died at ds 16" and
-   "ds 16 never sampled it" are the whole of Stage B's conclusion.
+   "ds 16 never sampled it" are different things, and the chain alone cannot say which.
 5. A `SampleMeta` that cannot be pickled. It works in one process and dies the
    moment a DataLoader forks, a long way from the cause.
 
@@ -777,7 +777,7 @@ def t_a_chain_is_the_same_level_0_centre_at_every_rung():
 def t_inherited_positions_are_exempt_from_the_overlap_bound():
     """Carried centres at a coarse rung almost coincide -- the footprint grew
     and they did not move. Running them through the bound drops members and
-    leaves `inherit_id`s that do not resolve, which a survival analysis reads
+    leaves `inherit_id`s that do not resolve, which a reader of the chain takes
     as "the keypoint died" when it means "the tile was never cut".
 
     The decoy is the count: every centre that passes the tissue gate must be

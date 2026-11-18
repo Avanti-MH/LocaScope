@@ -111,7 +111,6 @@ ENTRIES: Dict[str, Tuple[Optional[str], ...]] = {
     'stage2':     ('stage1',),
     'stage3':     ('stage2',),
     'labels':     ('draw',),
-    'chainstack': ('slide',),
 }
 
 #: The key of an entry record that lists the variant's files; Cache's own.

@@ -88,9 +88,9 @@ def degrade_resolution(img, ds: float, out_side: Optional[int] = None):
     downsample; coming back up with it would be a second box filter rather than
     the interpolation a real coarser level would have gone through.
 
-    `read(stack='R')` applies it, and Stage B applies it to derive an 'R' stack
-    from a chain's ds 1 tile without a second extraction. One definition, so a
-    survival number does not depend on which filter each half used.
+    `read(stack='R')` applies it, and a caller can apply it to derive an 'R'
+    stack from a chain's ds 1 tile without a second extraction. One definition,
+    so a result does not depend on which filter each half used.
     """
     import cv2                                                  # noqa: PLC0415
     side = int(out_side or img.shape[0])

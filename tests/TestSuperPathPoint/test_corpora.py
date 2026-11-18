@@ -19,6 +19,7 @@ stage without a slide, `ladder-wsi` with one per pyramid shape).
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import os
 import sys
 from types import SimpleNamespace
@@ -58,7 +59,10 @@ def _corpus(**over) -> Corpus:
 
 def t_the_key_is_what_the_draw_is_and_not_where():
     base = _corpus()
-    for what, other in (('recipe', _corpus(name='stageB-cOwn')),
+    other_recipe: Corpus = dataclasses.replace(
+        base, sampler_cfg=dataclasses.replace(
+            base.sampler_cfg, n_per_rung=base.sampler_cfg.n_per_rung + 1))
+    for what, other in (('recipe', other_recipe),
                         ('rungs', _corpus(rungs=(1.0, 2.0))),
                         ('tile', _corpus(tile=128)),
                         ('factor', _corpus(factor=2))):

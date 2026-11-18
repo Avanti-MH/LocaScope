@@ -4,11 +4,12 @@
 
 > **2026-11-02 核對（只比對了文中的檔名與識別字，沒有重讀全文，也沒有逐段改）：**
 > - job script 在 `deploy/slurm/SuperPathPointJobs/`（`MakeHaLabels.sh`、`TrainSuperPathPoint.sh`、`TestSuperPathPoint.sh`、
->   `PrepareChainStack.sh`、`ReEvalSuperPathPoint.sh`、`SurvivalAlphaAnalysis*.sh` 等）；文中的路徑已照這個目錄改過。
-> - 程式現況：`cli/{train_superpathpoint,make_ha_labels,inspect_ha_labels,demo_ha,demo_homography,prepare_chain_stack,reeval_density,
->   survival_alpha_analysis,demo_survival_analysis}.py`、`common/{Corpora,Homography,HomographyConfig,Interfaces,KeypointLabelStore}.py`、
->   `SuperPoint/{Backbones,EncoderBackbone,Decoders,Heads,HomographicAdaptation,KeypointNet,Losses,Teacher,Trainer,Datasets}.py`，
->   另有文中沒有的 `SurvivalAnalysis/` 套件。測試在 `tests/TestSuperPathPoint/`。
+>   `ReEvalSuperPathPoint.sh` 等）；文中的路徑已照這個目錄改過。
+> - 程式現況：`cli/{train_superpathpoint,make_ha_labels,inspect_ha_labels,demo_ha,demo_homography,reeval_density}.py`、
+>   `common/{Corpora,Homography,HomographyConfig,Interfaces,KeypointLabelStore}.py`、
+>   `SuperPoint/{Backbones,EncoderBackbone,Decoders,Heads,HomographicAdaptation,KeypointNet,Losses,Teacher,Trainer,Datasets}.py`。
+>   測試在 `tests/TestSuperPathPoint/`。
+> - 2026-11-18：Stage B（存亡分析）與 Stage C（解析度語意頭）已刪，只留 Stage A。
 > - 還沒做：`SuperPathPointLocalizer`（第 11 節，stage 3 多一個 localizer）和對 SIFT 的 repeatability bench。
 > - `best_region_index`、`best_rotation`、`SlideWinSimRotResult` 是舊 stage 2 結果型別的名字，已被 `CandidateSet`／`LocalizationResultSet` 取代。
 > - 文中的上游參照路徑 `/work/u26130998/github_repos/SuperPoint`、`/work/u26130998/GMR-Conv`、`/work/u26130998/prov-gigapath`
@@ -31,15 +32,10 @@ WSI 套件的分層參照 `/work/u26130998/prov-gigapath`。所有從上游抄�
 LocaScope 的 stage 3 目前是 `stage3_localization/SIFT_RANSAC.py`：retrieval 給一個
 tile 級的位置，SIFT keypoint + RANSAC homography 把它細化到次像素。它有效
 （`log/TODO.log:1683`：一旦拿到含真值的視窗就收斂到微米級），但 SIFT 的點是
-手工設計的 blob，它不懂 H&E 紋理，也不知道自己在哪個解析度會消失。
+手工設計的 blob，它不懂 H&E 紋理。
 
-第三件事是這個專案特有的。查詢照片的 mpp 是 stage 1 **估**出來的，不是已知的；
-retrieval 選出的 ds 也可能差一層。一個「在 ±1 層 ds 都還在」的 keypoint，和一個
-「只在 level-0 存在、放大倍率一降就沒了」的 keypoint，對跨解析度比對的價值差
-一個量級——而現在沒有任何東西分辨得出這兩種點。
-
-所以這裡要的不只是「一個學出來的 SIFT」，而是**一個會說自己撐得住多少解析度
-落差的 keypoint detector**。
+所以這裡要的是**一個在 WSI 上以 H&E 紋理學出來的 keypoint detector + descriptor**
+（一個學出來的 SIFT）。
 
 ---
 
@@ -52,19 +48,15 @@ retrieval 選出的 ds 也可能差一層。一個「在 ±1 層 ds 都還在」
 |---|---|---|---|
 | **每一輪 HA 值不值得再跑一輪** | held-out tile 的 homography pair，repeatability@τ | 第 r+1 輪贏第 r 輪，且贏的幅度大於「同密度隨機點」誘餌與第 r 輪的差距 | 兩輪差距落在誘餌噪音內 → 停，記進 TODO.log |
 | **detector 有沒有勝過 SIFT** | `locascope/cli/bench/bench_locascope.py`，同一批 189 張真實 query | centre error 的中位數與成功率都不輸 SIFT | 任一項輸 → 這是負面結果，帶著數字進 TODO.log |
-| **解析度頭學到東西沒有** | held-out 存亡表 | 每一階的 AP 贏過「照該階的整體存活率猜」這個常數基線 | 贏不過基線 → 存亡是位置的性質不是外觀的性質，這個頭該砍 |
 | **灰階與 RGB 哪個好** | held-out 兩片，**逐片分開報** | 其中一個在兩片上都贏 | 一片贏一片輸 → 差異是片子的性質，兩片不夠判，記成未決 |
 | **三個 `tile_size` 哪個好** | 固定評估協定（見 6.5）：同一批位置、同一個 τ、真實照片走 1440x1024 | 某一個尺寸在同一協定下贏 | 各自在自己的 tile 上量 → 這個數字不能用，見下 |
 
-第三列是最容易自我欺騙的一列。若某一階的實際存活率是 0.83，一個永遠輸出 0.83 的
-頭 accuracy 就有 83%，看起來像學會了。所以基線是**常數預測**，不是隨機猜。
-
-第五列有一個一定要擋掉的作法：**三個 model 各自在自己尺寸的 tile 上量 repeatability，
+第四列有一個一定要擋掉的作法：**三個 model 各自在自己尺寸的 tile 上量 repeatability，
 然後比大小。** 那是無效的——`valid_border_margin=3` 在 256 上侵蝕掉 4.6% 的面積、
 在 1024 上只有 1.2%，所以大 tile 的分數天生比較高，而那和 detector 的好壞無關
 （6.5 末段）。三個 model 必須在同一個協定下評估。
 
-第四列的「跨染色泛化」**不在這張表裡，因為這份資料計畫量不到它**——兩種染色都在
+第三列的「跨染色泛化」**不在這張表裡，因為這份資料計畫量不到它**——兩種染色都在
 訓練集裡。見 6.5 末段。
 
 **每一個判準都是對誘餌評分，不是對容忍度評分。** 誘餌的差距是穩健的，閾值是
@@ -82,13 +74,10 @@ retrieval 選出的 ds 也可能差一層。一個「在 ±1 層 ds 都還在」
 | **ladder**（階梯） | 一組 rung，例如 `{1, 2, 4, 8}` |
 | **co-registered stack** | 同一個 level-0 中心、在每個 rung 各讀一張的 tile 集合 |
 | **teacher / student** | HA 迴圈中產生 label 的網路 / 被 label 訓練的網路 |
-| **survival**（存亡） | 一個 keypoint 在鄰近 rung 是否仍被偵測到 |
-| **relative rung** | 相對於本 tile 自己的 ds 的位移，記作 `j`。`j=+1` 是「再粗一倍」 |
 
 `ds` 一律指相對於該片 slide 的 level-0 的降採樣倍率，和 `PatchInfo.ds`、
 `SlideReader` 的 ds 同義。**注意它跨 slide 不可比**：BRACS 的 SVS 每層
-4x、Ki67 的 MRXS 每層 2x，而且兩者的 level-0 mpp 本來就不同。第 3.4 節說明這為
-什麼在這裡不構成問題。
+4x、Ki67 的 MRXS 每層 2x，而且兩者的 level-0 mpp 本來就不同。
 
 ---
 
@@ -114,13 +103,12 @@ homography keypoint 做比對。homography 只 warp *tile 影像*，它從來不
 讀取的 level。label 不跨 rung 聚合。
 
 **約束二：只有一個網路。** 權重在所有 rung 之間共享，不是每個 rung 一個模型。
-理由有二：(a) 每 rung 一個模型的話 Stage C 沒有東西可學，因為「這個點在哪些
-解析度存活」在那個世界裡是由「你呼叫了哪個模型」決定的；(b) 真實 query 的 mpp
+理由有二：(a) 每 rung 一個模型的話，「這個點在哪些解析度被偵測到」是由
+「你呼叫了哪個模型」決定的，跨 rung 的 repeatability 沒有共同的尺；(b) 真實 query 的 mpp
 是估的，推論時根本挑不出該用哪個模型。
 
 **約束三：ds 不進網路。** 沒有 ds embedding、沒有 FiLM 條件化、沒有多一個
-channel 放 ds。網路只看畫素。這是你定的約束，而第 3.3 節會說明它如何決定了
-Stage C 的 label 形狀。
+channel 放 ds。網路只看畫素。這是你定的約束。
 
 #### HA 的演算法（照抄上游 `superpoint/models/homographies.py:28-114`）
 
@@ -145,547 +133,11 @@ coverage-weighted mean。我們這邊的欄位就叫 `mean_prob`，選項就叫
 偵測到點」和「這個像素是 0，因為根本沒有 homography 看得到它」。這兩件事在
 tile 邊緣附近完全不同，而且錯了不會有人報錯。
 
-### 3.2 Stage B — 存亡分析（`SurvivalAnalysis/`）
-
-#### 詞彙表——這一節用到的每一個名詞
-
-新名詞在這裡定義一次，別處只引用。一個沒有定義就開始用的名詞，讀的人只能猜，
-而猜錯的成本是他做出來的東西答的是另一個問題。
-
-**幾何**
-
-| 名詞 | 意思 |
-|---|---|
-| `level 0` | WSI 金字塔最底層，最高解析度。所有座標的共同單位 |
-| `tile` | 餵給網路的方形影像，v1 是 256x256 像素 |
-| `ds` | downsample，縮小倍率。階梯是 1, 2, 4, 8, 16, 32 |
-| `rung`（階） | ds 階梯的一格 |
-| `footprint` | 一張 tile 蓋住多少 level-0 像素 |
-| **感受野**（receptive field） | 輸出上一個位置的值由輸入上多大一塊決定。**這個 trunk 是 84 個輸出像素**，在 ds=d 就是 `84d` 個 level-0 px。超出這個範圍的組織對這個點沒有影響 |
-
-**堆疊**
-
-| 名詞 | 意思 |
-|---|---|
-| **stack**（同心堆疊） | 同一個 level-0 中心，每一階各讀一張 tile |
-| **chain**（鏈） | stack 從取樣器那邊看的名字。`inherit_id` 把同一條的成員標在一起 |
-| `stack_kind='R'` | resolution stack。footprint 固定 `tile` 個 level-0 px，從 level 0 讀、降 ds 倍、升回 `tile` 像素。**同一塊組織，細節變少** |
-| `stack_kind='F'` | FoV stack。tile 像素數固定，footprint 隨 ds 變大，讀該階的金字塔層。**更多組織，細節更粗** |
-| **參照讀取**（reference read） | 把一張 'F' tile 的 footprint 在 level 0 全解析度一次讀成 `tile x ds` 的大圖。**不是第三個 `stack_kind`**——它是「這個 footprint 在 ds=1 的樣子」，只是一次讀完而不切成子塊 |
-
-**過程與產物**
-
-| 名詞 | 意思 |
-|---|---|
-| **resolution survival process** | 'R' 堆疊 -> 存亡表。操作 |
-| **FoV survival process** | 'F' 堆疊 -> 存亡表。操作 |
-| `SurvivalTable` | 產物。一列一個 keypoint |
-| `tau`（τ） | 兩個 rung 的點要多近才算「同一個點」，單位 level-0 像素 |
-
-**存亡表的欄位**
-
-| 欄位 | 意思 |
-|---|---|
-| `born_rung` | 這個點在哪一階**第一次**被偵測到 |
-| `alive[L]` | 每一階在不在。**是事後由 `score` 和 `tau` 算出來的，不是原始資料** |
-| `score[L]` | 每一階的 detector 機率 |
-| `dist[L]` | 配到的最近點的 level-0 距離；配不到記 -1 |
-| `suppressed_by[L]` | 被 NMS 壓掉時，壓它那個點的分數與 level-0 距離；沒被壓記 -1 |
-
-**存活樣態**
-
-| 名詞 | 意思 |
-|---|---|
-| **存活向量** | 一個點在各階的 `alive`，一串布林值 |
-| **連續帶** | 存活向量裡活著的部分是連續的一段。用 `j_lo`（最細那端）和 `j_hi`（最粗那端）描述 |
-| 一直存活 | `j_lo` 最細、`j_hi` 最粗。**攜帶位置資訊**，檢索與定位要的 |
-| 細部存活 | `j_lo` 最細、`j_hi` 在中間。小的紋理細節 |
-| **晚生型** | `j_lo` 在中間、`j_hi` 最粗。只有縮小才看得見的大結構 |
-| **只在一階** | `j_lo == j_hi`。**攜帶尺度資訊**——它的存在本身就說了「你在這一階」，這是 Stage 1 的 mpp 估計要的 |
-| 中間帶 | `j_lo` 和 `j_hi` 都在中間。有特徵尺度的結構 |
-| 不連續（閃爍） | 活、死、活。**不是連續帶** |
-
-**歸因**
-
-| 名詞 | 意思 |
-|---|---|
-| **新生**（born late） | `born_rung` 不是最細的那一階 |
-| **新生歸因**（birth attribution） | 把一個新生指派給一個成因。**是推論不是量測**，所以每一條分支都必須有資料上的判準 |
-| 模糊新生 | 'R' 軸在同一個 ds 也新生 -> 細節劣化造成的 |
-| 鄰域新生（分數） | 只有 'F' 新生，且它自己的分數升高 -> 感受野在 level-0 上變大造成的 |
-| 鄰域新生（壓制解除） | 只有 'F' 新生，分數沒動，`suppressed_by` 顯示原本壓它的點死了 |
-| 未定 | 以上都不符 |
-
-「大結構進入尺度」和「周圍組織改變響應」**不是兩個標籤**：兩者都是「感受野裡的內容
-變了、分數升高」，幾何上完全一樣。要分辨得知道感受野裡「是什麼」，那是語意問題，
-沒有任何一種堆疊方式分得開。
-
-**一個「點 x 階」格子裡存的三個數，以及 `alive` 怎麼從它們算出來**
-
-    alive[階] = ( score[階] > 閾值 )  AND  ( offset[階] <= tau[階] )
-                  夠不夠亮                     夠不夠近
-
-| 名詞 | 意思 |
-|---|---|
-| **錨點**（anchor） | 一個要追蹤的 level-0 位置。所有階的偵測結果聯集起來、在固定半徑內去重複而成，所以「只在粗階出現」的點也是錨點——那些正是晚生型 |
-| **探測**（probe） | 在某一階的圖上，看錨點附近有什麼。回傳 score、offset、rival 三個數。**它和「偵測」是兩回事**：偵測決定哪些位置值得問，探測回答每一階對每個位置說了什麼——包括沒偵測到它的那些階，因為「沒偵測到」不是一個量測 |
-| **score**（分數） | 探測到的最高機率，0 到 1。回答「這裡有沒有東西」 |
-| **offset**（偏移） | 那個最高峰離錨點多遠，單位 level-0 像素。存成 `dist`。回答「這是不是同一個點」。粗階的一個像素等於 `ds` 個 level-0 像素，所以粗階的偏移天生就大 |
-| **rival** | 那個峰的 NMS 半徑內、排除它自己的最高值。`rival > score` 就是「這個位置被旁邊壓過去了」。存成 `suppressed_by_score` |
-| **alpha** | `tau = alpha * ds`。**要選的就是這個數**——「容忍幾個粗階像素」。它是無單位的，所以一個值適用於所有階 |
-| **探測窗口**（probe window） | 探測搜尋的半徑，`probe_alpha * ds`。**它是這張表能回答的 tau 的天花板**：窗口外從來沒看過，所以 tau 超過它時報的是窗口不是資料，而症狀是曲線變平——看起來像資料飽和 |
-
-**校準用的量**
-
-| 名詞 | 意思 |
-|---|---|
-| **配對率**（match rate） | 一階上有多少比例的錨點同時通過兩個判準。tau 愈寬愈高 |
-| **誘餌率**（decoy rate） | 同樣的問題，但把配對整體推遠 `shift_alpha * ds` 再問一次。**推遠了還配得到，表示 tau 寬到什麼都吃**——那是密度給的，不是訊號 |
-| **gap** | `配對率 - 誘餌率`。扣掉密度紅利之後剩下的 |
-| **margin** | `配對率 / 誘餌率`。**它沒有拐點**：誘餌為 0 的地方它是無限大，然後隨 tau 單調衰減到 1，所以它說的是「比亂猜好多少」，不是「該選哪裡」 |
-| **knee**（拐點） | 曲線「不再明顯上升」的那個位置。這裡的定義是 **gap 最大的那個 alpha**。它是真的極大值不是啟發式：tau 變大時配對率和誘餌率**收斂到同一個極限**（所有有配對的錨點），所以 gap 從 0 升起、必然再回到 0。**峰落在掃描範圍的兩端就不是峰**——落在上端表示掃得不夠遠，落在下端表示最緊的 tau 誘餌就已經贏了 |
-
-**方法**
-
-| 名詞 | 意思 |
-|---|---|
-| **誘餌**（decoy） | 把點集整體平移超過 `tau` 之後再算一次同樣的數字。任何比例都要贏過它才算數（第 1 節） |
-| **閾值敏感度** | 換一個偵測閾值重算，看結論移動多少。**「只在一階」對它最敏感**：那一類要求兩側都死，是兩個否定判斷 |
-
-#### 三個軸，一張表
-
-中心固定之後，`footprint_l0 = tile * ds` 這條式子還剩一個自由度。'F' 和 'R' 兩種
-取法 `TileSampler` 已經命名了，而且 `stack_kind` 進了 identity；'C' 是設計上的
-第三種取法，切法定案（沿用 `PatchGrid`），還沒實作進 `TileSampler`：
-
-```
-stack_kind = 'R'   resolution stack   footprint 固定 tile 個 level-0 px，
-                                      從 level 0 讀、降採樣 ds 倍、再升回 tile 像素。
-                                      同一塊組織、同樣輸出尺寸、真實細節變少。
-stack_kind = 'F'   FoV stack          tile 像素數固定，footprint 隨 ds 變大。
-                                      讀該階自己的金字塔層。ds 32 的 tile 包含
-                                      ds 1 的 tile：同樣像素數、更多組織、細節更粗。
-stack_kind = 'C'   composite stack    footprint 隨 ds 變大（同 'F'），但每一階不是
-                                      獨立重讀 WSI 一次，是往下鋪滿真正抽出來的
-                                      子嗣 tile。見「第三個軸：C」一節。
-```
-
-三個層次要分得開，因為它們是三種東西：
-
-| 層次 | R 軸 | F 軸 | C 軸 |
-|---|---|---|---|
-| **操作**（process） | `resolution survival process` | `FoV survival process` | 未命名——`SurvivalProcess.run` 本身不用改，要多的是子嗣格的抽取與覆蓋率確認 |
-| **產物** | `SurvivalTable`，欄位 `stack_kind='R'` | 同一張表，`stack_kind='F'` | 同一張表，`stack_kind='C'`；相依型另需比對 overlap/main 格的欄位，見「第三個軸：C」 |
-| **問題** | 這個角點禁不禁得起失去細節 | 這個角點禁不禁得起被縮小 | 這個角點在粗階 tile 裡的位置，有沒有真的被細階看過 |
-
-**產物是一張表不是兩張。** `stack_kind` 本來就是欄位而且在 identity 裡；拆成兩張
-會讓「同一個點在兩個軸上的行為」變成要 join 才看得到的東西。而**不說是哪個軸的
-存活數字沒有意義**——這正是 `stack_kind` 不是讀取時旗標的原因。
-
-不要為這兩個 process 另取名字。`stack_kind='R'` 已經是這個軸的名字，
-「Resolution Down Sample Survival」會是同一件事的第二個名稱（CLAUDE.md 的詞彙
-規則）。
-
-#### 那段拒絕已經過時了
-
-這一節原本寫：
-
-> 另一種做法是「固定 level-0 footprint、讓像素數隨 ds 變小」。不採用，因為粗階
-> 會小到只剩幾個 cell（tile 256 在 ds=8 只剩 32 px = 4x4 個 cell），而且那不是
-> 真實 pipeline 會餵給網路的東西。
-
-**被拒絕的是第三種做法，不是 'R'。** 'R' 升採樣回 `tile` 像素，所以網路拿到的
-永遠是固定尺寸——`TileSampler` 的註解寫明「Both are trainable」。那段拒絕成立的
-是「footprint 固定 **且** 像素數縮小」，而 'R' 只固定前者。
-
-'R' 有它自己的極限，而且更早到：真實取樣點是 `tile / ds`，
-
-| ds | 真實像素（tile 256） | 有真實細節的 cell（cell 8） |
-|---|---|---|
-| 1 | 256 | 32x32 |
-| 4 | 64 | 8x8 |
-| 8 | 32 | 4x4 |
-| 32 | **8** | **1x1** |
-
-ds 32 是 8 個真實像素被撐開成 256。**'R' 的可用範圍大約到 ds 8**，而 'F' 的牆
-在 footprint（ds 64 是 16384 level-0 px，實測零個可用位置）。兩個軸在不同的地方
-用完，這是選擇跨幾階時要看的東西。
-
-#### co-registered stack 的定義（'F'）
-
-取一個 level-0 位置 `(cx, cy)`，在每個 rung 讀一張 tile：**同中心、同 tile 像素
-數、footprint 隨 ds 變大**。
-
-```
-rung d 的 tile：level-0 上一塊 (tile_size * d) x (tile_size * d) 的方形，
-                以 (cx, cy) 為中心，讀成 tile_size x tile_size 像素
-```
-
-採用的做法有一個代價：粗階的 tile 看到的組織比細階多，所以**存亡只在最細那階的
-footprint 內有定義**——那是所有 rung 的交集。這個限制寫進 `SurvivalTable` 的
-docstring，不是留給讀者推。
-
-**'R' 沒有這個代價**：每一階的 footprint 都是 `tile` 個 level-0 px，交集就是整張。
-
-#### 第三個軸：C（子嗣／組合 stack）
-
-**子嗣**（descendant tile）：'C' 軸底下，rung `j-1` 上落在 rung `j` 某張 tile 地理
-範圍**內部**、真正被獨立抽出來的 tile。往下遞迴到最細的 rung，整組稱為一個
-**金字塔**：最上面是被抽到的母 tile，每一層都是上一層的子嗣。
-
-跟 'F' 的差別：'F' 是「同一個中心，每一階各自獨立讀一張」；'C' 是「同一塊範圍，
-往下鋪滿好幾張」。跟 'R' 的差別：'C' 的每一階都是真的從 WSI 讀出來的像素（跟
-'F' 一樣），不是靠模糊化推出來的（'R' 才是）。
-
-**為什麼要它。** 'F' 底下，存亡只在最細那階的 footprint 內有定義（見上「co-registered
-stack 的定義」段落）——中心固定、細階 footprint 遠小於粗階，粗階 tile 裡大部分位置的
-anchor 根本沒有被任何細階 tile 讀過，探測時 `dist` 永遠是 `NONE`（`SurvivalProcess.py`
-`run()`：每一階只對那一階自己的 `detections[ds]` 探測，206-259 行）。'C' 用真正
-鋪滿粗階範圍的細階 tile，取代那一張置中的小 tile，讓粗階 tile 裡任何位置的 anchor
-都有機會被某張真的細階 tile 探測到。
-
-**子嗣格子的切法：沿用 `PatchGrid`，不是新排列。** `locascope/core/tiles/PatchingLib.py:79`
-的 `PatchGrid.from_size(..., overlap=True)` 已經回答「怎麼切」這件事：main grid
-是精確不重疊的整格，overlap grid 是內角格——每個 overlap 格跟周圍 4 個 main 格
-各共用 1/4 面積（`PatchingLib.py:250-263`：overlap 格的起點是 main 格起點加
-`tile_size // 2`，所以四個角落分別落進四個相鄰 main 格的四分之一）。'C' 軸的
-子嗣就是這個 main + overlap 混合格，不是精確不重疊的 2x2 密鋪。
-
-**相依型 keypoint**：一個 overlap 格跟它角落的 main 格共用同一塊 1/4 面積的
-地理範圍；那塊範圍裡的同一個位置，如果在兩張 tile（同一階、同解析度，只有
-周圍框住的組織不同）各自跑 detector 之後只有一邊測到，這個點叫**相依型**——
-它的死活跟「從哪一張 tile 的哪個框看它」有關，不是它自己的性質。兩邊都測到
-或兩邊都沒測到，不算相依型。
-
-#### sub-tile 的對應是精確的，但「看起來的大小」不是
-
-一張 'F' ds=4 的 tile 輸出 256 像素、覆蓋 level-0 1024 px。它的 ds=1 子塊每塊覆蓋
-256 px，所以一邊 4 塊、共 16 塊，每塊在 'F' 圖裡佔 64x64 像素。
-
-| | 覆蓋 level-0 | 真實取樣點 | 輸出成幾像素 |
-|---|---|---|---|
-| 子塊的 'R' ds=4 | 256 px | 64 | **256**（升採樣回去） |
-| 同一塊在 'F' ds=4 裡 | 256 px | 64 | **64** |
-
-**細節等級一樣，但 'R' 把它撐開成 d 倍大。** 一個 level-0 上 8 px 寬的結構在 'R'
-裡是 8 個輸出像素寬，在 'F' 裡是 2 個。
-
-#### 感受野是 84 像素，而這決定了「上下文」是什麼
-
-VGG trunk 是四個 stage、每個 stage 兩層 3x3、中間三個 2x2 池化，加上 detector
-head 的一層 3x3：
-
-```
-stage1  3 -> 5     pool  j=2
-stage2  10 -> 14   pool  j=4
-stage3  24 -> 32   pool  j=8
-stage4  52 -> 68
-head    -> 84
-```
-
-**一個 keypoint 被不被偵測到，只由它周圍 84 個輸出像素以內的東西決定。**
-
-| | 一個輸出像素 = 幾個 level-0 px | 感受野蓋住多少 level-0 |
-|---|---|---|
-| 'R' ds=4 | 1 | 84 |
-| 'F' ds=4 | 4 | 336 |
-| 'F' ds=32 | 32 | 2,688 |
-
-於是一個結論，它推翻了一個看起來很自然的設計：**「看到更多組織」和「東西變小了」
-是同一件事**。對感受野固定的 CNN，把圖縮小 d 倍就等於讓感受野蓋住 d 倍的組織。
-那不是兩個機制，是一個機制的兩種說法。
-
-#### 被考慮並否決的第三個 arm
-
-那個 2x2 少了一格，而少的那格看起來很吸引人：
-
-| | footprint | 渲染 |
-|---|---|---|
-| 'R' | 窄（tile 個 level-0 px） | 原尺寸 |
-| 'F' | 寬（tile x ds） | 縮小 |
-| **第三個** | **寬** | **原尺寸** |
-| （第四個） | 窄 | 縮小 —— 退化，圖太小 |
-
-提出它的理由是「第三個 vs 'R' 只差視野、第三個 vs 'F' 只差表觀大小，所以可以把
-上下文和尺度結構拆開」。**那是錯的。** 第三個 arm 渲染成原尺寸，所以它的感受野
-還是蓋 84 個 level-0 px——和窄的 'R' 一模一樣。多出來的 footprint 全部在感受野
-外面，對任何內部的點都沒有影響。
-
-它唯一真正消掉的是子塊邊界剪裁那 6.2%（見下），而那有成本為零的解法。它自己的
-成本是 `d^2` 倍計算：ds 32 是 8192x8192 的圖，要切塊加 halo 才跑得動。
-
-**否決。記在這裡是因為它是一個會被重新提出的想法，而否決它的是一個算得出來的
-數字（84），不是品味。**
-
-#### 那 (i) 尺度結構 和 (ii) 上下文 要怎麼分
-
-分得開，而且是免費的——只要看偵測規則本身。`points_from_prob` 的順序是
-**NMS -> 邊界 -> 絕對閾值 -> 上限**。上限關掉之後**沒有任何全域競爭**，一個點的
-生死只剩兩條路：
-
-1. 它自己的分數，由 84 像素的感受野決定
-2. NMS 半徑（4 個輸出像素 = `4 * ds` 個 level-0 px）內有沒有分數更高的鄰居
-
-兩條都記得下來：
-
-| | 判準 |
-|---|---|
-| **(ii) 上下文 / 競爭** | 點死了，而 NMS 半徑內有一個分數更高的存活點 |
-| **(i) 尺度結構** | 點自己的分數變了，NMS 半徑內沒有壓過它的鄰居 |
-
-「該死卻活著」同理：分數升高 -> 支撐它的結構大於 84 個 level-0 px -> (i)；分數
-沒動、只是原本壓著它的鄰居不見了 -> (ii)。
-
-**所以要多存一個欄位 `suppressed_by`，不是多跑一個 arm。**
-
-**而 `max_keypoints` 在存亡分析時必須關掉。** 上限製造全域競爭：一個點掉出前 N
-名看起來就像被上下文殺死，但那是我們自己訂的名額。它會偽裝成 (ii) 而且無法從表
-裡分辨。
-
-#### 建錨點：合併半徑，跟「配對」用的 tau 是兩個不同的判準
-
-「配對」（下一節）問的是：一個已經固定下來的錨點，在某一階有沒有偵測到跟它
-一致的點——用 tau，讀資料的時候才問。這一節問的是更早的問題：**在錨點清單本
-身還沒定案之前**，兩筆原始偵測（可能來自不同階）算不算同一個實體，要不要合
-併成一個錨點——用合併半徑，`anchors_of`/`anchors_of_generations` 建清單的時候
-就要決定，決定完之後錨點座標就固定了，之後每次 tau 掃描都不會重跑這一步
-（`SurvivalProcess.py` `anchors_of` docstring）。
-
-**同一個點的定義**（`_merge_within_radius` 的 `rung_id`/`rung_scale` 模式，
-2026-09-11）：
-
-| | 判準 |
-|---|---|
-| 同一階（`rung_id` 相同） | **永遠不是同一個點**，不管距離多近——那一階自己的 NMS 早就把它自己的存活點彼此分開了 |
-| 不同階 | 是同一個點，僅當 level-0 距離 <= `base + max(scale_i, scale_j) // 2` |
-
-`base` 是合併半徑的下限；`max(scale_i, scale_j) // 2`（floor，因為 level-0 座標
-是整數像素）是**較粗那一階自己的降採樣量化半寬**——`cv2.INTER_AREA`
-（`ChainStack.py:153`）是區塊平均降採樣，rung=ds 的一個輸出像素代表 level-0 上
-一整塊 `ds x ds` 的平均，所以那個峰值真正對應的次像素位置，天生就有 `±ds/2`
-量級的不確定。
-
-**F/C 軸：`base = 0`。** 兩階報告同一個特徵，唯一系統性的差異來源就是較粗那階
-自己的降採樣量化——量化項已經把它吃掉了，`base` 不用再加任何東西。不能設成
-單一固定半徑（舊做法）：那樣在最細那階可能誤合併兩個貨真價實的相異點（同階
-NMS 保證的間隔在 ds=1 時剛好等於舊半徑，沒有安全邊際），在粗階又可能漏合併
-真正的重複點（固定半徑通常遠小於粗階自己的量化半寬）。
-
-**R 軸：`base = net.cfg.nms_radius`（不是 0），且 `rung_scale` 恆為 1.0。** R 軸
-的每一階都是同一張基底圖做 `degrade_resolution`（模糊化再降採樣升採樣回同解
-析度），footprint 跟座標尺度永遠不變（`ChainStack.rung_scale('R', ds) == 1.0`，
-所有階都一樣）——`order` 裡的數字只是退化程度的標籤，不是真的縮放倍率，套用
-上面的量化公式沒有物理意義。所以量化項固定收斂成 0（`rung_scale=lambda ds:
-1.0`，標籤仍然彼此不同、同階排除規則照常運作），R 軸兩階偵測到同一個特徵的
-位置差異，全部要靠 `base` 承接——這裡量的是 `degrade_resolution` 本身的模糊造
-成的峰值飄移，跟降採樣量化是兩個不同的物理機制。R 軸的初始（未退化）圖可能
-來自 WSI 任意一個真實金字塔階，其他 R 階只是相對這張初始圖退化多少，不是相
-對 level-0 退化多少。
-
-**C 軸多一層：Step A/B 用另一個獨立的半徑，`tile_merge_radius`（同 ds、跨 tile
-的合併，不是跨階）。** main tile 彼此不重疊，各自排除自己的 `border` 邊界
-（`KeypointLabelStore.py`），所以兩張 main tile 幾乎不可能各自獨立偵測到同一
-個近邊界特徵；真正會遇到的是 overlap tile（專門蓋住 main tile 的 `border` 死角，
-跟每個相鄰 main tile 共用 1/4 面積）跟 main tile 的重複偵測，位置差異來源是
-**裁切邊界/感受野截斷造成的峰值飄移**，跟降採樣量化無關，維持 `net.cfg.
-nms_radius`（`anchors_of_generations` 的 `tile_merge_radius` 參數，預設值不變）。
-跨世代（跨 ds）才用上面「同一個點的定義」那條新公式（`cross_rung_base` 參數，
-預設 0）。
-
-#### 配對
-
-rung d 的 tile 上偵測到的點 `(u, v)` 映回 level-0：
-
-```
-X = x_d + u * d        Y = y_d + v * d
-```
-
-兩個 rung 的點是「同一個點」當且僅當 level-0 距離 <= tau。
-
-**tau 必須是物理量，而且它的下限由粗階自己決定。** 粗階的一個像素在 level-0 是
-`d_coarse` 個 level-0 px；一個真實存在的點在粗階最多只能被定位到那個精度。所以
-
-```
-tau(d_fine, d_coarse) = max(tau_floor_um / mpp_0, alpha * d_coarse)
-```
-
-`alpha` 是幾個粗階像素（起始值 1.5，第一次跑當校準跑，不當結果——ClaudeRules §8）。
-若把 tau 寫成固定的 level-0 像素數，粗階在定義上就永遠配不到，而輸出會是
-「keypoint 在粗解析度全部消失」——一個看起來像發現的錯誤答案。
-
-**'R' 軸的 tau 不一樣。** 'R' 的每一階都是從 level 0 讀的，位置精度是
-`shrink = ds` 個 level-0 px（降採樣再升回來），所以同一條式子成立但 `d_coarse`
-換成 `shrink`。這件事要在程式裡由 `RungPlan` 回答，不是由呼叫端猜。
-
-#### 輸出
-
-`SurvivalTable`，一列一個 keypoint：
-
-| 欄位 | 意思 |
-|---|---|
-| `wsi_stem` | 哪一片 |
-| `stack_kind` | `'R'` 或 `'F'`——沒有這欄的存活數字沒有意義 |
-| `x0, y0` | level-0 次像素座標（在 `born_rung` 上偵測到的位置映回來） |
-| `born_rung` | 這個點是在哪一階第一次被偵測到 |
-| `alive[L]` | 每一階在不在，bool |
-| `score[L]` | 每一階的 detector 機率，float16 |
-| `dist[L]` | 配到的最近點的 level-0 距離，配不到記 -1 |
-| `suppressed_by[L]` | 被 NMS 壓掉時，壓它那個點的分數與 level-0 距離；沒被壓記 -1 |
-
-`score` 和 `dist` 一定要一起存。`alive` 是 `score` 過閾值又過 tau 的產物，只存
-`alive` 等於把兩個閾值凍進資料裡，之後想換就得重跑整批（ClaudeRules §8）。
-`suppressed_by` 的理由在上一節：它是 (i) 和 (ii) 唯一的分界線。
-
-#### 六種存活樣態，全部要觀察
-
-每個點的存活是一個布林向量。所有樣態只分兩種：**連續的一段（帶）**，或**不連續**。
-連續帶用 `j_lo`（最細那端）和 `j_hi`（最粗那端）兩個數字描述。
-
-| 樣態 | `j_lo` | `j_hi` | 物理意義 |
-|---|---|---|---|
-| 一直存活 | 最細 | 最粗 | 跨尺度穩定，檢索最想要的 |
-| 細部存活，粗了就死 | 最細 | 中間 | 小的紋理細節 |
-| **晚生型** | **中間** | **最粗** | **只有縮小才看得見的大結構** |
-| 只在一階 | d | d | 帶寬 1，上面的特例 |
-| 中間帶 | 中間 | 中間 | 有特徵尺度的結構 |
-| **不連續 / 閃爍** | — | — | 活、死、活 |
-
-**晚生型就是「FoV 全域 keypoint」。** 結構太大，在細階它超出 84 個 level-0 px 的
-感受野，detector 看不出它是個角；縮小之後才進得了感受野。腺體、導管、組織邊界的
-轉角都是幾百到幾千 level-0 px 的東西。它不需要第三個 arm 就找得到——它直接寫在
-存活向量裡，而且 `born_rung` 已經把它和「一直存活」分開了。
-
-**不連續的比例是 Stage B 要交出的第一個數字**（3.3 節：0.97 和 0.6 導向相反的
-結論）。而閃爍有兩種，要分開：真的閃爍，和閾值抖動造成的假閃爍——後者靠「換個
-閾值，閃爍比例變多少」量出來，這就是 `score` 不能提早二值化的第二個理由。
-
-#### 噪音：兩類，處理方式不同
-
-**A. 系統性假象——會偽裝成要找的訊號**
-
-**① 子塊的邊界剪裁。** `border=4` 把距離 tile 邊緣 4 像素內的點一律丟掉。在子塊
-（256 像素蓋 256 個 level-0 px）剪掉的是 4 個 level-0 px 的框；在 'F' ds=4 裡，那
-16 個子塊的**內部接縫根本不是邊界**。所以落在子塊邊緣 4 個 level-0 px 內的點，在
-'F' 裡偵測得到、在子塊裡永遠偵測不到：
-
-```
-1 - (248/256)^2 = 6.2%
-```
-
-**6.2% 的點會無條件呈現「該死卻活著」**，而那和要找的效應量級相當。處理：比較只在
-「距離每個子塊邊界 >= 4 個 level-0 px」的區域內做。成本零。
-
-**② 重採樣來源不同。** 'F' 讀的是金字塔的某一層——掃描機當初做的降採樣；'R' 是
-軟體降採樣。兩種濾波器的高頻內容不一樣。**這是 'F' 和 'R' 之間無法消除的系統差，
-只能記錄，不能修掉**，而它正是「不說是哪個軸的存活數字沒有意義」的第二個理由。
-
-**B. 真噪音——閾值附近的抖動**
-
-分數剛好在閾值邊緣，兩張圖一邊過一邊不過。處理就是上面的：存分數不要提早二值化，
-然後量結論對閾值有多敏感。若「該死卻活著」的比例在閾值 0.01 和 0.02 之間翻倍，
-那個發現不成立。
-
-**C. 誘餌**
-
-「該死卻活著」的比例沒有參照就沒有意義。誘餌：**把該階的點整體平移超過 tau，再
-算一次同樣的比例。** 真效應要贏過誘餌。這和 repeatability 的 decoy 是同一個手法
-（第 1 節：每個判準都是勝過誘餌，不是超過某個絕對值）。
-
-#### 一個免費的檢查，寫 `FStack`/`RStack` 時第一個寫
-
-**ds=1 的時候 'F' 和 'R' 是同一張圖。** 所以 'R' 在 ds=1 的偵測結果和 'F' 在 ds=1
-的必須**逐點完全一致**。
-
-這個斷言不花錢，而且它抓的是座標換算錯誤——「圖看起來很正常、數字全錯」的那一類，
-正是 `test_camera` 找到真 bug 的那一類（第 14 節）。
-
-### 3.3 Stage C — 解析度語意頭（`SemanticPoints/`）
-
-在共享 backbone 上多接一個頭，用 Stage B 的存亡表當 label。
-
-#### label 是相對的，不是絕對的
-
-這是 Stage A 約束三的直接後果，也是這個階段唯一真正需要想清楚的設計點。
-
-若 label 用**絕對** rung 編號（channel k = 「在 ds=2^k 存活」），網路必須先知道
-自己看的是哪一階才可能預測——那等於把 ds 從後門送回輸入端。同一張影像，如果它
-其實是 ds=1 的 tile，答案是一組；如果它是 ds=4 的 tile，答案是另一組。函數不是
-良定義的。
-
-所以 label 是**相對**的：
-
-```
-channel j = 「這個點在 (本 tile 的 ds) x 2^j 還在不在」
-j 屬於 {+1, +2, +3}，可選加上 {-1, -2}
-```
-
-網路學的是「這個角點禁不禁得起再縮一半」，純從外觀。這對 LocaScope 本身也更
-有用：真實 query 的 mpp 是估的，我們能問的問題本來就是相對的。
-
-副作用：**ds 跨 slide 不可比這件事在這裡自動消失了**。相對階梯問的是倍率，而
-倍率沒有單位。BRACS 的 4x 金字塔和 Ki67 的 2x 金字塔在 `j=+1`（縮一半）這件事
-上意思完全一樣。這是選相對編號換到的第二個好處，不是設計目標。
-
-#### 為什麼是 multi-label sigmoid，不是 L-way 分類
-
-存活不是 one-hot。一個點在 `{j=1,2}` 活、`{j=3}` 死，這是一個「帶」。`2^J` 種
-樣態裡只有大約 `J(J+1)/2` 種是連續的帶。強行做成分類，要嘛丟掉非帶樣態的資訊，
-要嘛先假設所有樣態都是帶——而那個假設沒有人驗證過。
-
-所以：學完整樣態（每階一個 sigmoid），然後**量**它有多常是連續帶。那個比例本身
-就是要寫進 `log/TODO.log` 的發現。如果它是 0.97，之後把頭簡化成預測
-`(j_lo, j_hi)` 兩個數字是有根據的；如果它是 0.6，那簡化會是一個安靜的錯誤。
-
-**那個比例是 Stage B 量的，不是 Stage C**（3.2 節「六種存活樣態」）。六種裡五種
-是連續帶、一種不是，而其中一種——**晚生型**（`j_lo` 在中間、`j_hi` 在最粗）——是
-「只有縮小才看得見的大結構」。訓練目標要選哪一種樣態不是 spec 要回答的問題，見
-`plan.md` 2.4。
-
-而閃爍要先扣掉閾值抖動造成的那一半再報（3.2 節噪音 B），否則「不是連續帶」的比例
-會被高估，把一個可以簡化的頭判成不能簡化。
-
-#### 監督在哪裡
-
-頭輸出 `[N, J, Hc, Wc]` 的 logits，和 descriptor 同一個 cell 網格。loss 只在
-**存亡表有 label 的那些 keypoint 位置**算（用 `grid_sample` 在該位置雙線性取樣），
-其餘位置遮掉。沒有 label 的位置不是負樣本，它只是沒被問過。
-
-#### 推論時的形狀（初步想法，前面做完再定案）
-
-目前的想法是：**輸入一個分類數 K，對某一個 rung 的圖推論，得到 keypoints 與
-descriptor，然後依 K 把這些 keypoint / descriptor 分到 K 個類。**
-
-這和上面的頭相容，但有一個要在設計時決定的分岔，先記在這裡：
-
-| 作法 | K 換掉要不要重訓 | 說明 |
-|---|---|---|
-| **K 是讀出（建議）** | 不用 | 頭學的永遠是 J 維存活向量；K 個類是在那個向量上做的一次分桶。K 是推論時的引數 |
-| K 是學出來的頭 | 要 | 頭直接輸出 K 路 softmax。K 一改，label 的定義就改了，整個 Stage C 重訓 |
-
-建議前者，理由就是那一欄：K 是「我現在想把點分成幾堆」，那是使用端的問題，不是
-模型的性質。存活向量是模型量到的東西，分桶是拿它來做的事。把 K 焊進模型等於每
-問一次不同的問題就要重訓一次。
-
-若採讀出，還要決定分桶的規則（等寬？照 `j` 的最大存活階？照存活向量的分群？），
-而那要等看過真實的存活向量分布——特別是 3.3 節那個「有多常是連續帶」的比例
-——才有得選。**這一節在 Stage A 與 Stage B 有產出之前不定案。**
-
 ---
 
-### 3.4 三個階段之間傳什麼
+### 3.2 Stage A 產出什麼
 
-```
-Stage A  --> KeypointLabelStore（HA label）+ 一個 checkpoint
-              checkpoint 帶 identity_json，所以 Stage B 說得出自己用了哪個 detector
-Stage B  --> SurvivalTable（parquet / CSV）
-              帶產生它的 checkpoint 的 identity_id，以及 stack_kind：
-              'R' 和 'F' 是兩個不同的問題，一張沒說是哪個的表沒有意義
-Stage C  --> 一個多了 resolution head 的 checkpoint
-```
-
-Stage B 的表必須記下 detector 的 `identity_id`。否則換一個 detector 重跑，兩張
-表混在同一個目錄裡，而它們量的是不同的東西——這正是 `FeatureStore` 存在的理由
-（`locascope/core/cache/Store.py` 開頭那段）。
+Stage A 產出 KeypointLabelStore（HA label）與一個帶 `identity_json` 的 checkpoint；接回 stage 3 見 §11。
 
 ---
 
@@ -712,38 +164,12 @@ training/SuperPathPoint/
     Datasets.py                # WsiTileDataset / HomographyPairDataset
     HomographicAdaptation.py   # label 產生器
     Trainer.py
-  SurvivalAnalysis/         # Stage B -- 核心
-    ChainStack.py              # F/R/C stack 準備
-    SurvivalProcess.py         # 真實量測（不含誘餌）：detect / anchors_of /
-                               #   anchors_of_generations(C) / nearest_detection /
-                               #   rival_at / probe_real(anchors, per_rung_detections)
-                               #   -> dist, score, rival
-    SurvivalTable.py           # SurvivalBatch/SurvivalMeta 容器
-    Patterns.py                # alive 向量 -> 六樣態（純函式）
-    Attribution.py             # 四種歸因（純函式）
-    Report.py（收斂後）        # pattern_table / attribution_table / cross_table / alive_of
-    NullModel.py               # 樣態分布顯著性（跟六樣態分類綁在一起，不是支線）
-                               # -- 支線：alpha 校準，獨立新檔案
-    AlphaCalibration.py         # probe_decoy(anchors, per_rung_detections, decoy_shift)
-                               #   -> decoy_dist, decoy_score（只在校準 alpha 時呼叫，
-                               #   重用 SurvivalProcess.nearest_detection 這個底層）；
-                               #   alpha_curve(dist, score, decoy_dist, decoy_score,
-                               #   rungs, alphas, tau_floor, threshold)；
-                               #   aggregate_curves(...)；offset_quantiles_of(...)；
-                               #   merge_anchors(...)（從 Report.py 搬過來，先歸這邊）
-  SemanticPoints/              # Stage C
-    ResolutionHead.py
-    Losses.py
-    Trainer.py
   cli/
     demo_homography.py         # diagnostic：每個 homography 操作單獨一格，不需模型
     demo_ha.py                 # diagnostic：3 個 view 各自的點 vs 聚合後的
                                #   label，三個閾值同框，每個 num 一格
     make_ha_labels.py
     train_superpathpoint.py
-    prepare_chain_stack.py     # F/R/C 三軸各自的 corpus，讀一張 slide 的三個 draw
-    survival_alpha_analysis.py # decoy_shift_* factory、畫圖、orchestration
-    train_semantic_points.py
     inspect_ha_labels.py       # diagnostic：把產出的 label 畫回 tile 上
 ```
 
@@ -753,7 +179,7 @@ training/SuperPathPoint/
 |---|---|
 | 模組本身（純邏輯，不 print / 不 plot / 不讀寫結果檔） | 上面那棵樹 |
 | CLI 與診斷工具 | `training/SuperPathPoint/cli/` |
-| 單元測試 | `tests/TestSuperPathPoint/test_*.py`（這個專案的九支；共用模組的測試留在上一層） |
+| 單元測試 | `tests/TestSuperPathPoint/test_*.py`（這個專案的十支；共用模組的測試留在上一層） |
 | 端到端品質量測 | `locascope/cli/bench/bench_*.py` |
 | SLURM jobscript | `deploy/slurm/` |
 | 跑出來的任何東西 | `/work/u26130998/result/`，repo 之外 |
@@ -1027,7 +453,6 @@ class KeypointNet(nn.Module, IdentifiedBuild):
     backbone:   Backbone
     detector:   DetectorDecoder
     descriptor: Optional[DescriptorHead]
-    resolution: Optional[ResolutionHead]   # Stage C 才有
 
     def forward(self, images) -> KeypointOutput: ...
 
@@ -1036,11 +461,10 @@ class KeypointOutput:
     cell_logits: Tensor           # [N, cell**2+1, Hc, Wc]   loss 吃這個
     prob_map:    Tensor           # [N, H, W]                解碼後的全解析度機率
     descriptors: Optional[Tensor] # [N, D, Hc, Wc]           已 L2 正規化的稠密圖
-    survival:    Optional[Tensor] # [N, J, Hc, Wc]           logits
 ```
 
 **NMS / top-k / 去邊界不在 forward 裡。** 它們是 `extract_keypoints(output, cfg)`
-這個獨立函式，回傳 `Keypoints(xy, score, desc, survival)`。理由和上游一致：訓練
+這個獨立函式，回傳 `Keypoints(xy, score, desc)`。理由和上游一致：訓練
 吃的是稠密的 `cell_logits`，後處理只在推論時發生；混在一起的話 loss 會意外地
 依賴一個不可微的閾值。
 
@@ -1153,11 +577,6 @@ class DsLadder(IdentifiedConfig):
 `ReadGeometry.level_for`（不比目標粗的最粗層，不上採樣）；三條規則都在
 `ReadGeometry`，各自回答一個問題。
 
-**`ChainStack`** — Stage B 的三個軸（`FStack`/`RStack`/`CStack`）。`FStack`/
-`RStack` 是 co-registered stack 的取樣與讀取，同一個 level-0 中心、每階各一張；
-`CStack` 是子嗣金字塔的純幾何，每階很多張，見「第三個軸：C」一節。`TileSampler`
-各 level 獨立取樣，沒有東西在做「同一個中心跨階對齊」這件事，才需要這個模組。
-
 **`WsiTileDataset` / `HomographyPairDataset`** — 前者一個 rung 的 tile + 它的 HA
 label；後者把前者包起來，每次吐 `(img, warp(img, H), H, valid_mask)` 給
 descriptor loss 用。
@@ -1252,11 +671,11 @@ config 必須同時開 `allow_artifacts: true`（`magic-point_coco_export.yaml:2
 
 scaling 的實際幅度是 `TN(1, scaling_amplitude/2)` = `TN(1, 0.1)`，也就是大約
 ±10~20%，**遠小於一階 ds（2x）**。所以「同 rung 的 HA」確實留在該 rung 之內，
-Stage B「一個 keypoint 在鄰近 rung 的存亡」這個問題才有意義。
+約束一（label 不跨 rung）才成立。
 
 這句話不是自明的，而且它是可以被打破的：把 `scaling_amplitude` 調到 0.7 以上，
 HA 的尺度抖動就會跨過半個 rung，Stage A 的 label 開始混入相鄰解析度的答案，
-而 Stage B 量到的存活率會無來由地上升——一個看起來像好消息的錯誤。所以
+而 rung 之間的 repeatability 會無來由地變好——一個看起來像好消息的錯誤。所以
 `scaling_amplitude` 的上限由 ds 階梯的間距決定，這條關係寫進
 `common/Homography.py` 的 docstring。
 
@@ -1323,7 +742,7 @@ warp 與各自的偵測 / 累積的 `mean_prob` / `counts` 圖 / 最後 top-M �
 | 資料集 | 片 | 新增理由 |
 |---|---|---|
 | BRACS（HE, SVS） | `BRACS_1228`、`BRACS_1476`、`BRACS_1936` | 最初的三片 |
-| ↑ 新增 | `BRACS_1579`（Group_BT） | 原本完全沒有 Group_BT——Type_N 是正常組織，架構上離 ADH/FEA/DCIS 最遠，而 keypoint 存活問的正是架構 |
+| ↑ 新增 | `BRACS_1579`（Group_BT） | 原本完全沒有 Group_BT——Type_N 是正常組織，架構上離 ADH/FEA/DCIS 最遠，而 keypoint 的偵測行為取決於架構 |
 | ↑ 新增 | `BRACS_1284`（Type_IC） | 測試集裡最大的類型，invasive carcinoma 跟另外四型都不一樣 |
 | Ki67（MRXS） | `S1104233`、`S1104360`、`S1151088` | 最初的三片，都是掃描批次 110208 |
 | ↑ 新增 | `S1103520`（110126）、`S1140701`（111018） | 原本三片只有兩個掃描批次；scanner/batch drift 幾乎沒被抽到 |
@@ -1361,10 +780,6 @@ ladder = (1, 2, 4, 8, 16, 32)
 
 缺的階（BRACS 的 2 與 8）由 `DsLadder` 讀細一層再降採樣（見 6.2）。兩個資料集因此
 在每一階都供料。
-
-這同時是 Stage B 需要的形狀。若用 native level 當階梯，`j=+1` 在 4x 金字塔是 x4、
-在 2x 金字塔是 x2，兩個資料集問的不是同一個問題——相對階梯的整個好處就沒了
-（見 3.3）。
 
 #### `tile_size` 三種，而這張表不是矩形
 
@@ -1418,8 +833,8 @@ rung**——每個 model 拿到它自己的 footprint 容許的最大階數：
 
 **這就是為什麼不從 1024 裁出 256。** 巢狀裁切看起來省 HA（跑一次 16 個單位，
 而不是 1 + 4 + 16 = 21），但從 1024 裁出來的 256 只覆蓋 ds 1-8——獨立抽的 256
-覆蓋 ds 1-32。少掉的是最粗的兩階，而那正是 Stage C 的相對存活 label 最有資訊的
-地方。省下的 5 個成本單位買不到那兩階。
+覆蓋 ds 1-32。少掉的是最粗的兩階。
+省下的 5 個成本單位買不到那兩階。
 
 代價要記下來：三份 label 互相不一致。不同尺寸的邊界侵蝕比例不同（見下），
 homography 相對於內容的尺度也不同。**所以三個 model 之間的比較必須在固定的評估
@@ -1827,7 +1242,7 @@ tile 256 @ ds 32  ->  256 x 2.9 x 32 = 23757     過牆，死
 tile 256 的上限   ->  8192 / (256 x 2.9) = ds 11  ->  只剩 rung 1, 2, 4, 8
 ```
 
-**掉最粗的兩階**——正是 Stage C 的相對存活 label 最有資訊的地方。
+**掉最粗的兩階。**
 
 所以兩件事分開：
 
@@ -1910,23 +1325,13 @@ loss = lambda_d * s * positive_dist + (1 - s) * negative_dist
 cell 8 上是 32x32 = 1024 個 cell，1024^2 = 1M 對，可以接受。若 tile 加大到 512
 就是 16M 對，那時要換 sparse 版——先量再換，不要預先最佳化。
 
-### 7.3 resolution（Stage C，新的）
+### 7.3 加總
 
 ```
-loss = BCEWithLogits(pred[labeled], alive[labeled], pos_weight=w)
+L = detector(I) + detector(warp(I)) + lambda_loss * descriptor
 ```
 
-`w` 每一階各一個，由該階實測的存活率決定，不是猜的。遮罩只留存亡表有 label 的
-位置——沒被問過的位置不是負樣本。
-
-### 7.4 加總
-
-```
-L = detector(I) + detector(warp(I)) + lambda_loss * descriptor + lambda_res * resolution
-```
-
-前三項的形狀與權重照上游 `super_point.py:73-92`。`lambda_res` 是新的，第一版設成
-讓兩項 loss 在第一個 epoch 結束時量級相當，並把那個量級記進 TODO.log。
+三項的形狀與權重照上游 `super_point.py:73-92`。
 
 ---
 
@@ -1954,8 +1359,8 @@ checkpoint 的內容：
 {'state_dict', 'optimizer', 'scheduler', 'cur_ep', 'identity_json'}
 ```
 
-前四個照 GMR-Conv。`identity_json` 是加的，而且是關鍵：Stage B 的存亡表必須說得
-出「我是哪個 detector 產的」，否則換了 detector 之後兩張表混在一起，量的是不同
+前四個照 GMR-Conv。`identity_json` 是加的，而且是關鍵：下游拿 checkpoint 的人必須說得
+出「我是哪個 detector 產的」，否則換了 detector 之後兩批結果混在一起，量的是不同
 的東西。這是把 `ConfigIdentity` 的紀律套到一個**訓練出來的**模型上——config 說
 要建什麼，權重說建出了什麼，而 finetune 正是這兩者分岔的地方
 （`ConfigIdentity.py:253` 的 docstring 已經寫了這句）。
@@ -2110,7 +1515,7 @@ CLAUDE.md 的規則：在任何以小時或數十 GB 計的執行之前，先寫
 | `test_homography` | `warp_points(H_inv) . warp_points(H)` = identity 到 1e-6；影像 warp 與點 warp 一致（單一亮點的 argmax 落在點 warp 說的位置）；cv2 路徑與 `grid_sample` 路徑一致 | (x,y)/(row,col) 互換、正負號錯。在 0 和 180 度看不出來，90 和 270 度致命——`Camera.output_to_level0` 就是被這個咬過的，而且是靠對誘餌評分才抓到 |
 | `test_homographic_adaptation` | 塞一個只回固定點的假 detector：aggregate 的峰值在那個點、`counts` 等於 valid mask 蓋到它的 homography 數；且贏過「位移一個 cell」的誘餌 | aggregate 的座標系反了（用 H 而不是 H_inv warp 回來）。結果會是一張看起來合理但整體偏移的機率圖 |
 | `test_detector_decoder` | depth-to-space 來回：已知 argmax 的 cell 張量，解碼後最大值落在對應像素；dustbin 是被丟掉而不是被算進去 | 通道排列錯（`(cell,cell)` 的 row-major/col-major），keypoint 會轉置 |
-| `test_mpp_stack` | 同中心兩階 tile，細的降採樣後與粗的算正規化互相關 > 0.9，且贏過位移一 tile 的誘餌 | co-registration 的中心算錯。這是 `test_camera` 在 Stage B 的對應物，那個測試找到過真 bug |
+| `test_mpp_stack` | 同中心兩階 tile，細的降採樣後與粗的算正規化互相關 > 0.9，且贏過位移一 tile 的誘餌 | co-registration 的中心算錯。這是 `test_camera` 的對應物，那個測試找到過真 bug |
 | `test_keypoint_label_store` | 存讀來回；`require=` 對不上時拒絕；`n_kp` 與 `kp_xy` 的 padding 一致 | 兩個設定的 label 互相覆蓋。照 `test_store` |
 | `test_ds_ladder` | 每個 rung 挑到的 level 的 ds ≤ 目標；在 4x 與 2x 兩種金字塔上各驗一次 | 挑到偏粗的一側 -> 靜靜地上採樣。這正是不能重用 `coarser_level` 的原因 |
 | `test_tile_sampler --only pretile`、`test_corpora` | 中心裁切取回植入的方塊，而偏 ±1 格的裁切取不回（誘餌）；`Corpus.read` 的中心裁切就是 draw 位置上的那個 tile，贏過偏一格的讀取（`--wsi`，4x 與 2x 金字塔各一）；recipe、rung、tile、倍率各自改動都會換 key，job 不會 | 裁切偏一格 -> 每張圖對每個 label 都偏一像素，訓練照樣收斂，模型只是「差一點」 |
@@ -2162,17 +1567,15 @@ teacher 是 COCO domain 的權重，H&E 是 out-of-domain，label 的品質是�
 | 4 | 包上游權重成 teacher + HA + label store | 一片 slide、一個 rung 的 label | 第一個真實的未知數。同時量 HA 的 wall clock（§13） |
 | 5 | `inspect_ha_labels` 看圖 | 決定：繼續，還是換 teacher | **決策點。** COCO 權重在 H&E 上可能根本不work |
 | 6 | `KeypointNet` + loss + Trainer，VGG backbone | **`model_256_gray` 與 `model_256_rgb` 兩個 student** | 先把管線跑通，用最小的 backbone。兩個 student 共用同一批 HA label（座標不在乎通道數） |
-| 7 | repeatability bench + 誘餌 | 第 1 節第一、四列的數 | 決定要不要 round 2，以及灰階 / RGB 哪個進下一步 |
-| 8 | `TileEncoderBackbone` + `UpsampleDecoder` | foundation model 那條路 | 類別已經寫好（`SuperPoint/EncoderBackbone.py`，5.3），**還沒接進 `KeypointNet`**：`KeypointNetConfig.backbone` 標的是 `VggBackboneConfig`，而 `wired()` 沒有載權重就算不出 `out_channels`。接法本身是一個決定（`KeypointNet` 收一個建好的 backbone，還是這支帶一張寬度表），留到管線跑通再說。撞得到的六件事先想過一輪，見 13 節「換成 pretrain 在 WSI 的 encoder」 |
-| 9 | Stage B：`ChainStack`（`FStack`/`RStack`）+ `SurvivalTable` | 存亡表 + 連續帶的比例 | 需要一個堪用的 detector 才能開始。`CStack` 是後續加的第三軸，不在這一步的範圍 |
-| 10 | Stage C：resolution head | 第 1 節第三列的數 | 需要存亡表 |
-| 11 | `SuperPathPointLocalizer` + `bench_locascope` | 對 SIFT 的比較 | 最終判準 |
+| 7 | repeatability bench + 誘餌 | 第 1 節第一、三列的數 | 決定要不要 round 2，以及灰階 / RGB 哪個進下一步 |
+| 8 | `TileEncoderBackbone` + `UpsampleDecoder` | foundation model 那條路 | 類別已經寫好（`SuperPoint/EncoderBackbone.py`，5.3），**還沒接進 `KeypointNet`**：`KeypointNetConfig.backbone` 標的是 `VggBackboneConfig`，而 `wired()` 沒有載權重就算不出 `out_channels`。接法本身是一個決定（`KeypointNet` 收一個建好的 backbone，還是這支帶一張寬度表），留到管線跑通再說。撞得到的五件事先想過一輪，見 13 節「換成 pretrain 在 WSI 的 encoder」 |
+| 9 | `SuperPathPointLocalizer` + `bench_locascope` | 對 SIFT 的比較 | 最終判準 |
 
 排在這條線**之後**、不進 v1 的：
 
 | 做什麼 | 為什麼在後面 |
 |---|---|
-| `model_512` / `model_1024` 的抽取與訓練 | 第 1 節第五列要固定評估協定才比得了；256 那條線沒走完之前，協定本身還沒被驗證過 |
+| `model_512` / `model_1024` 的抽取與訓練 | 第 1 節第四列要固定評估協定才比得了；256 那條線沒走完之前，協定本身還沒被驗證過 |
 | leave-one-stain-out arm（3 HE 訓 / 3 Ki67 測，反向亦然） | 這是唯一能量到跨染色泛化的形狀（6.5 末段）。用同一批 tile，不必重抽 |
 
 第 5 步是真正的決策點，不是形式。它可能的結論是「上游權重在 H&E 上產不出可用的
@@ -2205,23 +1608,6 @@ label」，那時的選項是換 SIFT/Harris 當 teacher，或補做 SuperPoint 
 WSI 的紋理是準週期的（腺體、細胞核陣列），homography 之下的重複性可能和自然影像
 的角點很不一樣——可能更好（結構豐富），也可能更糟（自相似讓到處都像角點）。上游的
 100 是自然影像的數字，沒有理由直接繼承。
-
-### `alpha`（Stage B 的配對半徑，`tau = max(tau_floor, alpha * d_coarse)`）
-
-**它決定 Stage C 的 label 本身。** 存活率整條都是它切出來的：
-
-- alpha 太小：一個真的存活、但在粗階被定位到 2 個粗像素外的點被判為死。存活率
-  系統性偏低，Stage C 學到「幾乎沒有東西存活」——那會被讀成關於組織的發現，而不是
-  關於閾值的人工物。
-- alpha 太大：什麼都配得到，存活率逼近 1，頭沒有東西可學。第 1 節第三列的
-  「贏不贏得過常數基線」會正確地說沒有——但要等整個 Stage B 跑完才知道。
-
-所以 alpha 決定的是**Stage C 的 label 帶不帶資訊**。
-
-**怎麼定：畫出跨階最近鄰距離的分布。** 眾數要明顯落在 tau 之內、尾巴落在外面。
-若那個分布是單峰而且沒有分離，那就表示「同一個點」在那個階差上根本不可判定——
-**那句話本身就是發現**，不是一個要用數字填掉的缺口（ClaudeRules §10）。
-起始值 1.5 個粗階像素，第一次跑當校準跑。
 
 ### `M` / 點密度
 
@@ -2274,7 +1660,7 @@ WSI 的紋理是準週期的（腺體、細胞核陣列），homography 之下�
 - 反方向：RGB 的 detector 可以靠染色來認點，跨染色的泛化可能更差。
 
 **量得到的**：兩個 student 在 held-out 兩片上的 repeatability，**逐片分開報**。
-一片贏一片輸就是「差異是片子的性質」，兩片不夠判，記成未決（§1 第四列）。
+一片贏一片輸就是「差異是片子的性質」，兩片不夠判，記成未決（§1 第三列）。
 
 **量不到的**：上面第三點。**兩種染色都在訓練集裡**，所以 held-out 上的數字說的是
 「換一片沒看過的玻片」，不是「換一種沒看過的染色」。要量得加 leave-one-stain-out
@@ -2285,7 +1671,7 @@ arm（6.5 末段），用同一批 tile，v1 不做。在那之前，結論裡�
 
 **為什麼。** 同一片的 tile 共用染色批次、掃描機、切片厚度與組織來源。兩片合併成
 一個數之後，「A 比 B 好 0.002」可能整個來自其中一片的個性——**分開報是唯一能發現
-這件事的方法**。這不是「順便多記一點」，它是 §1 第四列那條判準能不能執行的前提：
+這件事的方法**。這不是「順便多記一點」，它是 §1 第三列那條判準能不能執行的前提：
 判準寫的是「其中一個在兩片上都贏」，而合併後的單一數字**回答不了那句話**。
 
 **記什麼。** 每個 arm x 每片一列：
@@ -2307,7 +1693,7 @@ mean_points_per_view, detector, warped_detector, descriptor_scaled, total
 
 **「兩片都贏」贏的是 `repeatability_margin`。** arm A 在 `BRACS_1598` 和
 `S1103627,G7E,110127` 上的 margin **都**高於 arm B 才算贏。一片贏一片輸 → 差異是
-片子的性質，兩片不夠判 → **記成未決**（§1 第四列），不是取平均。
+片子的性質，兩片不夠判 → **記成未決**（§1 第三列），不是取平均。
 
 ### 四個 arm：RGB / 灰階 x 有預訓練 / 無預訓練
 
@@ -2352,11 +1738,11 @@ HA label 是**上游 v6** 產的（第 4 節 Teacher）。gray student 從上游
 
 #### 兩片 held-out 撐不起四個 arm
 
-四個 arm 是六組兩兩比較，而片數沒有變。§1 第四列的「未決」在這裡不是例外而是常態，
+四個 arm 是六組兩兩比較，而片數沒有變。§1 第三列的「未決」在這裡不是例外而是常態，
 **加 arm 不能解決它**——要嘛加片子，要嘛把這一輪的目標寫成「排除明顯壞的組合」而
 不是「宣告贏家」。
 
-### 換成 pretrain 在 WSI 的 encoder（第 12 節第 8 步）—— 現在就能想清楚的六件事
+### 換成 pretrain 在 WSI 的 encoder（第 12 節第 8 步）—— 現在就能想清楚的五件事
 
 第 8 步只寫了一句「接法本身是一個決定，留到管線跑通再說」。這裡先把「跑通之後
 會撞到什麼」想過一輪，好讓那一步真的動手時是照計畫走，不是邊做邊發現。
@@ -2399,26 +1785,16 @@ forward——**frozen 省的是 backward，不是 forward**，而一個 1.1B 參
 24 小時上限，這幾個數字是照 VGG 這顆幾百萬參數的 backbone 量出來的，foundation
 encoder 這條線要重新校（ClaudeRules §8），不是照搬。
 
-**五、`identity_id` 要在真的訓之前用便宜的斷言釘住，不要等 Stage B 才發現記錯。**
+**五、`identity_id` 要在真的訓之前用便宜的斷言釘住，不要等下游才發現記錯。**
 `EncoderBackbone.py:170-177` 解釋了為什麼 trunk 特意不當 `nn.Module` 的
 child（checkpoint 不會多出幾 GB 的凍結浮點數，靠 `encoder_id` 記是哪份權重）。
-Stage B 的存亡表**必須**記下 detector 的 `identity_id`（本節「四個 arm」上面
-`alpha` 那段），換一個 detector 重跑，兩張表才分得清。不管接法選哪一種（收
+不管接法選哪一種（收
 build 好的物件，還是自己算寬度表），wired 進去之後第一件事是斷言：同一份
 config 兩次 build 出**同一個** `identity_id`，換一顆權重（或換一個 HF
 revision）出**不同的** `identity_id`。這是「便宜的斷言擋在貴的跑之前」（第
-10 節）的又一個例子——沒斷言，Stage B 記混的成本是要重跑整個存亡分析才發現。
+10 節）的又一個例子。
 
-**六、「F 跟 R 是同一個機制」這條結論是為 VGG 的局部感受野證明的，foundation
-encoder 可能不成立。** 3.2 節的 F/R 等價論證（F stack 讀金字塔的粗解析度、R
-stack 是同一批 pixel 降採樣再插值，兩者「唯一差別是感受野蓋到多少組織」）前提
-是 VGG 84 output px 的**局部**感受野。ViT 的 attention 是全域的（或接近全域），
-一個 output token 在 tile 內就已經看得到整張 tile，F/R 兩個 stack 在
-foundation encoder 底下可能不再是「同一個機制的兩個現場」——這件事現在**沒有
-證據支持也沒有證據反對**，只是提醒：換 encoder 之後，Stage B 若要對 foundation
-detector 重跑存亡分析，3.2 節的論證要重新檢查，不能預設它自動成立。
-
-不在這六件事裡、但同樣要注意的：HA 的 teacher 標籤和 backbone 選擇無關（teacher
+不在這五件事裡、但同樣要注意的：HA 的 teacher 標籤和 backbone 選擇無關（teacher
 永遠是上游 v6 權重），但 student 吃進去的像素要用**新 encoder 自己的
 normalize**——`Datasets.py:414` 現在只做 `/ 255.0`，foundation encoder 是照自己
 的 mean/std（甚至自己的 resize/crop）訓的，`_spatial_forward` 明講「no

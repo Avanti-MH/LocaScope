@@ -191,8 +191,9 @@ def _rungs(corpus, paths, args):
     """`[(slide path, ds, [Tile])]` of ONE corpus over `paths`, `--ds` only
     when given, coarse rungs last.
 
-    One corpus by address, never a search: a cache holds stage A and stage B
-    of the same slides on purpose, and a search that returned both would
+    One corpus by address, never a search: a cache holds draws of the same
+    slides under different recipes or rungs on purpose, and a search that
+    returned several would
     spend the hours-to-days HA step twice and write labels for a corpus nobody
     asked for -- nothing would raise, and the extra labels would look exactly
     like the wanted ones.

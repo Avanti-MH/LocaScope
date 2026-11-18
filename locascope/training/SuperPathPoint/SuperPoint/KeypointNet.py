@@ -69,7 +69,6 @@ class KeypointOutput:
     cell_logits: torch.Tensor              # [N, cell**2+1, Hc, Wc]  the loss eats this
     prob_map:    torch.Tensor              # [N, H, W]               decoded
     descriptors: Optional[torch.Tensor] = None   # [N, D, Hf, Wf], L2-normed
-    survival:    Optional[torch.Tensor] = None   # [N, J, Hc, Wc], Stage C
 
     #: The BACKBONE's stride, carried because `descriptors` lives on the
     #: backbone's grid and sampling from it needs to know what one of its
@@ -88,7 +87,6 @@ class Keypoints:
     xy:       np.ndarray                   # [K, 2] int16, input pixels
     score:    np.ndarray                   # [K] float32
     desc:     Optional[np.ndarray] = None  # [K, D] float32
-    survival: Optional[np.ndarray] = None  # [K, J] float32
 
     def __len__(self) -> int:
         return int(len(self.xy))
@@ -288,7 +286,6 @@ class KeypointNet(nn.Module, IdentifiedBuild):
             _require(cfg.descriptor.in_channels == width,
                      f'descriptor.in_channels is {cfg.descriptor.in_channels} '
                      f'and the backbone emits {width}')
-        self.survival = None            # Stage C, spec.md 12 step 10
 
         self.cell = self.detector.cell
         self.stride = self.backbone.stride

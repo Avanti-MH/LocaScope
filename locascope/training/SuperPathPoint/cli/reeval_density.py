@@ -218,8 +218,7 @@ def _slides_from(recorded):
     """The held-out stems a checkpoint recorded, in either of the two formats.
 
     The writer uses `json.dumps`, which needs no undoing. What follows is for
-    checkpoints that recorded `','.join(stems)`, which Stage B's detectors
-    still are.
+    checkpoints that recorded `','.join(stems)`, the older format.
 
     UNDOING `','.join(stems)` WHEN A STEM CAN ITSELF CONTAIN COMMAS.
 

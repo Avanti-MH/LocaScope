@@ -18,9 +18,9 @@ from locascope.paths import LOG_DIR, OUTPUT_ROOT, RESULT_DIR, job_result_dir   #
 #
 # ONE JOB FOR ALL THE DRAWS. `made_by` is the job that produced a cache, and
 # whichever entry point first reads a corpus of a slide draws it -- so every
-# one of them defaults to CORPUS_JOB's tree, the corpus address tells stage A
-# and stage B apart in it (common/Corpora.Corpus), and a reader names another
-# job only through `--draw-cache-job`.
+# one of them defaults to CORPUS_JOB's tree, the corpus address tells the
+# corpora apart in it (common/Corpora.Corpus, read by address, never searched),
+# and a reader names another job only through `--draw-cache-job`.
 CORPUS_JOB = 'SuperPathPointCorpus'
 #: The mask SuperPathPoint's corpora are drawn through, and who made it.
 CORPUS_SEG = 'uni2_pca'
@@ -97,18 +97,13 @@ def slides_from_args(args, seed: int = 0) -> List[str]:
     return paths
 
 
-# ── the two caches made from those corpora ───────────────────────────────────
+# ── the cache made from those corpora ────────────────────────────────────────
 #
 # In the producer's tree like every other cache: the producer defaults to its
 # own job name, a reader to the producer's, and either is named with the flag.
-# The labels sit under the draw they were made on (`KeypointLabelStore`),
-# the chain-stack tiles under their slide (`ChainStack`).
+# The labels sit under the draw they were made on (`KeypointLabelStore`).
 #: Who makes the keypoint labels: make_ha_labels.py, MakeHaLabels.sh.
 LABELS_JOB = 'MakeHaLabels'
-#: The chain-stack tile cache has no single producer: whichever entry point
-#: reads a C descendant from the slide writes it (survival_alpha_analysis and
-#: demo_survival_analysis by default, prepare_chain_stack when asked), so each
-#: defaults to its own job name and shares another's with --chainstack-cache-job.
 
 
 def add_labels_args(ap, *, produces: bool = False) -> None:
@@ -124,28 +119,3 @@ def labels_root(args) -> str:
     """The job whose tree holds the keypoint labels: what
     `KeypointLabelStore` takes as its root."""
     return args.labels_cache_job
-
-
-def add_chainstack_args(ap, job: str, *, on: bool) -> None:
-    """`--chainstack-cache-job` (default `job`, this entry point's own name):
-    whose chain-stack tiles (`slide=<s>/chainstack/` in its tree). `on` keeps the
-    entry point's own default -- the analyses cache, prepare_chain_stack does
-    not (RStack.from_own says why) -- and the flag flips it."""
-    from locascope.core.cache.Cache import job_name                                     # noqa: PLC0415
-    ap.add_argument('--chainstack-cache-job', default=job_name(job),
-                    help='the job whose chain-stack tile cache is read and '
-                         'written')
-    if on:
-        ap.add_argument('--no-chainstack-cache', dest='chainstack_cache',
-                        action='store_false', help='read every tile fresh')
-    else:
-        ap.add_argument('--chainstack-cache', dest='chainstack_cache',
-                        action='store_true', help='cache the tiles read')
-
-
-def chainstack_root(args):
-    """The job whose tree holds the tile cache, or None when it is switched
-    off."""
-    if not args.chainstack_cache:
-        return None
-    return args.chainstack_cache_job

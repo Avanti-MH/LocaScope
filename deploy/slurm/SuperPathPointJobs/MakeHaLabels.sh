@@ -108,8 +108,9 @@ SCORE_THRESHOLD=0.015
 LADDER="0.001 0.015 0.025"
 
 # Which corpus: a recipe name from common/Corpora.RECIPES. ONE corpus by
-# address -- the draw cache holds stage A and stage B of the same slides on
-# purpose, and labelling both is this step run twice, half of it on a corpus
+# address -- the draw cache holds draws of the same slides made with other
+# recipes or rungs on purpose, and labelling them all is this step run several
+# times, most of it on a corpus
 # nobody asked for. A slide whose draw is not cached yet is drawn here, into
 # DRAW_CACHE_JOB's tree, and its pixels are read from the slide as HA needs them.
 CORPUS="${CORPUS:-stageA}"

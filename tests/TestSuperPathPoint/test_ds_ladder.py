@@ -301,10 +301,9 @@ def t_ladder_guards_its_own_shape():
     """Empty, non-positive, or unsorted rungs are all mistakes worth a raise.
 
     Ascending order is required because a rung's INDEX is used as an ordering
-    everywhere downstream -- Stage B's survival vector is indexed by it, and
-    Stage C's relative rungs are differences of those indices. An unsorted
-    ladder would make `j = +1` mean "one step coarser" for some pairs and "one
-    step finer" for others, with nothing to signal it.
+    everywhere downstream, and a difference of indices is a relative rung. An
+    unsorted ladder would make `j = +1` mean "one step coarser" for some pairs
+    and "one step finer" for others, with nothing to signal it.
     """
     for bad, why in ((), 'empty'), ((1., -2.), 'negative'), ((4., 1.), 'unsorted'):
         try:

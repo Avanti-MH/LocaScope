@@ -104,9 +104,9 @@ rungs" cannot both hold. `bucket_frame` says which one is given up:
 THE DEFAULT IS 'per_rung', because the floors exist to control what each rung
 CONTAINS, and that is the thing every consumer of a single rung depends on.
 
-BUT STAGE B WANTS 'at_inherit'. A survival analysis stratified by bucket --
-"do keypoints in tissue-dense tiles survive the ladder better than ones at the
-edge?" -- needs the stratum to mean one thing along the whole chain. Under
+BUT A STRATIFIED ANALYSIS WANTS 'at_inherit'. An analysis of chains stratified by
+bucket -- "do keypoints in tissue-dense tiles behave differently from ones at
+the edge?" -- needs the stratum to mean one thing along the whole chain. Under
 'per_rung' a chain drifts between buckets as it climbs, and grouping by bucket
 at rung k groups a different set than at rung k+1: the question is not
 answerable, and it is not answerable in a way that produces a number rather
@@ -114,8 +114,8 @@ than an error.
 
 So: 'per_rung' for a corpus that trains, 'at_inherit' for a corpus that is
 analysed by stratum. It is in `sampler_id` because the two are different
-corpora, and the failure of picking wrong is a table of survival rates whose
-rows are not comparable.
+corpora, and the failure of picking wrong is a table whose rows are not
+comparable.
 
 TWO STACK KINDS, AND THE DIFFERENCE IS WHICH QUANTITY IS HELD
 ===============================================================
@@ -130,9 +130,8 @@ With the centre fixed, `footprint_l0 = tile * ds` leaves one free choice:
                            real detail.
 
 Both are trainable -- 'R' returns `tile` px, so a fixed-input student eats it.
-They answer different questions, and a survival number that does not say which
-is meaningless: 'F' asks whether a keypoint survives a wider field, 'R' asks
-whether it survives losing resolution. That is why `stack_kind` is in the
+They answer different questions, and a number that does not say which is
+meaningless: 'F' asks about a wider field, 'R' about losing resolution. That is why `stack_kind` is in the
 identity rather than being a read-time flag.
 
 WHAT EACH TILE CARRIES
@@ -169,8 +168,8 @@ A CHAIN IS COMPLETE OR IT SAYS SO
 A correspondence with holes in it is not a correspondence. `stacks()` returns
 complete chains only; `stacks(complete_only=False)` returns the rest with the
 missing rungs named. A four-rung chain returned as if it were six reads as
-"the keypoint died at ds 16" when it means "ds 16 never sampled it", and those
-two are the whole of Stage B's conclusion.
+"the keypoint died at ds 16" when it means "ds 16 never sampled it", and a
+reader of the chain cannot tell those two apart.
 
 A Sample CARRIES COORDINATES, NEVER A HANDLE, NEVER PIXELS
 ============================================================
@@ -1683,7 +1682,7 @@ class TileSampler:
         A centre chosen at ds 1 and carried to ds 32 has a footprint 32x
         larger, so two centres a few hundred px apart are now almost the same
         tile. Enforcing the overlap bound here would drop members and leave
-        `inherit_id`s that do not resolve -- which a survival analysis reads as
+        `inherit_id`s that do not resolve -- which a reader of the chain takes as
         "the keypoint died", when it means "the tile was never cut". So they
         are exempt, and how many of them breach the bound is REPORTED instead
         of being silently allowed.
@@ -1770,9 +1769,9 @@ class TileSampler:
         # `sampler_id` hash and the `stack_kind` field of the written meta --
         # and NOTHING reads it while choosing tiles (`SampleMeta.stack_kind`
         # comes from `plan.stack_kind`). So the two disagreeing writes a corpus
-        # of 'F' tiles whose meta.json says 'R', silently, and a survival table
-        # built on that meta is about the other question entirely (spec.md 3.2:
-        # a survival number that does not say which axis is meaningless).
+        # of 'F' tiles whose meta.json says 'R', silently, and an analysis
+        # built on that meta is about the other question entirely (a number
+        # that does not say which axis is meaningless).
         kinds = {q.stack_kind for q in plans}
         if kinds != {cfg.inherit.stack_kind}:
             raise ValueError(
@@ -1829,7 +1828,7 @@ class TileSampler:
 
             if cfg.richness.bucket_frame == 'at_inherit':
                 # The bucket decided at `source_rung`, carried unchanged.
-                # A chain then has ONE bucket -- what a per-bucket survival
+                # A chain then has ONE bucket -- what a per-bucket
                 # analysis needs -- and the quotas act only on the
                 # remainder, which is what that costs.
                 for m in inherited:
@@ -1954,8 +1953,8 @@ class TileSampler:
         Complete only by default, because the alternative is a number that
         lies: a four-rung chain handed over as if it were six reads as "the
         keypoint died at the two missing rungs" when it means "those rungs
-        never cut a tile there", and telling those apart is the whole of a
-        survival measurement. `complete_only=False` returns the rest as well;
+        never cut a tile there", and telling those apart is the whole of
+        reading a chain. `complete_only=False` returns the rest as well;
         `incomplete()` says what each is missing.
         """
         if complete_only is None:

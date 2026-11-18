@@ -180,7 +180,7 @@ class GridBlock:
     offset: Optional[torch.Tensor]
 
 def resample(img, w, h, method) -> np.ndarray          # 原 Render.py
-def degrade_resolution(img, ds, out_side) -> np.ndarray  # 原 Render.py；ChainStack 直接從這裡匯入
+def degrade_resolution(img, ds, out_side) -> np.ndarray  # 原 Render.py
 
 # ── query_sim/camera.py（Camera → Render，大改）─────────────────────────────
 #   REAL_PHOTO_SENSOR 在 ReadGeometry（純幾何）；讀取的 margin 由 read_margin 從 cfg 推導
@@ -361,7 +361,7 @@ config 的值只寫在一個地方：基礎模組裡的 RECIPES 表。每個 ent
 | `MASK_RECIPES` | `locascope/core/tiles/TissueMaskConfig.py` | `none`、`hsv`、`hest`、`uni2_pca`（`--seg`） |
 | `SAMPLER_RECIPES` | `locascope/core/tiles/TileSampler.py` | `lattice`（class 預設寫出來，給 diagnostic 當起點）、`reference-bank`（stage 1 的參考庫、tile bench 的參考 store） |
 | `FOV_RECIPES` | `query_sim/FovSupply.py` | `bench`（四個 bench 共用，`--fov`）、`bench-real`（`bench` 但 gap 取自 ki67_with_photo 的真實顯微鏡照片：較暗、無暗角、較銳利、放大 1.12 倍）、`plain`（class 預設寫出來）、`routing-query`、`routing-support-native`（ClassifyingRoutingHead 的兩個相機模板） |
-| `RECIPES` | `training/SuperPathPoint/common/Corpora.py` | `stageA`、`stageB-fOwn`、`stageB-cOwn` |
+| `RECIPES` | `training/SuperPathPoint/common/Corpora.py` | `stageA` |
 | `KNN_RECIPES` | `stage1_estimation/KnnEstMpp.py` | `gigapath`、`uni2`（`--stage1 knn:<名>`） |
 | `CLASSIFIER_RECIPES` | `stage1_estimation/ClassifierEstMpp.py` | `uni2-mlp-ord-b`；一個 checkpoint 一個 entry，由使用者決定列哪些 |
 | `PROTOTYPE_RECIPES` | `stage1_estimation/PrototypeEstMpp.py` | `uni2-attn-set-transformer-attn-score-cross-on` |
@@ -444,7 +444,6 @@ Masks/slide=<stem>/mask/                                   所有 trainer 和 be
 <made_by>/
 └── slide=<stem>/
     ├── mask/                                              MaskMaker
-    ├── chainstack/                                        ChainStack 讀過的 tile
     └── seg=<seg_id>/region=<region_id>/
         ├── grid=t<tile>-o<0|1>/features/                  FeatureMapCache（stage 2 的整層特徵）
         ├── photos=<photo_set_id>/                         一組真實照片（locate_photo；沒有 plan/draw/render 這條合成的鏈）

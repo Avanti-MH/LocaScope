@@ -78,8 +78,7 @@ KI67=/work/u26130998/datasets/Ki67_with_photo
 # Each addition answers something the earlier set of six could not:
 #
 #   Group_BT was absent entirely -- Type_N is normal tissue, the furthest in
-#     architecture from ADH / FEA / DCIS, and keypoint survival is a question
-#     about architecture
+#     architecture from ADH / FEA / DCIS
 #   Type_IC is the largest type in the test set and invasive carcinoma is
 #     unlike the other four
 #   the three Ki67 slides were 110208, 110208 and 111220, i.e. two batches.
