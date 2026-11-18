@@ -19,7 +19,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
@@ -294,6 +294,10 @@ def _factories():
             RerankerDualConfig(encoder=GigaPathEncoderConfig()))),
         # stop=True: `min_confidence` is identity only then (the test starts from a config where every identity field counts)
         'SiftRansacConfig': lambda c: c(stop=True),
+        'PointLocalizerConfig': lambda c: c(stop=True),
+        'LocalizerSiftConfig': lambda c: c(stop=True),
+        'LocalizerLoftrConfig': lambda c: c(stop=True),
+        'LocalizerAlikedLightGlueConfig': lambda c: c(stop=True),
     }
 
 
@@ -313,7 +317,11 @@ _MODULES = ('locascope.core.backbones.TileEncoder', 'locascope.core.backbones.Gi
             'locascope.core.stage2_retrieval.RetrieverCoae',
             'locascope.core.stage2_retrieval.RerankerScorers', 'locascope.core.stage2_retrieval.RerankerEncode',
             'locascope.core.stage2_retrieval.RerankerNeural', 'locascope.core.stage2_retrieval.MultiPhases',
-            'locascope.core.stage3_localization.SIFT_RANSAC')
+            'locascope.core.stage3_localization.SIFT_RANSAC',
+            'locascope.core.stage3_localization.PointMatching', 'locascope.core.stage3_localization.PointFit',
+            'locascope.core.stage3_localization.PointLocalizer', 'locascope.core.stage3_localization.LocalizerSift',
+            'locascope.core.stage3_localization.LocalizerLoftr',
+            'locascope.core.stage3_localization.LocalizerAlikedLightGlue')
 _SUPERPATHPOINT = ('locascope.training.SuperPathPoint.SuperPoint.Backbones', 'locascope.training.SuperPathPoint.SuperPoint.Datasets',
                    'locascope.training.SuperPathPoint.SuperPoint.Decoders', 'locascope.training.SuperPathPoint.SuperPoint.EncoderBackbone',
                    'locascope.training.SuperPathPoint.SuperPoint.Heads', 'locascope.training.SuperPathPoint.SuperPoint.HomographicAdaptation',
@@ -586,6 +594,9 @@ _RECIPE_MODULES = {
         'locascope.core.stage2_retrieval.RetrieverWinEmbed',
         'locascope.core.stage2_retrieval.MultiPhases',
         'locascope.core.stage3_localization.SIFT_RANSAC',
+        'locascope.core.stage3_localization.LocalizerSift',
+        'locascope.core.stage3_localization.LocalizerLoftr',
+        'locascope.core.stage3_localization.LocalizerAlikedLightGlue',
     )
 }
 
@@ -1269,6 +1280,84 @@ def t_sift_estimator_warp_refine_are_checked():
     return 'ok'
 
 
+#: VERSION -> short_id of the matcher's PINS and WEIGHTS, per learned method's config (A.15 4.8; as check_fingerprint)
+_LEARNED_PINS: Dict[str, Dict[int, str]] = {
+    'LocalizerLoftrConfig': {1: 'a0e51deda1cfeb59'},
+    'LocalizerAlikedLightGlueConfig': {1: '6c97d45d66b97f66'},
+}
+
+
+def _stage3_methods() -> Dict[str, tuple]:
+    """method -> (its recipe table, its localizer class), from the three method modules."""
+    from locascope.core.stage3_localization.LocalizerAlikedLightGlue import ALIKED_LIGHTGLUE_RECIPES, LocalizerAlikedLightGlue
+    from locascope.core.stage3_localization.LocalizerLoftr import LOFTR_RECIPES, LocalizerLoftr
+    from locascope.core.stage3_localization.LocalizerSift import SIFT_RECIPES, LocalizerSift
+    return {'sift': (SIFT_RECIPES, LocalizerSift),
+            'loftr': (LOFTR_RECIPES, LocalizerLoftr),
+            'aliked-lightglue': (ALIKED_LIGHTGLUE_RECIPES, LocalizerAlikedLightGlue)}
+
+
+def t_stage3_ids() -> str:
+    """sift's ids are the ones its caches are filed under; a method's own fields are its config, the method is
+    its Stage.id: loftr and aliked-lightglue share sift:ncc-stop's identity_id, never its Stage.id."""
+    methods = _stage3_methods()
+    sift = methods['sift'][0]
+    default = sift['default']
+    assert default.identity_id() == 'cc50d1dda2cb864d', default.identity_id()
+    for v in (0.0, 0.3, 0.6, 1.0):
+        cfg = dataclasses.replace(default, min_confidence=v)
+        assert cfg.identity_id() == 'cc50d1dda2cb864d', (v, cfg.identity_id())
+        assert cfg.identity_parts() == ['topk=100'], (v, cfg.identity_parts())
+    stopping = sift['ncc-stop']
+    assert stopping.identity_parts() == ['confidence_type="ncc"', 'min_confidence=0.6', 'stop=true', 'topk=100'], \
+        stopping.identity_parts()
+    assert stopping.identity_id() == '36faeb34844589dd', stopping.identity_id()      # newly pinned (the cache's record name)
+    assert dataclasses.replace(stopping, min_confidence=0.5).identity_id() != stopping.identity_id()
+    ids = {dataclasses.replace(stopping, stop=False, min_confidence=v).identity_id() for v in (0.0, 0.5, 0.6)}
+    assert len(ids) == 1, ids
+    magsac = sift['ncc-stop-magsac-ecc']
+    assert magsac.identity_parts() == ['confidence_type="ncc"', 'estimator="magsac"', 'min_confidence=0.6', 'refine="ecc"',
+                                       'stop=true', 'topk=100'], magsac.identity_parts()
+    assert magsac.identity_id() == '7dd87b09a0786ed5', magsac.identity_id()
+    for m in ('loftr', 'aliked-lightglue'):
+        c = methods[m][0]['ncc-stop']
+        assert c.identity_parts() == stopping.identity_parts(), c.identity_parts()
+        assert c.identity_id() == '36faeb34844589dd', c.identity_id()
+    return 'ok'
+
+
+def t_stage3_fit_vocabulary_is_checked() -> str:
+    """Every legal estimator x warp builds, on every method's config; magsac with similarity (OpenCV has none) and
+    unknown names are refused; `ratio` is sift's alone."""
+    from locascope.core.stage3_localization.PointFit import ESTIMATORS, REFINERS, WARPS
+    for m, (recipes, cls) in _stage3_methods().items():
+        make = cls.CONFIG
+        for warp, kind in WARPS.items():
+            for est in kind.estimators:
+                make(estimator=est, warp=warp)
+        rejects(lambda: make(estimator='magsac', warp='similarity'), 'similarity')
+        rejects(lambda: make(estimator='lmeds'), 'estimator')
+        rejects(lambda: make(warp='projective'), 'warp')
+        rejects(lambda: make(refine='lm'), 'refine')
+        if m != 'sift':
+            rejects(lambda: dataclasses.replace(recipes['ncc-stop'], ratio=0.8), 'ratio')
+    assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(REFINERS) == {'none', 'ecc'}
+    return 'ok'
+
+
+def t_stage3_learned_pins_follow_the_version() -> str:
+    """A learned method's PINS / WEIGHTS changed under the same VERSION fails (bump it: the old cache goes stale)."""
+    out = []
+    for m, (recipes, cls) in _stage3_methods().items():
+        held = {**cls.MATCHER.PINS, **cls.MATCHER.WEIGHTS}
+        if not held:
+            assert cls.CONFIG.__dict__.get('VERSION', 0) == 0, f'{m}: nothing external, VERSION stays 0'
+            continue
+        got = CI.short_id([f'{k}={v}' for k, v in sorted(held.items())])
+        out.append(CI.check_fingerprint(cls.CONFIG, got, _LEARNED_PINS[cls.CONFIG.__name__]))
+    return '; '.join(out)
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def main() -> int:
@@ -1311,6 +1400,9 @@ def main() -> int:
     check('moved recipes are the same configs', t_recipes_equal_the_configs_they_replace)
     check('sift min_confidence: identity only with stop', t_sift_min_confidence_is_identity_only_when_stopping)
     check('sift estimator / warp / refine / matcher are checked', t_sift_estimator_warp_refine_are_checked)
+    check('stage 3 ids: sift kept, methods by Stage.id', t_stage3_ids)
+    check('stage 3 estimator / warp / refine are checked', t_stage3_fit_vocabulary_is_checked)
+    check('stage 3 learned pins follow VERSION', t_stage3_learned_pins_follow_the_version)
     check('no codec: a new id, no old one moves', t_gap_without_codec_is_a_new_id_and_moves_no_old_one)
 
     print('weights_id')
