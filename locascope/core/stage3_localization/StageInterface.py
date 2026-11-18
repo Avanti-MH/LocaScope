@@ -12,14 +12,19 @@ own (`SiftRansacResult`: the homography, the inlier counts, the matches). The
 pipeline, the bench and locate_photo see only the fields here; a method's extras
 are asked for with `getattr` and done without when absent (`pair_rows()`).
 
-CONTRACT. `confidence` is 0.0 when the method did not localize the query, and
-`x0`, `y0`, `center_x0`, `center_y0` are then the candidate window's own
-position, so a caller never has to ask whether a fit "succeeded": the largest
-confidence wins, and where all are 0.0 the answer is the retrieval's.
-Positions are level-0 and fractional (see stage2_retrieval/StageInterface.py).
+CONTRACT. `confidence` is the method's own measure, reported as it is; where
+the method has no value to report it is 0.0 or nan, whichever the method
+uses. Whether a candidate was localized is `localized` (a property), not a
+reading of the confidence's value, and a caller that wants to know asks it.
+The candidate that did not localize has `x0`, `y0`, `center_x0`, `center_y0`
+at the candidate window's own position. The answer is `LocalizationResultSet
+.best`: the largest confidence, nan last; where nothing was localized, the
+retrieval's. Positions are level-0 and fractional (see
+stage2_retrieval/StageInterface.py).
 '''
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, Iterator, Optional, Protocol, Tuple, Union
 
@@ -31,6 +36,14 @@ if TYPE_CHECKING:       # annotations only
     from locascope.core.slides.SafeSlide import SafeSlide
 
 
+def answer_key(confidence: float, localized: bool, rank: int) -> Tuple[bool, float, int]:
+    '''The order `LocalizationResultSet.best` takes its maximum in (one rule, also
+    for a caller that simulates the answer): a number before a nan, the larger
+    confidence, the better rank; among nan confidences a localized one first.'''
+    nan: bool = math.isnan(confidence)
+    return (not nan, (1.0 if localized else 0.0) if nan else confidence, -rank)
+
+
 @dataclass(frozen=True)
 class LocalizationResult:
     '''One verified candidate: where the query is, and how sure the method is.
@@ -39,7 +52,7 @@ class LocalizationResult:
     its centre; the centre is the rotation-invariant anchor, so prefer it when
     the orientation is unknown. `rank` is the candidate's place in the
     CandidateSet (0 is the best); `ds` and `level` are the frame the candidate
-    was found in. `confidence` grows with the evidence, 0.0 meaning none.'''
+    was found in. `confidence` is the method's own measure, as it is.'''
     x0: float
     y0: float
     center_x0: float
@@ -49,6 +62,13 @@ class LocalizationResult:
     candidate: Candidate
     ds: float
     level: int
+
+    @property
+    def localized(self) -> bool:
+        '''Whether the method localized the query at this candidate. The
+        default: `confidence > 0` (nan and 0.0 are both False). A method whose
+        confidence does not say it overrides this.'''
+        return self.confidence > 0.0
 
     def row(self) -> Dict[str, Optional[Union[int, float, bool, str]]]:
         '''This result as one table row, rank first and 1-based. A method that
@@ -77,9 +97,12 @@ class LocalizationResultSet:
     @property
     def best(self) -> LocalizationResult:
         '''The answer: the largest confidence, the better-ranked candidate on a
-        tie. Where every confidence is 0.0 that is the first candidate's own
-        position (the CONTRACT above).'''
-        return max(self.results, key=lambda r: (r.confidence, -r.rank))
+        tie. A nan confidence comes after every number; among the nan ones a
+        localized candidate comes first, so where anything was localized the
+        answer is a localized candidate. Where nothing was, that is the first
+        candidate's own position (the CONTRACT above). With no nan the order is
+        `(confidence, -rank)`.'''
+        return max(self.results, key=lambda r: answer_key(r.confidence, r.localized, r.rank))
 
 
 class Localizer(Protocol):

@@ -102,6 +102,7 @@ from locascope.core.slides.AccessDatasets import list_names, locate             
 from locascope.cli.bench.BenchCommon import (ORACLE, matching_rotation, add_run_args, parse_run_args,  # noqa: E402
                              answers_of_row, first_place, listed_of_rows, run_from_args, slide_supplies,
                              stage2_entries, stage_entries)
+from locascope.core.stage3_localization.SIFT_RANSAC import CONFIDENCE                    # noqa: E402
 from locascope.core.slides.SafeSlide import SafeSlide                                     # noqa: E402
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker                # noqa: E402
 
@@ -293,18 +294,22 @@ def join_real(runs: List[RealRun]) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
-def real_summary(df: pd.DataFrame) -> str:
+def real_summary(df: pd.DataFrame, confidence_type: str) -> str:
     """Per slide: how many photos, the confidence's median and how many reach
-    0.5, and how many have none (the position is the retrieval's)."""
+    the `found_at` of stage 3's `confidence_type`, and how many have no
+    localized candidate (the position is the retrieval's)."""
+    found_at: float = CONFIDENCE[confidence_type].found_at
     lines: List[str] = []
     for slide, g in df.groupby('slide'):
         if 'answer_confidence' not in g:
             lines.append(f'{slide:<26} n={len(g):<5} no answers')
             continue
         conf: pd.Series = pd.to_numeric(g['answer_confidence'], errors='coerce')
-        lines.append(f'{slide:<26} n={len(g):<5} conf median {conf.median():.2f}'
-                     f'  >= 0.5 {(conf >= 0.5).mean():6.1%}'
-                     f'  retrieval only {(conf == 0).mean():6.1%}')
+        only: pd.Series = (pd.to_numeric(g['answer_retrieval_only'], errors='coerce') == 1
+                           if 'answer_retrieval_only' in g else conf == 0)
+        lines.append(f'{slide:<26} n={len(g):<5} conf ({confidence_type}) median {conf.median():.2f}'
+                     f'  >= {found_at:g} {(conf >= found_at).mean():6.1%}'
+                     f'  retrieval only {only.mean():6.1%}')
     return '\n'.join(lines)
 
 
@@ -1173,7 +1178,8 @@ def main():
         print('\n'.join(df.columns))
         return
     df.to_csv(out / 'joined.csv', index=False)
-    print(real_summary(df) if args.real else summary(df, args.by or None))
+    print(real_summary(df, stages[2].cfg.confidence_type) if args.real
+          else summary(df, args.by or None))
 
     sel = df if args.select == 'all' else df.query(args.select)
     if args.sample and len(sel) > args.sample:

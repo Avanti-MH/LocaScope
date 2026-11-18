@@ -9,10 +9,21 @@ same kind of encoder, and re-wrote most of the same argparse flags.
     python tests/test_locascope_stages.py --stages 2,3
     python tests/test_locascope_stages.py --stages 1,2,3
     python tests/test_locascope_stages.py --only matcher
+    python tests/test_locascope_stages.py --only stop
+    python tests/test_locascope_stages.py --only fit
+    python tests/test_locascope_stages.py --only ecc
+    python tests/test_locascope_stages.py --only rot
+    python tests/test_locascope_stages.py --only learned
 
+`--only rot` is `unrotate_points` against `np.rot90` (CPU, no model); `--only learned`
+is the learned matchers (`aliked-lightglue`, `loftr`) finding a known similarity on a
+made-up texture (GPU and the weights; a line is printed and it passes without CUDA).
 `--only matcher` is the stage 3 ratio matcher against OpenCV's on made-up
 descriptors (what `test_sift_matcher.py` was, merged in): no slide, no model, a
 few seconds, CPU or GPU. A run that includes stage 3 does it first (`[3b]`).
+`--only stop` is stage 3's verification order (`verify_in_rank_order`) and its
+answer (`LocalizationResultSet.best`) on made-up results; a run that includes
+stage 3 does it too (`[3c]`).
 
 `--stages` is a CONTIGUOUS run: `1`, `1,2`, `1,2,3`, `2,3` are the only legal
 values -- never a bare `3` (stage 3 needs stage 2's retrieval result to
@@ -49,8 +60,7 @@ import tempfile
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Callable, List, Tuple
-
+from typing import Callable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -74,8 +84,12 @@ from locascope.core.tiles.TissueMaskConfig import MaskMaker, add_mask_args, mask
 from locascope.core.stage1_estimation.KnnEstMpp import KnnEstMpp, KnnEstMppConfig      # noqa: E402
 from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (            # noqa: E402
     RetrieverSlidingWinSimRot, RetrieverSlidingWinSimRotConfig, _sim_tensors)
-from locascope.core.stage3_localization.SIFT_RANSAC import (SIFT_RECIPES, SiftRansacLocalizer,  # noqa: E402
-                                              knn_ratio_matches)
+from locascope.core.stage2_retrieval.Context import rotate_query                          # noqa: E402
+from locascope.core.stage3_localization.SIFT_RANSAC import (ESTIMATORS, SIFT_RECIPES, WARPS,  # noqa: E402
+                                              SiftRansacLocalizer, build_matcher, fit_homography,
+                                              knn_ratio_matches, unrotate_points, verify_in_rank_order)
+from locascope.core.stage3_localization.FitView import ecc_refine, grey_ncc          # noqa: E402
+from locascope.core.stage3_localization.StageInterface import LocalizationResultSet  # noqa: E402
 
 
 # ── --stages ─────────────────────────────────────────────────────────────────
@@ -392,6 +406,298 @@ def matcher_checks() -> bool:
     return not failed
 
 
+def stop_checks() -> bool:
+    """Stage 3's order of verification (`verify_in_rank_order`) and its answer (`LocalizationResultSet.best`) on made-up
+    results. No slide and no model."""
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    def slow_verify(k: int) -> int:
+        time.sleep(random.uniform(0.0, 0.01))
+        return k
+
+    def same_prefix_whatever_the_workers() -> None:
+        want: List[int] = list(range(7))                             # r* = 6 : the first k >= 6
+        for workers in (1, 4, 12):
+            got: List[int] = verify_in_rank_order(40, workers, slow_verify, lambda r: r >= 6)
+            assert got == want, f'workers {workers}: {got}'
+
+    def no_stops_gives_all() -> None:
+        assert verify_in_rank_order(20, 4, slow_verify, None) == list(range(20))
+
+    def no_rank_passes_gives_all() -> None:
+        assert verify_in_rank_order(20, 4, slow_verify, lambda r: False) == list(range(20))
+
+    def rank_zero_gives_one() -> None:
+        for workers in (1, 4):
+            got: List[int] = verify_in_rank_order(20, workers, slow_verify, lambda r: True)
+            assert got == [0], f'workers {workers}: {got}'
+
+    def best_of(conf: List[float], localized: List[bool]) -> int:
+        made: List[SimpleNamespace] = [SimpleNamespace(confidence=c, rank=i, localized=loc)
+                                       for i, (c, loc) in enumerate(zip(conf, localized))]
+        return LocalizationResultSet(results=tuple(made)).best.rank
+
+    nan: float = float('nan')
+
+    def best_cases() -> None:
+        assert best_of([nan, -0.2, nan], [False, True, False]) == 1
+        assert best_of([nan, nan], [False, False]) == 0
+        assert best_of([nan, nan, nan], [False, True, True]) == 1
+        assert best_of([0.0, 0.0], [False, False]) == 0
+        assert best_of([0.3, 0.3], [True, True]) == 0
+
+    print('stage 3 verification order and answer')
+    check('workers 1 / 4 / 12 return the same prefix up to r*', same_prefix_whatever_the_workers)
+    check('stops None: every rank', no_stops_gives_all)
+    check('no rank passes: every rank', no_rank_passes_gives_all)
+    check('r* = 0: one result', rank_zero_gives_one)
+    check('best: nan last, a localized nan before an unlocalized one, ties by rank', best_cases)
+
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
+def fit_checks() -> bool:
+    """Stage 3's fits (`WARPS` x `ESTIMATORS`) on made-up pairs: 200 points through a known similarity (scale 0.7,
+    33 degrees, a shift) with 0.3 px noise and 40% outliers. Every legal combination finds the map (a centre within
+    1 px, at least 90% of the true inliers), and `fit_homography` with RANSAC is `cv2.findHomography` itself. No
+    slide and no model."""
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    rng: np.random.Generator = np.random.default_rng(5)
+    angle: float = math.radians(33.0)
+    scale: float = 0.7
+    A: np.ndarray = scale * np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
+    shift: np.ndarray = np.array([120.0, -45.0])
+    n_total: int = 200
+    n_true: int = int(n_total * 0.6)
+    src64: np.ndarray = rng.uniform(0, 1000, (n_total, 2))
+    dst64: np.ndarray = src64 @ A.T + shift + rng.normal(0.0, 0.3, (n_total, 2))
+    dst64[n_true:] = rng.uniform(0, 1000, (n_total - n_true, 2))     # the outliers
+    src: np.ndarray = src64.astype(np.float32)
+    dst: np.ndarray = dst64.astype(np.float32)
+    centre: np.ndarray = np.float32([[[500.0, 500.0]]])
+    want: np.ndarray = np.array([500.0, 500.0]) @ A.T + shift
+
+    def finds_the_map(warp: str, estimator: str) -> None:
+        H, mask = WARPS[warp].fit(src, dst, ESTIMATORS[estimator].flag, 5.0)
+        assert H is not None and mask is not None, 'no fit'
+        got: np.ndarray = cv2.perspectiveTransform(centre, H).reshape(2)
+        assert float(np.hypot(*(got - want))) < 1.0, f'the centre is {got}, expected {want}'
+        n_in: int = int(mask.reshape(-1).astype(bool).sum())
+        assert n_in >= 0.9 * n_true, f'{n_in} inliers of {n_true} true ones'
+
+    def homography_is_opencvs() -> None:
+        H0, mask0 = fit_homography(src, dst, cv2.RANSAC, 5.0)
+        H1, mask1 = cv2.findHomography(src.reshape(-1, 1, 2), dst.reshape(-1, 1, 2), cv2.RANSAC, 5.0)
+        assert np.array_equal(H0, H1) and np.array_equal(mask0, mask1), 'differs from cv2.findHomography'
+
+    print('stage 3 fits')
+    for warp, kind in WARPS.items():
+        for estimator in kind.estimators:
+            check(f'{estimator} x {warp}: the map is found', lambda w=warp, e=estimator: finds_the_map(w, e))
+    check('fit_homography with RANSAC is cv2.findHomography', homography_is_opencvs)
+
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
+def ecc_checks() -> bool:
+    """Stage 3's ECC refinement (`ecc_refine`) on a made-up texture: a photo sampled from a view through a known map;
+    started 1.5 px and 0.5 degrees off, the photo's corners land within 0.2 px of the true ones and the grey
+    correlation rises. A view with no relation to the photo is refused or refined, without an exception. No slide and
+    no model."""
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    size: int = 200
+    rng: np.random.Generator = np.random.default_rng(11)
+    noise: np.ndarray = cv2.GaussianBlur(rng.normal(0.0, 1.0, (500, 500)).astype(np.float32), (0, 0), 3.0)
+    grey: np.ndarray = np.clip(128.0 + 40.0 * noise / float(noise.std()), 0, 255).astype(np.uint8)
+    view: np.ndarray = np.dstack([grey, grey, grey])
+    angle: float = math.radians(2.0)
+    M_true: np.ndarray = np.array([[math.cos(angle), -math.sin(angle), 60.0], [math.sin(angle), math.cos(angle), 50.0], [0.0, 0.0, 1.0]])
+    photo: np.ndarray = cv2.warpPerspective(view, M_true, (size, size), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+    kick: float = math.radians(0.5)
+    start: np.ndarray = np.array([[math.cos(kick), -math.sin(kick), 1.5], [math.sin(kick), math.cos(kick), 0.0], [0.0, 0.0, 1.0]]) @ M_true
+    corners: np.ndarray = np.float32([[0, 0], [size, 0], [size, size], [0, size]]).reshape(-1, 1, 2)
+
+    def ncc_of(M: np.ndarray) -> float:
+        warped: np.ndarray = cv2.warpPerspective(photo, M, (view.shape[1], view.shape[0]))
+        cover: np.ndarray = cv2.warpPerspective(np.full(photo.shape[:2], 255, np.uint8), M, (view.shape[1], view.shape[0])) > 0
+        return grey_ncc(view, warped, cover)
+
+    def refines_a_small_error() -> None:
+        for motion in (cv2.MOTION_HOMOGRAPHY, cv2.MOTION_AFFINE):
+            M_ref: Optional[np.ndarray] = ecc_refine(view, photo, start, motion)
+            assert M_ref is not None, f'motion {motion}: no result'
+            got: np.ndarray = cv2.perspectiveTransform(corners, M_ref).reshape(4, 2)
+            true: np.ndarray = cv2.perspectiveTransform(corners, M_true).reshape(4, 2)
+            err: float = float(np.hypot(*(got - true).T).max())
+            assert err < 0.2, f'motion {motion}: a corner is {err:.3f} px off'
+            assert ncc_of(M_ref) > ncc_of(start), f'motion {motion}: the ncc did not rise'
+
+    def unrelated_view_does_not_raise() -> None:
+        other: np.ndarray = rng.integers(0, 255, view.shape, dtype=np.uint8)
+        for motion in (cv2.MOTION_HOMOGRAPHY, cv2.MOTION_AFFINE):
+            M_ref: Optional[np.ndarray] = ecc_refine(other, photo, start, motion)
+            assert M_ref is None or np.isfinite(M_ref).all()
+
+    print('stage 3 ECC refinement')
+    check('a 1.5 px / 0.5 degree error is refined away (homography and affine motion)', refines_a_small_error)
+    check('a view with no relation does not raise', unrelated_view_does_not_raise)
+
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
+def rot_checks() -> bool:
+    """`unrotate_points` against `np.rot90`: a pixel of a (h, w) photo (h != w), found again on
+    `rotate_query(photo, 90 k)` by a unique marker, is brought back to itself by `unrotate_points`
+    (error 0), k = 0..3. ALIKED and LoFTR both rely on it. CPU, no model."""
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    rng: np.random.Generator = np.random.default_rng(3)
+
+    def comes_back(k: int) -> None:
+        for _ in range(20):
+            h: int = int(rng.integers(20, 60))
+            w: int = int(rng.integers(20, 60))
+            if h == w:
+                w += 7
+            y: int = int(rng.integers(0, h))
+            x: int = int(rng.integers(0, w))
+            marker: np.ndarray = np.zeros((h, w), np.uint8)
+            marker[y, x] = 1
+            where: np.ndarray = np.argwhere(rotate_query(marker, 90 * k) == 1)
+            assert where.shape == (1, 2), f'the marker is {where.shape[0]} times on the turned image'
+            turned_xy: np.ndarray = np.array([[where[0, 1], where[0, 0]]], np.float64)
+            back: np.ndarray = unrotate_points(turned_xy, (h, w), 90 * k)
+            err: float = float(np.abs(back[0] - np.array([x, y], np.float64)).max())
+            assert err == 0.0, f'({h}, {w}) k={k}: ({x}, {y}) came back as {back[0].tolist()}'
+
+    print('unrotate_points against np.rot90')
+    for k in range(4):
+        check(f'rotation {90 * k}: the points come back', lambda kk=k: comes_back(kk))
+
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
+def learned_checks() -> bool:
+    """The learned matchers (`aliked-lightglue`, `loftr`) on a made-up texture: a 1200 x 1200 smooth noise
+    texture is the crop; the photo (600 x 450) is sampled from it by a known similarity (scale 1, angle
+    90 k + 3 degrees, a shift) and given to the matcher at rotation 90 k. For k = 0 and 1 the photo's centre
+    must land within 3 px of where it was sampled, with at least 10 inliers of `fit_homography` (RANSAC, 5 px).
+    Needs CUDA and the weights; without CUDA a line is printed and it passes."""
+    if not torch.cuda.is_available():
+        print('learned matchers: no cuda, skipped')
+        return True
+    device: torch.device = torch.device('cuda')
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    rng: np.random.Generator = np.random.default_rng(11)
+    noise: np.ndarray = cv2.GaussianBlur(rng.normal(0.0, 1.0, (1200, 1200)).astype(np.float32), (0, 0), 3.0)
+    grey: np.ndarray = np.clip(128.0 + 40.0 * noise / float(noise.std()), 0, 255).astype(np.uint8)
+    crop: np.ndarray = np.dstack([grey, grey, grey])
+    photo_w: int = 600
+    photo_h: int = 450
+    target: np.ndarray = np.array([640.0, 570.0])        # where the photo's centre is sampled from, on the crop
+    angle: float = math.radians(3.0)
+    R: np.ndarray = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
+
+    def finds_the_place(matcher_name: str, k: int) -> None:
+        # the turned photo (what the matcher sees, rotate_query(photo, 90 k)) is the upright view; the photo is its turn back
+        view_w: int = photo_w if k % 2 == 0 else photo_h
+        view_h: int = photo_h if k % 2 == 0 else photo_w
+        centre: np.ndarray = np.array([(view_w - 1) / 2.0, (view_h - 1) / 2.0])
+        M: np.ndarray = np.hstack([R, (target - R @ centre).reshape(2, 1)])     # view px -> crop px
+        view: np.ndarray = cv2.warpAffine(crop, M, (view_w, view_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        photo: np.ndarray = np.ascontiguousarray(np.rot90(view, k=-k))
+        assert photo.shape[:2] == (photo_h, photo_w), f'the photo is {photo.shape[:2]}'
+        cfg = replace(SIFT_RECIPES['ncc-stop'], matcher=matcher_name)
+        matcher = build_matcher(cfg, device)
+        qf = matcher.query_features(photo, 90 * k)
+        src, dst, _cost = matcher.match(qf, crop)
+        assert len(src) >= 4, f'{len(src)} pairs'
+        H, mask = fit_homography(src, dst, cv2.RANSAC, 5.0)
+        assert H is not None and mask is not None, 'no fit'
+        n_in: int = int(mask.reshape(-1).astype(bool).sum())
+        got: np.ndarray = cv2.perspectiveTransform(
+            np.float32([[[(photo_w - 1) / 2.0, (photo_h - 1) / 2.0]]]), H).reshape(2)
+        err: float = float(np.hypot(*(got - target)))
+        assert err < 3.0, f'the centre landed {err:.2f} px off ({got.tolist()} for {target.tolist()})'
+        assert n_in >= 10, f'{n_in} inliers of {len(src)} pairs'
+
+    print('learned matchers on a known similarity')
+    for matcher_name in ('aliked-lightglue', 'loftr'):
+        for k in (0, 1):
+            check(f'{matcher_name}, rotation {90 * k}: the centre is found',
+                  lambda m=matcher_name, kk=k: finds_the_place(m, kk))
+
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
 def check_stage3_matcher(wsi, query_qc, cs, args, device, gpu_result) -> bool:
     """The GPU matcher is OpenCV's matcher, on this very candidate and not only
     on made-up descriptors: the same query and crop matched both ways must give
@@ -424,9 +730,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--stages', type=parse_stages, default=(1, 2, 3))
-    ap.add_argument('--only', choices=['matcher'], default=None,
+    ap.add_argument('--only', choices=['matcher', 'stop', 'fit', 'ecc', 'rot', 'learned'], default=None,
                     help='run one slide-free check and stop: `matcher`, stage 3\'s ratio matcher against '
-                         'OpenCV\'s on made-up descriptors')
+                         'OpenCV\'s on made-up descriptors; `stop`, its verification order and its answer '
+                         'on made-up results; `fit`, its estimator x warp fits on made-up pairs; '
+                         '`ecc`, its ECC refinement on a made-up texture; '
+                         '`rot`, unrotate_points against np.rot90; `learned`, the ALIKED + LightGlue and '
+                         'LoFTR matchers on a known similarity (CUDA and weights)')
     # The slide comes from a virtual dataset whose masks are already cached, and
     # the query from a TileSampler draw on it -- the way Stage1MppBench picks
     # both -- so the test segments nothing and its ground truth is a placed FoV.
@@ -470,8 +780,10 @@ def main() -> int:
                          'path and against a feature-cache read (check_sims)')
     args = ap.parse_args()
 
-    if args.only == 'matcher':
-        passed: bool = matcher_checks()
+    if args.only is not None:
+        only_checks: dict = {'matcher': matcher_checks, 'stop': stop_checks, 'fit': fit_checks, 'ecc': ecc_checks,
+                             'rot': rot_checks, 'learned': learned_checks}
+        passed: bool = only_checks[args.only]()
         print('PASS' if passed else 'FAIL')
         return 0 if passed else 1
 
@@ -552,6 +864,10 @@ def main() -> int:
         ok &= check_stage3_matcher(wsi, query_qc, retrieval_result, args, device,
                                    sift_result)
         timings['3b. matcher check'] = time.perf_counter() - t0
+        print('\n[3c] the verification order and the answer...')
+        t0 = time.perf_counter()
+        ok &= stop_checks()
+        timings['3c. stop check'] = time.perf_counter() - t0
         if sift_result.success:
             sift_err = dist_um(sift_result.x0, sift_result.y0, args, base_mpp)
             improvement = ret_err - sift_err

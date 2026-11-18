@@ -265,17 +265,18 @@ def evaluate(slide: Dict[str, Any], render: pd.DataFrame, tabs: Tables, *, route
         err: float = math.inf
         if len(r3):
             r3 = r3.copy()
-            r3['confidence'] = pd.to_numeric(r3['confidence'], errors='coerce').fillna(0.0)
+            r3['confidence'] = pd.to_numeric(r3['confidence'], errors='coerce')
             r3['n_inliers'] = pd.to_numeric(r3.get('n_inliers'), errors='coerce').fillna(0.0)
             r3['n_good'] = pd.to_numeric(r3.get('n_good'), errors='coerce').fillna(0.0)
             r3['err_px'] = (np.hypot(r3['center_x0'] - cx, r3['center_y0'] - cy) / ds).fillna(math.inf)
             r3['ratio'] = np.where(r3['n_good'] > 0, r3['n_inliers'] / r3['n_good'].clip(lower=1.0), np.nan)
-            best: pd.Series = r3.sort_values(['confidence', 'rank'], ascending=[False, True]).iloc[0]
+            r3['success_flag'] = r3['success'].astype(str).eq('True') if 'success' in r3 else False
+            best: pd.Series = r3.sort_values(['confidence', 'rank'], ascending=[False, True],
+                                             na_position='last').iloc[0]
             err = float(best['err_px'])
             row.update(answer_rank=int(best['rank']), answer_confidence=float(best['confidence']),
                        answer_n_inliers=float(best['n_inliers']), answer_n_good=float(best['n_good']),
-                       answer_ratio=float(best['ratio']), localized=bool(best['confidence'] > 0))
-            r3['success_flag'] = r3['success'].astype(str).eq('True') if 'success' in r3 else False
+                       answer_ratio=float(best['ratio']), localized=bool(best['success_flag']))
             r3['right'] = r3['err_px'] <= tol_px
             cand_frames.append(r3[['rank', 'n_inliers', 'n_good', 'ratio', 'confidence', 'success_flag',
                                    'right', 'err_px']]

@@ -37,12 +37,15 @@ bench's, without the truth tables a real photo has no ground for:
                                        (what each retriever offers is written)
     stage 3   output  matches  answer
 
-`answer` is one row per photo: the verified candidate with the largest
-`confidence` -- its centre, level-0 and fractional. Where every confidence is
-0.0 that is the first candidate's own position, the retrieval's
-(stage3_localization/StageInterface.py). Confidence is printed and written as
-it is; it is not graded into labels, for the grades' thresholds are not
-calibrated (log/TODO.log, 2026-08-08).
+`answer` is one row per photo: `LocalizationResultSet.best` -- the verified
+candidate with the largest `confidence` (nan last) -- its centre, level-0 and
+fractional. Where no candidate was localized that is the first candidate's own
+position, the retrieval's (stage3_localization/StageInterface.py), and
+`retrieval_only` is 1. What `confidence` is depends on stage 3's
+`confidence_type` ('ratio': inliers over matches; 'ncc': the grey correlation
+of the fit on the slide, nan where there is none); it is printed and written
+as it is, nan included, and not graded into labels, for the grades' thresholds
+are not calibrated (log/TODO.log, 2026-08-08).
 """
 
 from __future__ import annotations
@@ -124,15 +127,15 @@ def write_shots(addr: Cache.Address, files: Sequence[Tuple[int, Path]]) -> None:
 
 
 def answer_row(rs: LocalizationResultSet) -> Dict[str, Any]:
-    """The photo's answer: the verified candidate with the largest confidence,
-    its centre. `retrieval_only` is 1 where no candidate was localized (every
-    confidence 0.0) and the position is the retrieval's."""
+    """The photo's answer: the verified candidate with the largest confidence
+    (`LocalizationResultSet.best`, nan last), its centre. `retrieval_only` is 1
+    where no candidate was localized and the position is the retrieval's."""
     if not len(rs):
         return dict(error='no candidate verified')
     best = rs.best
     return dict(rank=best.rank + 1, confidence=best.confidence,
                 x0=best.center_x0, y0=best.center_y0, level=best.level,
-                ds=best.ds, retrieval_only=int(best.confidence == 0.0))
+                ds=best.ds, retrieval_only=int(not best.localized))
 
 
 # ── one slide ────────────────────────────────────────────────────────────────

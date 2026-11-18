@@ -1,12 +1,12 @@
 #!/bin/bash
 #SBATCH --job-name=TestLocaScopeStages    # Job name
-#SBATCH --partition=dev               # Partition
+#SBATCH --partition=8gpus             # Partition
 #SBATCH --time=02:00:00                   # Runtime (hh:mm:ss)
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes
 #SBATCH --gpus-per-node=1                 # GPUs per node (不要設0)
 #SBATCH --cpus-per-task=8                 # read_workers = CpuBudget workers (7), reading alongside the encoder
-#SBATCH --mem=600G                        # see the FILTER_SWEEP note below
+#SBATCH --mem=200G                        # 8gpus caps 200G a GPU; FILTER_SWEEP=1 needs more (see below)
 #SBATCH --ntasks-per-node=1               # Tasks per node
 #SBATCH -o /work/u26130998/log/%x      # STDOUT
 #SBATCH -e /work/u26130998/log/%x      # STDERR
@@ -19,6 +19,7 @@ ml load cuda/12.6
 # ---------------- Activate environment ----------------
 conda activate locascope
 source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
+export TORCH_HOME=/work/u26130998/model_weights/torch    # learned matchers (--only learned) load weights from $TORCH_HOME/hub/checkpoints
 
 # Replaces THREE jobscripts, one per test file that merged into
 # tests/test_locascope_stages.py: KnnEstiMppTestBench.sh
@@ -80,6 +81,8 @@ PADDING="${PADDING:-2}"
 MIN_INLIERS="${MIN_INLIERS:-10}"
 STAGES="${STAGES:-1,2,3}"
 FILTER_SWEEP="${FILTER_SWEEP:-0}"
+# ONLY: space-separated test names run one by one as --only <name> (fit ecc stop rot learned ...); empty = the --stages run
+ONLY="${ONLY:-}"
 # CHECK_SIMS=1: stage 2's maps against the frozen pre-2026-10-06 path and
 # against a feature-cache read, bit for bit (check_sims). Both modes take it;
 # with FILTER_SWEEP=1 it covers no-filter (many regions) and no-overlap too.
@@ -97,26 +100,33 @@ BASE_ARGS="
 [ "$CHECK_SIMS" = "1" ] && BASE_ARGS="$BASE_ARGS --check-sims"
 
 if [ "$FILTER_SWEEP" -eq 1 ]; then
+  status=0
   echo "======== [1/4] overlap + filter ========"
   python tests/test_locascope_stages.py \
-    --stages 1,2 $BASE_ARGS --overlap --filter
+    --stages 1,2 $BASE_ARGS --overlap --filter || status=$?
 
   echo "======== [2/4] overlap + no-filter ========"
   python tests/test_locascope_stages.py \
-    --stages 1,2 $BASE_ARGS --overlap --no-filter
+    --stages 1,2 $BASE_ARGS --overlap --no-filter || status=$?
 
   echo "======== [3/4] no-overlap + filter ========"
   python tests/test_locascope_stages.py \
-    --stages 1,2 $BASE_ARGS --no-overlap --filter
+    --stages 1,2 $BASE_ARGS --no-overlap --filter || status=$?
 
   echo "======== [4/4] no-overlap + no-filter ========"
   python tests/test_locascope_stages.py \
-    --stages 1,2 $BASE_ARGS --no-overlap --no-filter
+    --stages 1,2 $BASE_ARGS --no-overlap --no-filter || status=$?
+elif [ -n "$ONLY" ]; then
+  # one --only run per name (space separated); every one runs, any failure fails the job
+  status=0
+  for o in $ONLY; do
+    python tests/test_locascope_stages.py --only "$o" || status=$?
+  done
 else
+  status=0
   python tests/test_locascope_stages.py \
-    --stages "$STAGES" $BASE_ARGS --overlap --filter
+    --stages "$STAGES" $BASE_ARGS --overlap --filter || status=$?
 fi
-status=$?
 
 echo ""
 # the last line says it all: ALL PASS, or FAILED with the exit code

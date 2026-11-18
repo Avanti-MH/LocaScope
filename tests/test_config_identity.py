@@ -259,6 +259,7 @@ def _factories():
     from locascope.core.backbones.GigaPath import GigaPathEncoderConfig
     from locascope.core.backbones.HestSeg import HestSegConfig
     from locascope.core.stage2_retrieval.RerankerScorers import RerankerDualConfig
+    from locascope.core.stage2_retrieval.RetrieverCoae import CoaeTilesConfig
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig
     return {
         'TissueMaskConfig': lambda c: c(seg=HestSegConfig()),
@@ -276,6 +277,9 @@ def _factories():
         'RetrieverTileVoteConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
         'RetrieverClusterBowConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
         'RetrieverWinEmbedConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt'),
+        'RetrieverCoaeConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt', feature='place'),
+        'CoaeTilesConfig': lambda c: c(weights='/nonexistent.pt', feature='latent'),
+        'CoaeMapConfig': lambda c: c(encoder=GigaPathEncoderConfig(), tiles=CoaeTilesConfig(weights='/nonexistent.pt', feature='latent')),
         'RerankerDualConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
         'RerankerCslsConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
         'RerankerCorrConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
@@ -288,6 +292,8 @@ def _factories():
         'MultiPhasesConfig': lambda c: c(phases=(
             RetrieverSlidingWinSimRotConfig(encoder=GigaPathEncoderConfig()),
             RerankerDualConfig(encoder=GigaPathEncoderConfig()))),
+        # stop=True: `min_confidence` is identity only then (the test starts from a config where every identity field counts)
+        'SiftRansacConfig': lambda c: c(stop=True),
     }
 
 
@@ -304,6 +310,7 @@ _MODULES = ('locascope.core.backbones.TileEncoder', 'locascope.core.backbones.Gi
             'locascope.core.stage2_retrieval.Retriever', 'locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot',
             'locascope.core.stage2_retrieval.RetrieverBagOfTiles', 'locascope.core.stage2_retrieval.RetrieverTileVote',
             'locascope.core.stage2_retrieval.RetrieverClusterBow', 'locascope.core.stage2_retrieval.RetrieverWinEmbed',
+            'locascope.core.stage2_retrieval.RetrieverCoae',
             'locascope.core.stage2_retrieval.RerankerScorers', 'locascope.core.stage2_retrieval.RerankerEncode',
             'locascope.core.stage2_retrieval.RerankerNeural', 'locascope.core.stage2_retrieval.MultiPhases',
             'locascope.core.stage3_localization.SIFT_RANSAC')
@@ -333,15 +340,15 @@ def _project_configs():
 
 
 def _default(cls):
+    make = _factories().get(cls.__name__)
+    if make is not None:
+        return make(cls)
     try:
         return cls()
     except TypeError:
-        make = _factories().get(cls.__name__)
-        if make is None:
-            raise AssertionError(
-                f'{cls.__name__} has a field with no default; add it to '
-                f'_factories() so this test can build one') from None
-        return make(cls)
+        raise AssertionError(
+            f'{cls.__name__} has a field with no default; add it to '
+            f'_factories() so this test can build one') from None
 
 
 def _identity_fields(cls):
@@ -393,6 +400,10 @@ _ALTERNATIVES = {
     # the window score
     'order_by': ('cos_main', 'contrast', 'rot_margin', 'tilegt_rot'), 'on': ('first',),
     'score': ('geomean', 'min'),
+    # stage 3's confidence: the key of SIFT_RANSAC.CONFIDENCE
+    'confidence_type': ('ncc',),
+    # stage 3's matcher, estimator, warp and refinement: the keys of MATCHERS, ESTIMATORS, WARPS, REFINERS
+    'matcher': ('aliked-lightglue',), 'estimator': ('magsac',), 'warp': ('affine',), 'refine': ('ecc',),
 }
 
 
@@ -570,6 +581,7 @@ _RECIPE_MODULES = {
         'locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot',
         'locascope.core.stage2_retrieval.RetrieverBagOfTiles',
         'locascope.core.stage2_retrieval.RetrieverTileVote',
+        'locascope.core.stage2_retrieval.RetrieverPhaseTiles',
         'locascope.core.stage2_retrieval.RetrieverClusterBow',
         'locascope.core.stage2_retrieval.RetrieverWinEmbed',
         'locascope.core.stage2_retrieval.MultiPhases',
@@ -867,7 +879,10 @@ def t_recipes_equal_the_configs_they_replace():
     old_masks = {'none': TissueMaskConfig(seg=PlaneSegConfig('')),
                  'hsv': TissueMaskConfig(seg=PlaneSegConfig('hsv')),
                  'hest': TissueMaskConfig(seg=HestSegConfig()),
-                 'uni2_pca': TissueMaskConfig(seg=Uni2PcaSegConfig())}
+                 # moved off the class defaults on purpose (2026-11-11, the one UNI2-PCA recipe: the fit sample half from HEST
+                 # tissue, the canvas and the flat glass not encoded; batch 128): frozen here as it now is
+                 'uni2_pca': TissueMaskConfig(seg=dataclasses.replace(Uni2PcaSegConfig(), fit_tissue_frac=0.5, unscanned_margin=0,
+                                                                      skip_blank_sd=2.0, batch_tiles=128))}
     assert set(MASK_RECIPES) == set(old_masks)
     for k, old in old_masks.items():
         same(f'mask {k}', MASK_RECIPES[k], old)
@@ -923,13 +938,7 @@ def t_recipes_equal_the_configs_they_replace():
     old_corpora = {
         'stageA': dict(n=100, inherit_share=0.0, inherit_source_rung=None,
                        bucket_frame='per_rung',
-                       step=1.0, max_overlap=0.0, overlapping_share=0.0),
-        'stageB-fOwn': dict(n=200, inherit_share=1.0, inherit_source_rung=16.0,
-                            bucket_frame='at_inherit',
-                            step=0.5, max_overlap=0.5, overlapping_share=1.0),
-        'stageB-cOwn': dict(n=10, inherit_share=0.0, inherit_source_rung=None,
-                            bucket_frame='per_rung',
-                            step=1.0, max_overlap=0.0, overlapping_share=0.0)}
+                       step=1.0, max_overlap=0.0, overlapping_share=0.0)}
     assert set(CORPORA) == set(old_corpora)
     for k, kw in old_corpora.items():
         same(f'corpus {k}', CORPORA[k], frozen_sampler_config(**kw))
@@ -941,7 +950,7 @@ def t_recipes_equal_the_configs_they_replace():
         saturation=1.0, color_temp_range=(-0.12, 0.12),
         vignette_range=(0.15, 0.45), vignette_p=0.5, distortion_p=0.5,
         distortion_k1_range=(-0.04, 0.04), distortion_k2=0.0,
-        defocus_radius=2, chromatic_shift=2, noise_sigma=3.0, jpeg_quality=85,
+        defocus_radius=2, chromatic_shift=2, noise_sigma=3.0, jpeg_quality=85, jpeg=True,
         photometric=True, geometric=True, stage_shift_max=0)
     camera_native = DomainGapConfig(
         rotation_choices=(0, 90, 180, 270), angle_jitter_deg=3.0,
@@ -950,7 +959,7 @@ def t_recipes_equal_the_configs_they_replace():
         saturation=1.0, color_temp_range=(0.0, 0.0),
         vignette_range=(0.0, 0.0), vignette_p=0.0, distortion_p=0.0,
         distortion_k1_range=(0.0, 0.0), distortion_k2=0.0,
-        defocus_radius=0, chromatic_shift=0, noise_sigma=0.0, jpeg_quality=100,
+        defocus_radius=0, chromatic_shift=0, noise_sigma=0.0, jpeg_quality=100, jpeg=True,
         photometric=False, geometric=True, stage_shift_max=0)
     for k, gap, sampler in (('routing-query', camera_full, lattice),
                             ('routing-support-native', camera_native, reference_bank)):
@@ -960,6 +969,24 @@ def t_recipes_equal_the_configs_they_replace():
         assert r.rungs == (1.0, 2.0, 4.0, 8.0, 16.0, 32.0) and r.sensor == (256, 256), k
     return (f'{len(old_masks)} masks, reference-bank, {len(old_corpora)} '
             f'corpora, 2 routing recipes: same configs, same ids')
+
+
+def t_gap_without_codec_is_a_new_id_and_moves_no_old_one():
+    """`DomainGapConfig.jpeg` is in BASELINE as True: every config that keeps the codec has the parts (and the id) it had before
+    the field existed; only `jpeg=False` adds a part, hence a new id."""
+    from locascope.core.query_sim.FovSupply import FOV_RECIPES
+    from locascope.core.query_sim.config import DomainGapConfig
+    assert DomainGapConfig.BASELINE['jpeg'] is True and DomainGapConfig.BASELINE['jpeg_quality'] == 85
+    assert DomainGapConfig().identity_parts() == []
+    g = FOV_RECIPES['bench'].gap
+    r = FOV_RECIPES['bench-real'].gap
+    assert all(not p.startswith('jpeg=') for p in g.identity_parts() + r.identity_parts())
+    n = dataclasses.replace(g, jpeg=False)
+    assert n.identity_parts() == sorted(g.identity_parts() + ['jpeg=false']), n.identity_parts()
+    assert n.identity_id() != g.identity_id()
+    m = dataclasses.replace(r, jpeg=False)
+    assert len({m.identity_id(), r.identity_id(), g.identity_id(), n.identity_id()}) == 4
+    return 'jpeg=False: one new part, a new id; the codec on: the old parts'
 
 
 # ── weights_id ────────────────────────────────────────────────────────────────
@@ -1197,6 +1224,51 @@ def t_registry_refuses_a_second_claim():
     rejects(again, 't_dup')
 
 
+def t_sift_min_confidence_is_identity_only_when_stopping():
+    """`min_confidence` changes no output unless `stop`, so without it no id may carry it; with `stop` it moves the id."""
+    from locascope.core.stage3_localization.SIFT_RANSAC import SIFT_RECIPES
+    default = SIFT_RECIPES['default']
+    assert default.identity_id() == 'cc50d1dda2cb864d', default.identity_id()
+    for v in (0.0, 0.3, 0.6, 1.0):
+        cfg = dataclasses.replace(default, min_confidence=v)
+        assert cfg.identity_id() == 'cc50d1dda2cb864d', (v, cfg.identity_id())
+        assert cfg.identity_parts() == ['topk=100'], (v, cfg.identity_parts())
+    stopping = SIFT_RECIPES['ncc-stop']
+    assert stopping.identity_parts() == ['confidence_type="ncc"', 'min_confidence=0.6', 'stop=true', 'topk=100'], \
+        stopping.identity_parts()
+    assert dataclasses.replace(stopping, min_confidence=0.5).identity_id() != stopping.identity_id()
+    ids = {dataclasses.replace(stopping, stop=False, min_confidence=v).identity_id() for v in (0.0, 0.5, 0.6)}
+    assert len(ids) == 1, ids
+    magsac = SIFT_RECIPES['ncc-stop-magsac-ecc']
+    assert magsac.identity_parts() == ['confidence_type="ncc"', 'estimator="magsac"', 'min_confidence=0.6', 'refine="ecc"',
+                                       'stop=true', 'topk=100'], magsac.identity_parts()
+    assert magsac.identity_id() == '7dd87b09a0786ed5', magsac.identity_id()
+    learned = SIFT_RECIPES['ncc-stop-aliked-lightglue']
+    assert learned.identity_parts() == ['confidence_type="ncc"', 'matcher="aliked-lightglue"', 'min_confidence=0.6',
+                                        'stop=true', 'topk=100'], learned.identity_parts()
+    assert learned.identity_id() == 'b7fa9efa9b8293ea', learned.identity_id()
+    loftr = SIFT_RECIPES['ncc-stop-loftr']
+    assert loftr.identity_parts() == ['confidence_type="ncc"', 'matcher="loftr"', 'min_confidence=0.6',
+                                      'stop=true', 'topk=100'], loftr.identity_parts()
+    assert loftr.identity_id() == '1149ad9cd4a9ccdd', loftr.identity_id()
+    return 'ok'
+
+
+def t_sift_estimator_warp_refine_are_checked():
+    """Every legal estimator x warp builds; magsac with similarity (OpenCV has none) and unknown names are refused."""
+    from locascope.core.stage3_localization.SIFT_RANSAC import ESTIMATORS, MATCHERS, REFINERS, WARPS, SiftRansacConfig
+    for warp, kind in WARPS.items():
+        for est in kind.estimators:
+            SiftRansacConfig(estimator=est, warp=warp)
+    rejects(lambda: SiftRansacConfig(estimator='magsac', warp='similarity'), 'similarity')
+    rejects(lambda: SiftRansacConfig(estimator='lmeds'), 'estimator')
+    rejects(lambda: SiftRansacConfig(warp='projective'), 'warp')
+    rejects(lambda: SiftRansacConfig(refine='lm'), 'refine')
+    rejects(lambda: SiftRansacConfig(matcher='superglue'), 'matcher')
+    assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(REFINERS) == {'none', 'ecc'} and set(MATCHERS) == {'sift', 'aliked-lightglue', 'loftr'}
+    return 'ok'
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def main() -> int:
@@ -1237,6 +1309,9 @@ def main() -> int:
     check('recipe configs built only in one', t_recipe_configs_are_built_only_in_a_recipe)
     check('config-flag parsers refuse abbrev', t_config_flag_parsers_refuse_abbreviations)
     check('moved recipes are the same configs', t_recipes_equal_the_configs_they_replace)
+    check('sift min_confidence: identity only with stop', t_sift_min_confidence_is_identity_only_when_stopping)
+    check('sift estimator / warp / refine / matcher are checked', t_sift_estimator_warp_refine_are_checked)
+    check('no codec: a new id, no old one moves', t_gap_without_codec_is_a_new_id_and_moves_no_old_one)
 
     print('weights_id')
     check('hashes content, not names',        t_weights_id_is_content)
