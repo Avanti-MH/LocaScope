@@ -115,8 +115,8 @@ def coae_of_checkpoint(path: str, device: torch.device) -> Tuple[CoaeNet, CoaeCo
 class CoaeTileEncoder:
     """A stage-2 tile encoder: uint8 tiles [N, T, T, 3] (a tensor, an array, or a list of arrays) -> unit vectors [N, d] float32 on the
     device: `unit_feature` of the usage `op` (`ArmSpec.COAE_PARTS`). float32 on purpose: the plain cosine of 'place' between places is
-    1.00 / 0.99, all its information in the last two digits. The interface of `PhaseQueryEncoder`: `Context.encode_level` and
-    `encode_query` call it."""
+    1.00 / 0.99, all its information in the last two digits. The interface: `Context.encode_level` and `encode_query`
+    call it."""
 
     def __init__(self, net: CoaeNet, scale: ChannelScale, device: torch.device, op: str, batch: int = 256) -> None:
         if op not in COAE_PARTS:

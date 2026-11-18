@@ -3,8 +3,8 @@
 本檔是代號的唯一存放處：其他文件第一次用一個代號時給一句定義，之後只寫代號，完整定義只在這裡。名字的產生與讀回由程式的表負責：CoAE 在 `locascope/training/CoAE/Config.py`（`LOSS_TERMS`、`NAME_PARTS`、`DIR_PARTS`），arm 文法在 `locascope/core/stage2_retrieval/ArmSpec.py`；文件與程式不一致時以程式為準。
 
 ## 1. 原則
-1. 一個前綴只代表一類東西：看到前綴就知道它是問題、回答、架構、訓練版本、量測、判準、資料、照片組、還是條件。
-2. 屬於某個方法的代號帶方法名（`CoAE`、`PQ` = PhaseQuery）；兩個方法共用的代號不帶。
+1. 一個前綴只代表一類東西：看到前綴就知道它是問題、回答、架構、訓練版本、量測、判準、資料、還是照片組。
+2. 屬於某個方法的代號帶方法名（`CoAE`）；兩個方法共用的代號不帶。
 3. 數字只用在兩處：研究問題的編號（`Q<n>`，與同號的 `A<n>`）與架構的版本（`Arch<n>`）。其餘一律用說得出內容的詞。
 4. 一個訓練版本（arm）有兩個名字，都由它的組成拼出，都只由 `CoaeConfig` 的表產生、互相可讀回：arm 代號（`CoaeConfig.arm`，短，用在 arm 文法與 stage 2 cache 的 label）與結果目錄的長名（`CoaeConfig.dir_name`，用在 `result/<job>/`、`log/<job>_` 與 checkpoint 路徑）。
 5. 已停用的代號：A0、A1、A2、B、E1、E2、T0、T1、C2、V2、CV2、SS、SC、CS、CC、VC、P、S、M1、M2、H<n>、「步驟 0／1／2」、「第 1 步／第 2 步」、「(a)(b)(c)」式的子項代號、沒有方法名的 G<n>。實驗名（如 `ExpA1Full`）不在此限。
@@ -17,17 +17,16 @@
 |---|---|---|---|---|
 | 研究問題 | `<方法>.Q<n>` | n 固定、不重用 | `CoAE.Q4` | 各方法 |
 | 回答 | `<方法>.A<n>` | 與問題同號；沒有結論時寫「未答」 | `CoAE.A2` | 各方法 |
-| 架構 | `<方法>.Arch<n>` | 網路形狀的版本；一個方法現役的只有一個 | `CoAE.Arch1`、`PQ.Arch1` | 各方法 |
+| 架構 | `<方法>.Arch<n>` | 網路形狀的版本；一個方法現役的只有一個 | `CoAE.Arch1` | 各方法 |
 | 訓練版本（arm） | `<方法>:<arm 代號>` | 語法見 §3 | `CoAE:RN3` | 各方法 |
 | 量測 | `M-<種類>(<對象>[; <條件>])` | 種類見 §4；對象是 arm（可加 `:<用法>`）或 FM 名 | `M-tile(CoAE:RN3)` | 共用 |
 | 判準 | `Gate.<方法或 shared>.<檢查什麼>` | 詞說明它檢查的事（§5） | `Gate.CoAE.trained` | 見 §5 |
 | 資料集 | `Data.<用途>` | `train`、`probe`、`real` | `Data.probe` | 共用 |
 | 模擬來源組 | `Sources.<名>` | `all3`、`holdout-chroma`、`refonly`；arm 代號裡的 3、2、0 對應這三組 | `Sources.holdout-chroma` | CoAE |
 | 探針的來源與 view | 原名 | 來源 `ood-heavy`、`ood-soft`；view `anchor`、`twin:<來源>`、`sib:<程度>`、`both:<來源>` | `both:ood-soft` | CoAE |
-| 合成照片的條件 | `Cond.<名>` | `ident`（不做幾何與外觀）、`geom`（只做幾何）、`full`（幾何加外觀） | `Cond.geom` | PQ（已放棄） |
 | 真實照片組 | `Photos.<名>` | 見 §6 | `Photos.unsampled` | 共用 |
 | 管線的階段 | `stage1`、`stage2`、`stage3` | 既有；只指管線的三段，不指研究的先後 | `stage2` | 共用 |
-| 搜尋時讀的特徵 | 原名 | CoAE：`ArmSpec.COAE_PARTS` 的鍵；PQ：查詢塔的輸出 `query` | `fm_head` | 各方法 |
+| 搜尋時讀的特徵 | 原名 | CoAE：`ArmSpec.COAE_PARTS` 的鍵 | `fm_head` | 各方法 |
 
 研究的先後不另設「步驟」的代號：以「先回答哪個 `Q`、過哪個 `Gate`」表達。
 
@@ -46,13 +45,6 @@
 | `CoAE.Q10` | 描述子與 cofig 是否解決源頭問題；cofig 怎樣才有貢獻 | `RP3`、`RN3`、四格 |
 | `CoAE.Q11` | 怎樣的探針能預測召回（因子卡） | `M-card`、`M-dense` |
 | `CoAE.Q12` | winembed 改讀 CoAE 的 latent，能否勝過 slidewin gigapath | `GigaCoAE+RN3:WinEmbed::latent` |
-| `PQ.Q1` | gigapath 自己在合成照片各條件下的水準，與顏色佔多少 | `M-synth(gigapath; …)`、`M-grey` |
-| `PQ.Q2` | 只憑結構能決定多少 FM 的 cls | `PQ:ident…`；`Gate.PQ.ceiling` |
-| `PQ.Q3` | 加上幾何與外觀後的小規模訓練到哪裡 | `PQ:full.slides20`；`Gate.PQ.window-pilot` |
-| `PQ.Q4` | 正式訓練 | `PQ:full`；`Gate.PQ.window-full`、`Gate.PQ.no-leak` |
-| `PQ.Q5` | 真實照片 | `M-tile`、`M-realtest`；`Gate.shared.*` |
-
-PhaseQuery 已放棄（網路 `PQ.Arch1`）。`PQ.Q1`–`PQ.Q5` 的切法、`Cond.*`、`PQ:*`、`Gate.PQ.*` 只留作紀錄，不再有新的 arm 或量測。
 
 ## 3. 各方法的 arm 語法
 
@@ -163,26 +155,9 @@ arm:<Fm>CoAE+<arm 代號>:SlidingWindow::<特徵>+<mean|geomean|min>
 
 `RP2` 以下各列的 `…` 代表 `large-mix-vref`。實驗用的對比 arm（含 `V`、`H`、`D`、`L` 的）只用來比較來源泛化，不當預設 arm、正式 arm 或 `M-realtest` 的被測 arm（見 CoAE `spec.md` 的損失節）。
 
-### 3.5 PhaseQuery：arm 語法（已放棄，只留紀錄）
-```
-arm  ::= cond { "." modifier }
-cond ::= "ident" | "geom" | "full"                                    # 訓練用的合成照片條件（Cond.*）
-modifier（依序）::= "slides<n>" | "levels<a+b>" | "steps<n>" | "bank<n>" | "seed<n>"     # 與預設相同就不寫
-```
-| arm | 定義 |
-|---|---|
-| `PQ:full.slides20` | 完整幾何加外觀、20 張 slide 的小規模訓練 |
-| `PQ:ident.slides20` | 不做幾何與外觀的上限訓練 |
-| `PQ:full` | 全部 slide 的正式訓練 |
-
-這份修飾清單依 `stage2fm` 文件裡出現的設定列寫成，沒有逐欄對過 PhaseQuery 的 config；PhaseQuery 已放棄，不再核對。程式已於 2026-11-18 刪除（`ArmSpec.METHODS` 不再有 `PhaseQuery`），封存在 `/work/u26130998/scratch/backups_repo/PhaseQuery_removed_2026-11-18.tgz`。
-
 ## 4. 量測
 | 名字 | 量什麼 | 對象與條件 | job |
 |---|---|---|---|
-| `M-synth` | 合成照片的 tile 層級：tile R@K、z、展開、消耗 | PQ arm 或 FM；條件 `Cond.*`（已放棄） | `ExpPhaseQueryBaseline` |
-| `M-grey` | FM 讀灰階 scan tile 能否找回 RGB tile | FM（已放棄） | `ExpPhaseQueryBaseline` |
-| `M-bench` | 合成 FoV 的視窗層級 R@K | PQ arm（已放棄） | `ExpPhaseQueryBench` |
 | `M-tile` | 真實照片 tile 對其區域全部 tile：raw 與 H 的 R@K（主讀數 R@100）、z、t、e、消耗、展開、第一名干擾的類別 | arm`:`用法、FM、封閉式訊號 | `ExpTileConfusion` |
 | `M-card` | 因子卡（真實照片版，只驗證）：① 區分性、② 干擾尾端 t、③ 跨 domain、④ 位移、⑤ 尺度與旋轉、⑥ 視窗聚合，各以 e 的變化（Δe = Δz + Δt）表示，預測 R@100 | arm`:`用法、FM、相位類 | `ExpPhaseSeparation`（`PS_OFF_SCHEDULE=card`，位置 `realphoto`） |
 | `M-dense` | 因子卡（模擬查詢版，設計用的探針），與 `M-card` 同一份程式、同一套因子 | 同上 | `ExpPhaseSeparation`（`PS_OFF_SCHEDULE=card`，位置 `dense`） |
@@ -204,10 +179,6 @@ modifier（依序）::= "slides<n>" | "levels<a+b>" | "steps<n>" | "bank<n>" | "
 | `Gate.CoAE.from-target` | 不變性來自目標（只用 ref 訓練仍不變） | 同上 |
 | `Gate.CoAE.source-gap` | 來源泛化：一致、不一致、未定 | `coae_gap.py`、CoAE `spec.md` |
 | `Gate.CoAE.branch-swap` | 兩支各用訊號目標或對比：較好、較差、兩面、看不出 | `coae_gap.py`、CoAE `spec.md` |
-| `Gate.PQ.ceiling` | 上限訓練（`PQ:ident…`）夠不夠高（已放棄） | `stage2fm/spec.md` 的判準節 |
-| `Gate.PQ.window-pilot` | 小規模訓練後的視窗 R@K（已放棄） | `PhaseQueryReport.md` 的門檻節 |
-| `Gate.PQ.window-full` | 正式訓練後的視窗 R@K、尺度與外觀族的穩定（已放棄） | 同上 |
-| `Gate.PQ.no-leak` | 來源探針接近隨機、換訊號就失效（已放棄） | 同上 |
 | `Gate.shared.tile` | `M-tile` 的 raw R@100 ≥ 0.60 才送 `M-realtest`（以 uni2 cls_avg 0.605、找到 1690 校準；z 只列，不判） | `.claude/changespec/coae/answer.md` 的 `CoAE.Q11` |
 | `Gate.shared.realtest` | `M-realtest` 的找到張數（全部 2009 張；找到 = 非 retrieval-only 且 ncc ≥ 0.6） | 下表 |
 

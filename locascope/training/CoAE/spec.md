@@ -296,5 +296,5 @@ job script（`deploy/slurm/CoAE/`）：`CoaeTrain.sh`（一個 arm 一個 job）
 | 2026-11-16 | 探針加 `head`、`fm+head`、`spread`、`by_cell`；損失加 `nce` | 缺的是展開，不是消耗；結果要能格重抽 | 變更書 |
 | 2026-11-16 | 損失加 `vnce`、`hnce`、`dnce`、`lnce`（只給實驗 arm）；加實驗 arm 的例外條款 | 量來源泛化與兩支各用訊號目標或對比 | 使用者 2026-11-16 的決定 |
 | 2026-11-16 | arm 改用代號與長名兩套名字，由 `Config.py` 的表產生；代號字典搬到 `NAMES.md` | 一個名字只有一個來源；舊代號停用 | 名稱體系 v2 與文件規範 |
-| 2026-11-16 | 判準改名為 `Gate.CoAE.*`、`Gate.shared.*`；`M-realtest` 的分段合成一套；PhaseQuery 放棄 | 判準的名字要說出它檢查的事 | NAMES.md |
+| 2026-11-16 | 判準改名為 `Gate.CoAE.*`、`Gate.shared.*`；`M-realtest` 的分段合成一套 | 判準的名字要說出它檢查的事 | NAMES.md |
 | 2026-11-16 | 全文依文件規範重排：只寫現況，歷史移到本表 | 舊內容混有已取代的設計與狀態 | 文件規範 |
