@@ -52,7 +52,8 @@ names one. The joined table's columns are s1_*, s2_*, s3_* and answer_*, so
         --stage3-topk 100 --sample 20 --panels photo,candidates,matches,located,result
 
 PANELS, one row of them per selected FoV: photo, gt (the truth's footprint),
-candidates (the first --k-boxes windows and the truth), result (stage 3's
+candidates (the first --k-boxes windows, plus the rank crop/matches/located
+show, and the truth), result (stage 3's
 centres) -- these three on one overview read from the slide around the truth
 and the boxes -- stage1 (the KNN neighbours' levels), crop (stage 3's crop at
 --rank), matches (its point pairs; inliers green, outliers red), located (a
@@ -93,6 +94,7 @@ from locascope import paths as _paths                                           
 import matplotlib                                                   # noqa: E402
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt                                     # noqa: E402
+from matplotlib import patheffects                                  # noqa: E402
 from matplotlib.lines import Line2D                                 # noqa: E402
 from matplotlib.patches import Patch, Polygon, Rectangle            # noqa: E402
 
@@ -701,6 +703,28 @@ def draw_windows(run: SlideRun, row: pd.Series, args, out: Path) -> Optional[Pat
 _BELOW: Dict[str, Any] = dict(loc='upper center', bbox_to_anchor=(0.5, -0.01),
                               fontsize=7, framealpha=0.85)
 
+#: One colour per stage-2 rank on the candidates overview (rank r -> RANK_COLOURS[r - 1]): dark, saturated, told apart by hue,
+#: each at least ~3:1 contrast on white (relative luminance <= ~0.25); no yellow, light orange, light cyan, lime (the truth) or black (found).
+RANK_COLOURS: Tuple[str, ...] = (
+    '#D62728',  # 1  red
+    '#1F5FBF',  # 2  blue
+    '#117733',  # 3  dark green
+    '#E66100',  # 4  dark orange
+    '#7B3FBF',  # 5  violet
+    '#00808A',  # 6  dark teal
+    '#882255',  # 7  wine
+    '#D81B8C',  # 8  pink
+    '#6B7A00',  # 9  olive
+    '#8C510A',  # 10 brown
+    '#5A5A5A',  # 11 grey
+    '#1A1A6E',  # 12 navy
+)
+#: The rank crop/matches/located show (on a real photo: the answer's), drawn over its own box whatever its rank.
+FOUND_COLOUR: str = '#000000'
+FOUND_LW: float = 3.5
+RANK_LW: float = 1.8
+RANK_FONT: int = 10
+
 
 def _homography(r: pd.Series) -> Optional[np.ndarray]:
     """The 3x3 H of a stage-3 `output` row (query px -> crop px), None when the
@@ -741,9 +765,10 @@ _LOCATED_MAX_PX: int = 16_000_000
 
 
 def _located_view(run: SlideRun, r: pd.Series, H: np.ndarray, quad: np.ndarray,
-                  ds_s: float, photo_shape) -> Tuple[np.ndarray, np.ndarray]:
+                  ds_s: float, photo_shape) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """`(image, H')`: the slide around the query's footprint, read at the query's OWN
-    resolution, and the homography onto it.
+    resolution, and the homography onto it; None when the footprint is off the slide
+    (or not a finite quad).
 
     Stage 3 matches on a crop read at the level stage 2 searched, which can be much
     coarser than the photo, so the footprint there is a few hundred px and neither
@@ -751,7 +776,8 @@ def _located_view(run: SlideRun, r: pd.Series, H: np.ndarray, quad: np.ndarray,
     footprint plus a margin is read again at the finest level not finer than the
     photo (one query px = `s` crop px = `s * ds_s` level-0 px, `s` from the
     footprint's area), and `H` is carried over: crop px -> new px is a scale
-    `k = ds_s / ds_new` and the shift of the new origin."""
+    `k = ds_s / ds_new` and the shift of the new origin. The margin is clamped to the
+    SLIDE, not to stage 3's crop: a footprint that runs out of the crop is shown whole."""
     h, w = photo_shape[:2]
     area: float = 0.5 * abs(float(np.dot(quad[:, 0], np.roll(quad[:, 1], -1))
                                   - np.dot(quad[:, 1], np.roll(quad[:, 0], -1))))
@@ -759,24 +785,32 @@ def _located_view(run: SlideRun, r: pd.Series, H: np.ndarray, quad: np.ndarray,
     lds: List[float] = [float(d) for d in run.wsi.level_downsamples]
     level: int = max([i for i, d in enumerate(lds) if d <= ds_photo * 1.01] or [0])
 
-    crop_w: float = float(r['crop_w0']) / ds_s
-    crop_h: float = float(r['crop_h0']) / ds_s
+    W0, H0 = run.wsi.dimensions                           # level-0 size of the slide
+    crop_x0: float = float(r['crop_x0'])
+    crop_y0: float = float(r['crop_y0'])
+    # the slide in crop px (crop px = level-0 px / ds_s, origin at the crop's corner)
+    sx0: float = -crop_x0 / ds_s
+    sy0: float = -crop_y0 / ds_s
+    sx1: float = (W0 - crop_x0) / ds_s
+    sy1: float = (H0 - crop_y0) / ds_s
     pad: float = 0.12 * max(float(np.ptp(quad[:, 0])), float(np.ptp(quad[:, 1])))
-    x0c: float = max(0.0, float(quad[:, 0].min()) - pad)
-    x1c: float = min(crop_w, float(quad[:, 0].max()) + pad)
-    y0c: float = max(0.0, float(quad[:, 1].min()) - pad)
-    y1c: float = min(crop_h, float(quad[:, 1].max()) + pad)
+    x0c: float = max(sx0, float(quad[:, 0].min()) - pad)
+    x1c: float = min(sx1, float(quad[:, 0].max()) + pad)
+    y0c: float = max(sy0, float(quad[:, 1].min()) - pad)
+    y1c: float = min(sy1, float(quad[:, 1].max()) + pad)
+    if not (np.isfinite(quad).all() and x1c > x0c and y1c > y0c):
+        return None                                       # the footprint is off the slide (or not a finite quad)
     bw0: float = (x1c - x0c) * ds_s
     bh0: float = (y1c - y0c) * ds_s
     while level < len(lds) - 1 and (bw0 / lds[level]) * (bh0 / lds[level]) > _LOCATED_MAX_PX:
         level += 1
     ds_new: float = lds[level]
-    ox: int = int(float(r['crop_x0']) + x0c * ds_s)
-    oy: int = int(float(r['crop_y0']) + y0c * ds_s)
+    ox: int = int(crop_x0 + x0c * ds_s)                   # may be < crop_x0 (footprint left of the crop): fine
+    oy: int = int(crop_y0 + y0c * ds_s)
     img: np.ndarray = _read_box(run, ox, oy, bw0, bh0, level)
     k: float = ds_s / ds_new
-    shift: np.ndarray = np.array([[k, 0.0, (float(r['crop_x0']) - ox) / ds_new],
-                                  [0.0, k, (float(r['crop_y0']) - oy) / ds_new],
+    shift: np.ndarray = np.array([[k, 0.0, (crop_x0 - ox) / ds_new],
+                                  [0.0, k, (crop_y0 - oy) / ds_new],
                                   [0.0, 0.0, 1.0]])
     return img, shift @ H
 
@@ -797,17 +831,19 @@ def _draw_located(fig, gs, col: int, run: SlideRun, row: pd.Series, ranks, photo
         hit = ranks[ranks['rank'] == args.rank]
         r = hit.iloc[0] if len(hit) else None
     H = None if r is None or pd.isna(r.get('crop_x0')) else _homography(r)
-    if H is None:
+    ds_s: float = float(row['s2_ds'])
+    got_view: Optional[Tuple[np.ndarray, np.ndarray]] = (
+        None if H is None else _located_view(run, r, H, _footprint(photo.shape, H), ds_s, photo.shape))
+    if H is None or got_view is None:
+        why: str = 'stage 3 found no fit' if H is None else 'the footprint is off the slide'
         for ax in axes[1:]:
-            ax.text(0.5, 0.5, f'rank {args.rank}: stage 3 found no fit,\nso there is no\n'
+            ax.text(0.5, 0.5, f'rank {args.rank}: {why},\nso there is no\n'
                     'location to show', ha='center', va='center', fontsize=9,
                     transform=ax.transAxes)
         for ax in axes:
             ax.axis('off')
         return
-    ds_s: float = float(row['s2_ds'])
-    quad0: np.ndarray = _footprint(photo.shape, H)
-    view, H2 = _located_view(run, r, H, quad0, ds_s, photo.shape)
+    view, H2 = got_view
     quad: np.ndarray = _footprint(photo.shape, H2)
     board: np.ndarray = _checker(view, photo, H2)
     axes[1].imshow(view)
@@ -831,12 +867,7 @@ def draw_fov(run: SlideRun, row: pd.Series, panels, args, out: Path) -> Path:
     fig = plt.figure(figsize=(5.5 * sum(ratios), 5.5))
     gs = fig.add_gridspec(3, len(panels), width_ratios=ratios)
     photo = None
-    cands = ranks = None
-    if 2 in got and got[2]['output'] is not None:
-        cands = _ranked(got[2]['output'][got[2]['output']['index'] == i])
-        cands = cands.sort_values('rank').head(args.k_boxes)
-    if 3 in got and got[3]['output'] is not None:
-        ranks = _ranked(got[3]['output'][got[3]['output']['index'] == i])
+    ranks = None
     # a real photo's answer: the verified candidate with the largest confidence
     answer: Optional[pd.Series] = None
     if real:
@@ -846,6 +877,16 @@ def draw_fov(run: SlideRun, row: pd.Series, panels, args, out: Path) -> Path:
             answer = table.iloc[0]
     rank: int = args.rank or (int(answer['rank']) if answer is not None else 1)
     args = argparse.Namespace(**{**vars(args), 'rank': rank})
+    found_label: str = 'found' if answer is not None and rank == int(answer['rank']) else 'shown'
+    cands: Optional[pd.DataFrame] = None
+    drawn_ranks: List[int] = []
+    if 2 in got and got[2]['output'] is not None:
+        every: pd.DataFrame = _ranked(got[2]['output'][got[2]['output']['index'] == i]).sort_values('rank')
+        keep: pd.Series = (every['rank'] <= args.k_boxes) | (every['rank'] == rank)   # top-k plus the shown rank
+        cands = every[keep]
+        drawn_ranks = [int(v) for v in cands['rank']]
+    if 3 in got and got[3]['output'] is not None:
+        ranks = _ranked(got[3]['output'][got[3]['output']['index'] == i])
     # one overview for the slide panels: every box drawn on it, and the truth
     # when there is one (a real photo has none; its answer is in the view)
     cands_l0 = ([tuple(c) for c in cands[['x0', 'y0', 'w0', 'h0']].values]
@@ -889,25 +930,41 @@ def draw_fov(run: SlideRun, row: pd.Series, panels, args, out: Path) -> Path:
             if panel == 'gt':
                 ax.set_title('truth')
             if panel == 'candidates' and cands is not None:
-                cmap = plt.get_cmap('autumn')
-                for _, c in cands[::-1].iterrows():
-                    ax.add_patch(Rectangle(((c['x0'] - ox) * sc, (c['y0'] - oy) * sc),
-                                           c['w0'] * sc, c['h0'] * sc, fill=False, lw=1.5,
-                                           edgecolor=cmap(c['rank'] / max(args.k_boxes, 1))))
-                    ax.text((c['x0'] - ox) * sc, (c['y0'] - oy) * sc, str(int(c['rank'])),
-                            color='yellow', fontsize=7, va='bottom')
-                ax.set_title(f'candidates top {len(cands)}' if real else
-                             f'candidates top {len(cands)}  GT = {_place(row)}')
-                cmap = plt.get_cmap('autumn')
-                ax.legend(handles=([] if real else [
-                    Line2D([0], [0], color='lime', lw=2, label='truth: the FoV\'s true footprint')]) + [
-                    Patch(fill=False, edgecolor=cmap(1 / max(args.k_boxes, 1)),
-                          label='stage 2 candidate #1 (best)'),
-                    Patch(fill=False, edgecolor=cmap(min(len(cands), args.k_boxes) / max(args.k_boxes, 1)),
-                          label=f'stage 2 candidate #{len(cands)} (number = rank)')],
-                    **_BELOW)
+                halo: List[Any] = [patheffects.withStroke(linewidth=3, foreground='white')]
+                c: pd.Series
+                for _, c in cands[::-1].iterrows():                   # rank 1 drawn last (on top)
+                    rk: int = int(c['rank'])
+                    colour: str = RANK_COLOURS[(rk - 1) % len(RANK_COLOURS)] if rk <= args.k_boxes else FOUND_COLOUR
+                    xy: Tuple[float, float] = ((c['x0'] - ox) * sc, (c['y0'] - oy) * sc)
+                    ax.add_patch(Rectangle(xy, c['w0'] * sc, c['h0'] * sc, fill=False, lw=RANK_LW, edgecolor=colour))
+                    ax.text(xy[0], xy[1], str(rk), color=colour, fontsize=RANK_FONT, fontweight='bold',
+                            va='bottom', path_effects=halo)
+                # the shown rank over its own box, whatever its rank: black, thick, white halo, labelled
+                hit: pd.DataFrame = cands[cands['rank'] == rank]
+                if len(hit):
+                    hb: pd.Series = hit.iloc[0]
+                    xy = ((hb['x0'] - ox) * sc, (hb['y0'] - oy) * sc)
+                    ax.add_patch(Rectangle(xy, hb['w0'] * sc, hb['h0'] * sc, fill=False, lw=FOUND_LW,
+                                           edgecolor=FOUND_COLOUR,
+                                           path_effects=[patheffects.withStroke(linewidth=FOUND_LW + 2.5,
+                                                                                foreground='white')]))
+                    ax.text(xy[0] + hb['w0'] * sc, xy[1], f'{found_label} #{rank}', color='white',
+                            fontsize=RANK_FONT, fontweight='bold', ha='right', va='bottom',
+                            bbox=dict(facecolor=FOUND_COLOUR, edgecolor='none', pad=1.5))   # top-right corner: the rank number sits top-left
+                top: int = sum(1 for v in drawn_ranks if v <= args.k_boxes)
+                ax.set_title(f'candidates top {top}' + ('' if rank <= args.k_boxes else f' + {found_label} #{rank}')
+                             + ('' if real else f'  GT = {_place(row)}'))
+                cand_handles: List[Any] = (
+                    [] if real else [Line2D([0], [0], color='lime', lw=2, label="truth: the FoV's true footprint")])
+                cand_handles += [Patch(fill=False, edgecolor=RANK_COLOURS[v - 1], lw=RANK_LW,
+                                       label=f'#{v} (best)' if v == 1 else f'#{v}')
+                                 for v in drawn_ranks if v <= args.k_boxes]
+                cand_handles.append(Patch(fill=False, edgecolor=FOUND_COLOUR, lw=FOUND_LW,
+                                          label=f'{found_label} = rank {rank}'))
+                ax.legend(handles=cand_handles, ncol=min(6, len(cand_handles)),
+                          title='stage 2 candidates (number = rank)', **{**_BELOW, 'title_fontsize': 7})
             if panel == 'result' and ranks is not None:
-                shown: pd.DataFrame = ranks[ranks['rank'] <= args.k_boxes] if real else ranks
+                shown: pd.DataFrame = ranks[ranks['rank'].isin(drawn_ranks)] if real else ranks
                 for _, r in shown.iterrows():
                     if pd.notna(r['center_x0']):
                         ax.plot((r['center_x0'] - ox) * sc, (r['center_y0'] - oy) * sc,
@@ -1134,7 +1191,8 @@ def main():
     ap.add_argument('--rank', type=int, default=0,
                     help="the rank crop/matches/located show; 0 = the answer's (--real) or 1")
     ap.add_argument('--k-boxes', type=int, default=10,
-                    help='candidate boxes on the overview')
+                    help='candidate boxes on the overview: the first --k-boxes windows, plus the '
+                         'rank crop/matches/located show')
     ap.add_argument('--k-windows', type=int, default=5,
                     help='candidates in the windows figure, after the truth')
     ap.add_argument('--no-tile-values', dest='tile_values', action='store_false',
@@ -1152,6 +1210,8 @@ def main():
     ap.add_argument('--columns', action='store_true', help='list the columns and stop')
     ap.add_argument('--out', default=None)
     args = parse_run_args(ap)
+    if args.k_boxes > len(RANK_COLOURS):
+        ap.error(f'--k-boxes {args.k_boxes}: at most {len(RANK_COLOURS)} (one colour per rank)')
 
     panels = [p for p in args.panels.split(',') if p]
     bad = sorted(set(panels) - set(PANELS))
