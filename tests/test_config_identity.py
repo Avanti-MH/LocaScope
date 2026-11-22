@@ -293,7 +293,6 @@ def _factories():
             RetrieverSlidingWinSimRotConfig(encoder=GigaPathEncoderConfig()),
             RerankerDualConfig(encoder=GigaPathEncoderConfig()))),
         # stop=True: `min_confidence` is identity only then (the test starts from a config where every identity field counts)
-        'SiftRansacConfig': lambda c: c(stop=True),
         'PointLocalizerConfig': lambda c: c(stop=True),
         'LocalizerSiftConfig': lambda c: c(stop=True),
         'LocalizerLoftrConfig': lambda c: c(stop=True),
@@ -317,7 +316,6 @@ _MODULES = ('locascope.core.backbones.TileEncoder', 'locascope.core.backbones.Gi
             'locascope.core.stage2_retrieval.RetrieverCoae',
             'locascope.core.stage2_retrieval.RerankerScorers', 'locascope.core.stage2_retrieval.RerankerEncode',
             'locascope.core.stage2_retrieval.RerankerNeural', 'locascope.core.stage2_retrieval.MultiPhases',
-            'locascope.core.stage3_localization.SIFT_RANSAC',
             'locascope.core.stage3_localization.PointMatching', 'locascope.core.stage3_localization.PointFit',
             'locascope.core.stage3_localization.PointLocalizer', 'locascope.core.stage3_localization.LocalizerSift',
             'locascope.core.stage3_localization.LocalizerLoftr',
@@ -408,10 +406,10 @@ _ALTERNATIVES = {
     # the window score
     'order_by': ('cos_main', 'contrast', 'rot_margin', 'tilegt_rot'), 'on': ('first',),
     'score': ('geomean', 'min'),
-    # stage 3's confidence: the key of SIFT_RANSAC.CONFIDENCE
+    # stage 3's confidence: the key of PointFit.CONFIDENCE
     'confidence_type': ('ncc',),
-    # stage 3's matcher, estimator, warp and refinement: the keys of MATCHERS, ESTIMATORS, WARPS, REFINERS
-    'matcher': ('aliked-lightglue',), 'estimator': ('magsac',), 'warp': ('affine',), 'refine': ('ecc',),
+    # stage 3's estimator, warp and refinement: the keys of ESTIMATORS, WARPS, REFINERS
+    'estimator': ('magsac',), 'warp': ('affine',), 'refine': ('ecc',),
 }
 
 
@@ -593,7 +591,6 @@ _RECIPE_MODULES = {
         'locascope.core.stage2_retrieval.RetrieverClusterBow',
         'locascope.core.stage2_retrieval.RetrieverWinEmbed',
         'locascope.core.stage2_retrieval.MultiPhases',
-        'locascope.core.stage3_localization.SIFT_RANSAC',
         'locascope.core.stage3_localization.LocalizerSift',
         'locascope.core.stage3_localization.LocalizerLoftr',
         'locascope.core.stage3_localization.LocalizerAlikedLightGlue',
@@ -1235,51 +1232,6 @@ def t_registry_refuses_a_second_claim():
     rejects(again, 't_dup')
 
 
-def t_sift_min_confidence_is_identity_only_when_stopping():
-    """`min_confidence` changes no output unless `stop`, so without it no id may carry it; with `stop` it moves the id."""
-    from locascope.core.stage3_localization.SIFT_RANSAC import SIFT_RECIPES
-    default = SIFT_RECIPES['default']
-    assert default.identity_id() == 'cc50d1dda2cb864d', default.identity_id()
-    for v in (0.0, 0.3, 0.6, 1.0):
-        cfg = dataclasses.replace(default, min_confidence=v)
-        assert cfg.identity_id() == 'cc50d1dda2cb864d', (v, cfg.identity_id())
-        assert cfg.identity_parts() == ['topk=100'], (v, cfg.identity_parts())
-    stopping = SIFT_RECIPES['ncc-stop']
-    assert stopping.identity_parts() == ['confidence_type="ncc"', 'min_confidence=0.6', 'stop=true', 'topk=100'], \
-        stopping.identity_parts()
-    assert dataclasses.replace(stopping, min_confidence=0.5).identity_id() != stopping.identity_id()
-    ids = {dataclasses.replace(stopping, stop=False, min_confidence=v).identity_id() for v in (0.0, 0.5, 0.6)}
-    assert len(ids) == 1, ids
-    magsac = SIFT_RECIPES['ncc-stop-magsac-ecc']
-    assert magsac.identity_parts() == ['confidence_type="ncc"', 'estimator="magsac"', 'min_confidence=0.6', 'refine="ecc"',
-                                       'stop=true', 'topk=100'], magsac.identity_parts()
-    assert magsac.identity_id() == '7dd87b09a0786ed5', magsac.identity_id()
-    learned = SIFT_RECIPES['ncc-stop-aliked-lightglue']
-    assert learned.identity_parts() == ['confidence_type="ncc"', 'matcher="aliked-lightglue"', 'min_confidence=0.6',
-                                        'stop=true', 'topk=100'], learned.identity_parts()
-    assert learned.identity_id() == 'b7fa9efa9b8293ea', learned.identity_id()
-    loftr = SIFT_RECIPES['ncc-stop-loftr']
-    assert loftr.identity_parts() == ['confidence_type="ncc"', 'matcher="loftr"', 'min_confidence=0.6',
-                                      'stop=true', 'topk=100'], loftr.identity_parts()
-    assert loftr.identity_id() == '1149ad9cd4a9ccdd', loftr.identity_id()
-    return 'ok'
-
-
-def t_sift_estimator_warp_refine_are_checked():
-    """Every legal estimator x warp builds; magsac with similarity (OpenCV has none) and unknown names are refused."""
-    from locascope.core.stage3_localization.SIFT_RANSAC import ESTIMATORS, MATCHERS, REFINERS, WARPS, SiftRansacConfig
-    for warp, kind in WARPS.items():
-        for est in kind.estimators:
-            SiftRansacConfig(estimator=est, warp=warp)
-    rejects(lambda: SiftRansacConfig(estimator='magsac', warp='similarity'), 'similarity')
-    rejects(lambda: SiftRansacConfig(estimator='lmeds'), 'estimator')
-    rejects(lambda: SiftRansacConfig(warp='projective'), 'warp')
-    rejects(lambda: SiftRansacConfig(refine='lm'), 'refine')
-    rejects(lambda: SiftRansacConfig(matcher='superglue'), 'matcher')
-    assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(REFINERS) == {'none', 'ecc'} and set(MATCHERS) == {'sift', 'aliked-lightglue', 'loftr'}
-    return 'ok'
-
-
 #: VERSION -> short_id of the matcher's PINS and WEIGHTS, per learned method's config (A.15 4.8; as check_fingerprint)
 _LEARNED_PINS: Dict[str, Dict[int, str]] = {
     'LocalizerLoftrConfig': {1: 'a0e51deda1cfeb59'},
@@ -1287,50 +1239,46 @@ _LEARNED_PINS: Dict[str, Dict[int, str]] = {
 }
 
 
-def _stage3_methods() -> Dict[str, tuple]:
-    """method -> (its recipe table, its localizer class), from the three method modules."""
-    from locascope.core.stage3_localization.LocalizerAlikedLightGlue import ALIKED_LIGHTGLUE_RECIPES, LocalizerAlikedLightGlue
-    from locascope.core.stage3_localization.LocalizerLoftr import LOFTR_RECIPES, LocalizerLoftr
-    from locascope.core.stage3_localization.LocalizerSift import SIFT_RECIPES, LocalizerSift
-    return {'sift': (SIFT_RECIPES, LocalizerSift),
-            'loftr': (LOFTR_RECIPES, LocalizerLoftr),
-            'aliked-lightglue': (ALIKED_LIGHTGLUE_RECIPES, LocalizerAlikedLightGlue)}
-
-
 def t_stage3_ids() -> str:
     """sift's ids are the ones its caches are filed under; a method's own fields are its config, the method is
     its Stage.id: loftr and aliked-lightglue share sift:ncc-stop's identity_id, never its Stage.id."""
-    methods = _stage3_methods()
-    sift = methods['sift'][0]
-    default = sift['default']
+    from locascope.core import stage3_localization as S3
+    from locascope.cli.bench.BenchCommon import Stage
+    cfg_of = lambda spec: S3.recipe(spec)[2]
+    default = cfg_of('sift:default')
     assert default.identity_id() == 'cc50d1dda2cb864d', default.identity_id()
     for v in (0.0, 0.3, 0.6, 1.0):
         cfg = dataclasses.replace(default, min_confidence=v)
         assert cfg.identity_id() == 'cc50d1dda2cb864d', (v, cfg.identity_id())
         assert cfg.identity_parts() == ['topk=100'], (v, cfg.identity_parts())
-    stopping = sift['ncc-stop']
+    stopping = cfg_of('sift:ncc-stop')
     assert stopping.identity_parts() == ['confidence_type="ncc"', 'min_confidence=0.6', 'stop=true', 'topk=100'], \
         stopping.identity_parts()
     assert stopping.identity_id() == '36faeb34844589dd', stopping.identity_id()      # newly pinned (the cache's record name)
     assert dataclasses.replace(stopping, min_confidence=0.5).identity_id() != stopping.identity_id()
     ids = {dataclasses.replace(stopping, stop=False, min_confidence=v).identity_id() for v in (0.0, 0.5, 0.6)}
     assert len(ids) == 1, ids
-    magsac = sift['ncc-stop-magsac-ecc']
+    magsac = cfg_of('sift:ncc-stop-magsac-ecc')
     assert magsac.identity_parts() == ['confidence_type="ncc"', 'estimator="magsac"', 'min_confidence=0.6', 'refine="ecc"',
                                        'stop=true', 'topk=100'], magsac.identity_parts()
     assert magsac.identity_id() == '7dd87b09a0786ed5', magsac.identity_id()
     for m in ('loftr', 'aliked-lightglue'):
-        c = methods[m][0]['ncc-stop']
+        c = cfg_of(f'{m}:ncc-stop')
         assert c.identity_parts() == stopping.identity_parts(), c.identity_parts()
         assert c.identity_id() == '36faeb34844589dd', c.identity_id()
+    ids = {Stage(3, *S3.recipe(f'{m}:ncc-stop'), {}).id for m in S3.METHODS}
+    assert ids == {'sift-ncc-stop-36faeb34844589dd', 'loftr-ncc-stop-36faeb34844589dd',
+                   'aliked-lightglue-ncc-stop-36faeb34844589dd'}, ids
     return 'ok'
 
 
 def t_stage3_fit_vocabulary_is_checked() -> str:
     """Every legal estimator x warp builds, on every method's config; magsac with similarity (OpenCV has none) and
     unknown names are refused; `ratio` is sift's alone."""
+    from locascope.core import stage3_localization as S3
     from locascope.core.stage3_localization.PointFit import ESTIMATORS, REFINERS, WARPS
-    for m, (recipes, cls) in _stage3_methods().items():
+    for m in S3.METHODS:
+        _, _, base, cls = S3.recipe(f'{m}:ncc-stop')
         make = cls.CONFIG
         for warp, kind in WARPS.items():
             for est in kind.estimators:
@@ -1340,15 +1288,18 @@ def t_stage3_fit_vocabulary_is_checked() -> str:
         rejects(lambda: make(warp='projective'), 'warp')
         rejects(lambda: make(refine='lm'), 'refine')
         if m != 'sift':
-            rejects(lambda: dataclasses.replace(recipes['ncc-stop'], ratio=0.8), 'ratio')
+            rejects(lambda: dataclasses.replace(base, ratio=0.8), 'ratio')
+    assert set(S3.METHODS) == {'sift', 'loftr', 'aliked-lightglue'}
     assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(REFINERS) == {'none', 'ecc'}
     return 'ok'
 
 
 def t_stage3_learned_pins_follow_the_version() -> str:
     """A learned method's PINS / WEIGHTS changed under the same VERSION fails (bump it: the old cache goes stale)."""
+    from locascope.core import stage3_localization as S3
     out = []
-    for m, (recipes, cls) in _stage3_methods().items():
+    for m in S3.METHODS:
+        cls = S3.recipe(f'{m}:ncc-stop')[3]
         held = {**cls.MATCHER.PINS, **cls.MATCHER.WEIGHTS}
         if not held:
             assert cls.CONFIG.__dict__.get('VERSION', 0) == 0, f'{m}: nothing external, VERSION stays 0'
@@ -1398,8 +1349,6 @@ def main() -> int:
     check('recipe configs built only in one', t_recipe_configs_are_built_only_in_a_recipe)
     check('config-flag parsers refuse abbrev', t_config_flag_parsers_refuse_abbreviations)
     check('moved recipes are the same configs', t_recipes_equal_the_configs_they_replace)
-    check('sift min_confidence: identity only with stop', t_sift_min_confidence_is_identity_only_when_stopping)
-    check('sift estimator / warp / refine / matcher are checked', t_sift_estimator_warp_refine_are_checked)
     check('stage 3 ids: sift kept, methods by Stage.id', t_stage3_ids)
     check('stage 3 estimator / warp / refine are checked', t_stage3_fit_vocabulary_is_checked)
     check('stage 3 learned pins follow VERSION', t_stage3_learned_pins_follow_the_version)

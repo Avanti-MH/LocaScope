@@ -27,34 +27,50 @@ legacy 跟 baseline 最容易混——判準是「它曾不曾是跟 canonical �
 
 ### 方法一覽
 
-#### `SIFT_RANSAC.py` — canonical，唯一實作
+#### 檔案（一個做法一個模組；共用的三個、方法的三個）
 
-stage 3 目前唯一註冊的方法（`stage3_localization/__init__.py` 的 `METHODS` 只有 `sift`；
-`--stage3 sift:default`），`LocaScopePipeline`（`locascope/core/pipeline.py`）由此建出定位器。
-把 retrieval 給的 tile 級精度（誤差 ≤ 1 tile）用 SIFT keypoint + RANSAC homography
+| 檔 | 責任 |
+|---|---|
+| `PointMatching.py` | 點對尋找器的契約 `PointMatcher`（`rotates`、`PINS`、`WEIGHTS`、`from_config`、`query_features`、`match`）與共用零件：`unrotate_points`、`check_installed`（建構時比對 `PINS`／`WEIGHTS`）、`QueryFeatureCache` |
+| `PointFit.py` | 擬合工具（不是基底類別；不載入 torch）：`is_invertible`、`FitFrame`、`CONFIDENCE`、`ESTIMATORS`、`WARPS`、`REFINERS` |
+| `PointLocalizer.py` | 「點對 → 擬合」這一族定位器的基底：`PointLocalizerConfig`（共用欄位）、`PointLocalizationResult`、`PointLocalizer`（流程只寫一次；子類別只宣告 `CONFIG` 與 `MATCHER`）、`verify_pairs`、`verify_in_rank_order` |
+| `LocalizerSift.py` | 方法 `sift`：`SiftMatcher`、`knn_ratio_matches`、`LocalizerSiftConfig`（多一個 `ratio`）、`SIFT_RECIPES`、`LocalizerSift` |
+| `LocalizerLoftr.py` | 方法 `loftr`：`LoftrMatcher`、`LocalizerLoftrConfig`、`LOFTR_RECIPES`、`LocalizerLoftr` |
+| `LocalizerAlikedLightGlue.py` | 方法 `aliked-lightglue`：`AlikedLightGlueMatcher`、`LocalizerAlikedLightGlueConfig`、`ALIKED_LIGHTGLUE_RECIPES`、`LocalizerAlikedLightGlue` |
+| `StageInterface.py`、`FitView.py` | 共有介面（見下）；擬合結果的視圖與 ncc |
+| `__init__.py` | `METHODS`：`sift`、`loftr`、`aliked-lightglue`；`recipe(spec)` |
+
+#### `PointLocalizer` — canonical
+
+stage 3 的方法在 `stage3_localization/__init__.py` 的 `METHODS` 註冊（`sift`、`loftr`、
+`aliked-lightglue`；規格 `--stage3 <method>:<recipe>`，例 `sift:default`、`loftr:ncc-stop`），
+`LocaScopePipeline`（`locascope/core/pipeline.py`）由此建出定位器。
+把 retrieval 給的 tile 級精度（誤差 ≤ 1 tile）用點對（SIFT／LoFTR／ALIKED+LightGlue）+ RANSAC homography
 細化到 sub-pixel。`StageInterface.py` 定義所有定位器共有的介面：`Localizer` protocol、
 `LocalizationResult`（一個驗證過的候選）、`LocalizationResultSet`（`.best` = confidence 最大者，
 平手取名次較前的）。
 
-- **入口**：`SiftRansacLocalizer(SIFT_RECIPES['default'], device=None).build(wsi)`。設定是
-  `SiftRansacConfig`（`min_inliers=10, padding=2, ratio=0.75, ransac_px=5.0, topk, workers`；
-  `default` 這個 recipe 的 `topk=100, workers=8`，`workers` 不進 identity）。然後
-  `localize(query, CandidateSet, topk) → LocalizationResultSet`：驗證 stage 2 名次最前的 `topk`
-  個候選，query 的 SIFT 只算一次，各候選的 crop／配對／擬合各用一條 thread。要單獨跑一個候選
-  （畫圖、`test_locascope_stages`）用 `localize_one(query, cs, rank=0) → SiftRansacResult`。
-  用自己 `build` 建的 `SlideReader` 讀圖，不向 retriever 借。`device` 是 CUDA 時配對在 GPU 上
-  做（`knn_ratio_matches`），否則用 OpenCV BFMatcher；配對結果相同。
+- **入口**：`LocalizerSift(SIFT_RECIPES['default'], device=None).build(wsi)`，或
+  `stage3_localization.recipe('<method>:<recipe>')`（回 `(method, recipe, config, localizer class)`）。
+  設定是 `PointLocalizerConfig`（共用欄位：`min_inliers=10, padding=2, ransac_px=5.0, topk, stop,
+  confidence_type, min_confidence, estimator, warp, refine, workers`）加各方法自己的欄位
+  （`LocalizerSiftConfig.ratio=0.75`）；`sift:default` 的 `topk=100, workers=8`，`workers` 不進 identity。
+  然後 `localize(query, CandidateSet, topk) → LocalizationResultSet`：驗證 stage 2 名次最前的 `topk`
+  個候選，query 的特徵只算一次，各候選的 crop／配對／擬合各用一條 thread。要單獨跑一個候選
+  （畫圖、`test_locascope_stages`）用 `localize_one(query, cs, rank=0) → PointLocalizationResult`。
+  用自己 `build` 建的 `SlideReader` 讀圖，不向 retriever 借。`device` 是 CUDA 時 sift 的配對在 GPU 上
+  做（`knn_ratio_matches`，在 `LocalizerSift.py`），否則用 OpenCV BFMatcher；配對結果相同。
 - **三步**（畫圖時可逐步跑，先 `prepare(query, cs, rank)`）：
   1. `read_wsi_crop(padding)` — 候選視窗 `±padding` tile，夾在它的 region 內，在候選集的
      level 上讀；`crop_origin_l0` 是這次讀圖真正的 level-0 整數起點
-  2. `detect_and_match()` — query 與 crop 的 SIFT keypoint + BFMatcher(knn=2) + Lowe ratio
+  2. `detect_and_match()` — query 與 crop 的點對，由該方法的 matcher 找（sift：SIFT keypoint + BFMatcher(knn=2) + Lowe ratio；loftr、aliked-lightglue：各自的模型）
   3. `estimate_homography()` — RANSAC H（query px → crop px）；crop 的像素 (u, v) 在 level-0
      的 `crop_origin_l0 + (u, v) * ds`，所以 query 的 (0, 0) 和中心經 H 後直接得到 level-0
      位置，保留小數。inlier 不足或 H 退化時 fallback 回候選視窗本身的位置。
-- **Output** `SiftRansacResult`（`LocalizationResult` 的子類）：`x0/y0`、`center_x0/y0`（level-0，
+- **Output** `PointLocalizationResult`（`LocalizationResult` 的子類）：`x0/y0`、`center_x0/y0`（level-0，
   float）、`confidence`（接受的擬合為 `inlier_count / match_count`，失敗為 0.0）、`H`、
   `inlier_count`、`match_count`、`success`、`rank`、`candidate`、`ds`、`level`、`crop_l0`
-  （crop 的 level-0 框）、`pairs`（每個過 ratio test 的配對：query 像素、crop 配對點的 level-0
+  （crop 的 level-0 框）、`pairs`（每個配對：query 像素、crop 配對點的 level-0
   位置、描述子距離、是否為 inlier）。擬合失敗時位置退回候選視窗本身、`confidence` 為 0，
   呼叫端不必另外判斷成功與否。
   中心點優先於左上角：query 繞自己中心旋轉，中心不受旋轉影響。
@@ -62,3 +78,60 @@ stage 3 目前唯一註冊的方法（`stage3_localization/__init__.py` 的 `MET
   小數；openslide 以 bilinear 取樣，所以回報位置偏 `-frac(region.x / ds) * ds` 個 level-0
   像素（BRACS L1 約 1 µm、L2 約 4 µm）。現在直接記讀圖起點；新舊記帳在已知位置上的
   比對（舊的誤差等於 -frac，新的 < 0.025 level 像素）記在 `log/TODO.log`。
+
+### 學習式方法的 VERSION 規則（`loftr`、`aliked-lightglue`）
+
+1. **誰帶**：方法的設定類別（`LocalizerLoftrConfig`、`LocalizerAlikedLightGlueConfig`）在自己的類別本體宣告
+   `VERSION`，從 1 起；record 的 `versions` 會寫 `{'LocalizerLoftrConfig': 1}`。sift 沒有外部模型，`VERSION = 0`
+   （不入 record，既有快取仍 hit）。
+2. **代表什麼**：該方法 matcher 的 `PINS`（套件版本或 git commit）與 `WEIGHTS`（權重檔路徑 → sha256），以及
+   matcher 程式本身。
+3. **何時 bump**：`PINS` 或 `WEIGHTS` 的字面值有任何改變（升級 kornia／lightglue、換權重檔、fine-tune 後的新權重
+   取代原權重），或 matcher 的前後處理改了輸出。修 bug 而輸出不變則不 bump。
+4. **效果**：`record_diff` 比對 `versions`，舊 VERSION 的快取條目變 `stale`，下次執行重算並覆寫同名檔
+   （id、`Stage.id` 不變）。
+5. **`PINS`／`WEIGHTS` 的角色**：建構時 `check_installed` 比對已安裝的套件與權重檔，不符就 `RuntimeError`。
+6. **守門**：`tests/test_config_identity.py` 的 `_LEARNED_PINS` 釘「VERSION → `short_id(PINS 與 WEIGHTS)`」；
+   改了 `PINS`／`WEIGHTS` 卻沒 bump，`TestConfig` 失敗並印出要釘的新值。
+
+### 各 recipe 的實測比較（2026-11-20，`scratch/realtest/ExpStage3.sh` 的 recheck）
+
+量法：RealTest 的 stage 2 候選（快取）不變，只換 stage 3，對照舊方法 `sift:default` 的答案。找到 = ncc ≥ 0.6。
+分類（舊方法找到的照片）：新答案離舊答案中心 ≤ 32 level-0 px 為 **same**（不論新 ncc）；新答案找到但 > 32 px 為
+**moved**；沒找到且 > 32 px 為 **lost**。舊方法沒找到的照片：新答案找到為 **gained**。時間是每張照片 stage 3 的牆鐘中位數。
+
+**全量**（2009 張，8 GPU 一個 job、每個 stage 2 切 4 份同時跑）
+
+| stage 3 | stage 2 | 舊找到 | lost | moved | 舊沒找到 | gained | 秒（找到／沒找到） | 結果目錄 |
+|---|---|---|---|---|---|---|---|---|
+| `sift:ncc-stop-magsac-ecc` | `phasetiles:localphase` | 1805 | 0 | 0 | 204 | 3 | 5.45／17.57 | `recheck_sift-ncc-stop-magsac-ecc-7dd87b09a0786ed5/every`（805681，70 分） |
+| `sift:ncc-stop-magsac-ecc` | `slidewin:uni2-avg` | 1690 | 0 | 1 | 319 | 1 | 5.38／17.78 | 同上 |
+| `sift:ncc-stop-magsac` | `phasetiles:localphase` | 1805 | 0 | 0 | 204 | 0 | 3.96／13.65 | `recheck_sift-ncc-stop-magsac-c02a0e7d26b0d998/every`（813348，52 分） |
+| `sift:ncc-stop-magsac` | `slidewin:uni2-avg` | 1690 | 0 | 1 | 319 | 1 | 4.11／13.80 | 同上 |
+| `loftr:ncc-stop` | `phasetiles:localphase` | 1805 | 8 | 0 | 204 | 2 | — | `recheck_loftr-ncc-stop-36faeb34844589dd/every`（805787） |
+| `loftr:ncc-stop` | `Uni2CoAE+RN3:PhaseTiles::latent`* | 1771 | 4 | 0 | 238 | 2 | — | 同上 |
+| `aliked-lightglue:ncc-stop` | `phasetiles:localphase` | 1805 | 7 | 0 | 204 | 2 | — | `recheck_aliked-lightglue-ncc-stop-36faeb34844589dd/every`（805788） |
+| `aliked-lightglue:ncc-stop` | `Uni2CoAE+RN3:PhaseTiles::latent`* | 1771 | 3 | 0 | 238 | 2 | — | 同上 |
+
+\* 這個 stage 2 的舊答案是 `sift:ncc-stop`（它的快取只有這一個），其他列的舊答案是 `sift:default`。
+
+**樣本**（`phasetiles:localphase`，300 張舊找到 + 30 張舊沒找到，含 22 張低 ncc 清單；單 GPU）
+
+| stage 3 | 自由度 | lost | moved | gained（30） | 秒（找到／沒找到） |
+|---|---|---|---|---|---|
+| `sift:ncc-stop`（RANSAC） | 單應 8 | 0 | 0 | 0 | 4.00／12.96 |
+| `sift:ncc-stop-magsac` | 單應 8 | 0 | 0 | 0 | 2.89／9.89 |
+| `sift:ncc-stop-magsac-ecc` | 單應 8 + ECC | 0 | 0 | 2 | 4.48／12.95 |
+| `sift:ncc-stop-magsac-affine` | 仿射 6 | 0 | 0 | 0 | 3.94／13.02 |
+| `sift:ncc-stop-similarity`（RANSAC） | 相似 4 | 0 | 0 | 0 | 3.40／11.09 |
+
+**單程序速度**（`MODE=time`，同 31 張照片，`phasetiles:localphase`，12 worker）：`sift:ncc-stop-magsac-ecc` 每張平均
+7.82 秒；`loftr:ncc-stop` 3.21 秒；`aliked-lightglue:ncc-stop` 5.54 秒。sift 每個候選 1.28 秒，其中 crop 的 SIFT 佔
+1.16 秒（約 90%）。
+
+**結論**
+- 不丟照片：sift 的各 recipe 在全量與樣本上 lost 都是 0；`loftr` 丟 8／4、`aliked-lightglue` 丟 7／3。
+- 有 gained 的 sift recipe 只有加 ECC 精修的 `magsac-ecc`（全量 3＋1），使用者已看過 gained 的圖並接受。
+- 最快且不丟：`sift:ncc-stop-magsac`（比 `magsac-ecc` 快約 25%，但 gained 0）。
+- 學習式方法快（loftr 約 sift 的 2.4 倍），但會丟照片；`loftr` 的 lost 有一半是位置對、ncc 差一點（0.54–0.60）。
+- 沒量過的：仿射或相似再加 ECC；loftr／aliked 換擬合器或加 ECC；仿射、相似、RANSAC 的全量。

@@ -69,13 +69,11 @@ from locascope.core.slides.ReadGeometry import ReadSpec
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.slides.SlideReader import SlideReader
 
-# The one exception to the dependency list above. is_invertible lives with the
-# other RANSAC caller, and reaching it pulls stage3_localization -> stage2_retrieval ->
-# torch and the encoder config into this file. Taken deliberately: this module
-# has exactly one importer, cli/driver/slide_win_sift.py:80, and it is the brute-force
-# baseline rather than anything the pipeline runs, so the import cost buys
-# convenience at no risk to production.
-from locascope.core.stage3_localization.SIFT_RANSAC import is_invertible          # noqa: E402
+# The one exception to the dependency list above. is_invertible lives in stage 3's
+# fit tools, PointFit (cv2, numpy, the slide reader; it does not load torch). This
+# module has exactly one importer, cli/driver/slide_win_sift.py:80, and it is the
+# brute-force baseline rather than anything the pipeline runs.
+from locascope.core.stage3_localization.PointFit import is_invertible             # noqa: E402
 
 
 # A homography needs 4 correspondences. Below this, findHomography either

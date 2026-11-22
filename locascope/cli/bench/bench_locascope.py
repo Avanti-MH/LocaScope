@@ -26,7 +26,7 @@ slide is done (`Cache.Entry.writing`), under this job's tree:
 
 `output` is each stage's output interface, row for row: stage 1's
 `EstMppResult`, stage 2's `CandidateSet` (one row per window, with its level
-and ds), stage 3's `SiftRansacResult` per verified rank. The rest is what the
+and ds), stage 3's `PointLocalizationResult` per verified rank. The rest is what the
 stage has beside it: a KNN's neighbours, a voting method's probs and votes,
 a prototype method's support tiles (`prototypes_index`, one row per tile as the
 bank draw's index holds it -- not per FoV),

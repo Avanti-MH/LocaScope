@@ -33,7 +33,7 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # reads the same entries with the same flags.
 #
 # STAGE1/2/3 are <method>:<recipe> (KNN_RECIPES, SLIDEWIN_RECIPES,
-# SIFT_RECIPES); any recipe field is a --stageN-<field> flag in EXTRA, e.g.
+# <METHOD>_RECIPES); any recipe field is a --stageN-<field> flag in EXTRA, e.g.
 #   EXTRA="--stage2-raw-topk 20 --stage3-topk 5"
 # ROUTE: stage1 (stage 1's level), oracle (the placed level) or both.
 #

@@ -60,7 +60,7 @@ import tempfile
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -85,9 +85,12 @@ from locascope.core.stage1_estimation.KnnEstMpp import KnnEstMpp, KnnEstMppConfi
 from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (            # noqa: E402
     RetrieverSlidingWinSimRot, RetrieverSlidingWinSimRotConfig, _sim_tensors)
 from locascope.core.stage2_retrieval.Context import rotate_query                          # noqa: E402
-from locascope.core.stage3_localization.SIFT_RANSAC import (ESTIMATORS, SIFT_RECIPES, WARPS,  # noqa: E402
-                                              SiftRansacLocalizer, build_matcher, fit_homography,
-                                              knn_ratio_matches, unrotate_points, verify_in_rank_order)
+from locascope.core import stage3_localization                                            # noqa: E402
+from locascope.core.stage3_localization.PointFit import ESTIMATORS, WARPS, fit_homography  # noqa: E402
+from locascope.core.stage3_localization.PointLocalizer import verify_in_rank_order        # noqa: E402
+from locascope.core.stage3_localization.PointMatching import unrotate_points              # noqa: E402
+from locascope.core.stage3_localization.LocalizerSift import (SIFT_RECIPES, LocalizerSift,  # noqa: E402
+                                                              knn_ratio_matches)
 from locascope.core.stage3_localization.FitView import ecc_refine, grey_ncc          # noqa: E402
 from locascope.core.stage3_localization.StageInterface import LocalizationResultSet  # noqa: E402
 
@@ -318,7 +321,7 @@ def check_sims(retriever, out, wsi, mask, query_np, estimate, args, device) -> b
 def run_stage3(wsi, query_qc, cs, args, device=None):
     """Stage 3 on stage 2's output, matched on `device` (a CUDA device matches
     on the GPU, None or a CPU with OpenCV)."""
-    localizer = SiftRansacLocalizer(replace(
+    localizer = LocalizerSift(replace(
         SIFT_RECIPES['default'], min_inliers=args.min_inliers,
         padding=args.padding), device).build(wsi)
     result = localizer.localize_one(query_qc, cs)
@@ -632,7 +635,8 @@ def rot_checks() -> bool:
 
 
 def learned_checks() -> bool:
-    """The learned matchers (`aliked-lightglue`, `loftr`) on a made-up texture: a 1200 x 1200 smooth noise
+    """The learned methods' matchers (`aliked-lightglue`, `loftr`, built by `stage3_localization.recipe`, which runs
+    `check_installed`) on a made-up texture: a 1200 x 1200 smooth noise
     texture is the crop; the photo (600 x 450) is sampled from it by a known similarity (scale 1, angle
     90 k + 3 degrees, a shift) and given to the matcher at rotation 90 k. For k = 0 and 1 the photo's centre
     must land within 3 px of where it was sampled, with at least 10 inliers of `fit_homography` (RANSAC, 5 px).
@@ -671,8 +675,8 @@ def learned_checks() -> bool:
         view: np.ndarray = cv2.warpAffine(crop, M, (view_w, view_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
         photo: np.ndarray = np.ascontiguousarray(np.rot90(view, k=-k))
         assert photo.shape[:2] == (photo_h, photo_w), f'the photo is {photo.shape[:2]}'
-        cfg = replace(SIFT_RECIPES['ncc-stop'], matcher=matcher_name)
-        matcher = build_matcher(cfg, device)
+        _method, _name, cfg, cls = stage3_localization.recipe(f'{matcher_name}:ncc-stop')
+        matcher: Any = cls(cfg, device).matcher         # the constructor runs check_installed: PINS and WEIGHTS are checked too
         qf = matcher.query_features(photo, 90 * k)
         src, dst, _cost = matcher.match(qf, crop)
         assert len(src) >= 4, f'{len(src)} pairs'

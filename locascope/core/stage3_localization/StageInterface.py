@@ -8,7 +8,7 @@ mirrors: a `LocalizationResult` is one verified candidate, a
     stage 3   loc.localize(query, CandidateSet, topk)    -> LocalizationResultSet
 
 A method's own result subclasses `LocalizationResult` and adds what is its
-own (`SiftRansacResult`: the homography, the inlier counts, the matches). The
+own (`PointLocalizationResult`: the homography, the inlier counts, the matches). The
 pipeline, the bench and locate_photo see only the fields here; a method's extras
 are asked for with `getattr` and done without when absent (`pair_rows()`).
 
@@ -107,7 +107,7 @@ class LocalizationResultSet:
 
 class Localizer(Protocol):
     '''Stage 3 (spec.md in stage2_retrieval): the candidates -> a position.
-    Every method that replaces `SiftRansacLocalizer` honours this and nothing
+    Every stage 3 method (PointLocalizer's subclasses, or one that is not a point method) honours this and nothing
     else is assumed of it. `query` is the query image; a method that wants it
     cut does the cutting itself.'''
 

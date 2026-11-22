@@ -104,7 +104,7 @@ from locascope.core.slides.AccessDatasets import list_names, locate             
 from locascope.cli.bench.BenchCommon import (ORACLE, matching_rotation, add_run_args, parse_run_args,  # noqa: E402
                              answers_of_row, first_place, listed_of_rows, run_from_args, slide_supplies,
                              stage2_entries, stage_entries)
-from locascope.core.stage3_localization.SIFT_RANSAC import CONFIDENCE                    # noqa: E402
+from locascope.core.stage3_localization.PointFit import CONFIDENCE                      # noqa: E402
 from locascope.core.slides.SafeSlide import SafeSlide                                     # noqa: E402
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker                # noqa: E402
 
@@ -398,7 +398,7 @@ def join(runs: List[SlideRun], stages, tol_um: float) -> pd.DataFrame:
                             same = listed[listed['rotation'].astype(int) == up]
                             row['s2_reach_rank'] = _first_rank(same, ax0 + aw0 / 2.0, ay0 + ah0 / 2.0, tol_l0)
                 if 3 in per and per[3]['output'] and i in per[3]['output']:
-                    # one SiftRansacResult per verified rank
+                    # one PointLocalizationResult per verified rank
                     ranks = per[3]['output'][i]
                     if 'rank' in ranks:
                         ranks = ranks.sort_values('rank', na_position='last')

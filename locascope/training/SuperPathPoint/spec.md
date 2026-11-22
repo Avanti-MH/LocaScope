@@ -29,7 +29,7 @@ WSI 套件的分層參照 `/work/u26130998/prov-gigapath`。所有從上游抄�
 
 ## 0. 為什麼做這個
 
-LocaScope 的 stage 3 目前是 `stage3_localization/SIFT_RANSAC.py`：retrieval 給一個
+LocaScope 的 stage 3 目前是 `stage3_localization/` 的 `PointLocalizer`（方法 `sift`、`loftr`、`aliked-lightglue`）：retrieval 給一個
 tile 級的位置，SIFT keypoint + RANSAC homography 把它細化到次像素。它有效
 （`log/TODO.log:1683`：一旦拿到含真值的視窗就收斂到微米級），但 SIFT 的點是
 手工設計的 blob，它不懂 H&E 紋理。
@@ -1532,10 +1532,10 @@ teacher 是 COCO domain 的權重，H&E 是 out-of-domain，label 的品質是�
 
 ### 11.1 接回 stage 3
 
-`stage3_localization/` 多一個 `SuperPathPointLocalizer`，和 `SIFT_RANSAC.py` 平行。
+`stage3_localization/` 多一個方法模組 `LocalizerSuperPathPoint.py`（`PointLocalizer` 的子類，只提供 `CONFIG` 與 `PointMatcher`），註冊為 `METHODS` 的一個鍵。
 鴨子定型讀同樣那五個屬性——`best_region_index`、`best_x`、`best_y`、`ds`、
 `best_rotation`（`stage3_localization/README.md` 記著這件事）——回傳
-`SiftRansacResult` 形狀的結果，含 `center_x0/center_y0`。
+`PointLocalizationResult` 形狀的結果，含 `center_x0/center_y0`。
 
 `stage3_localization/README.md` 已經標記了一個待辦：那個 `location: SlideWinSimResult`
 的型別標註在說謊，production 傳的是 `SlideWinSimRotResult`。加第二個 localizer

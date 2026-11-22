@@ -300,7 +300,7 @@ stage 2 的特徵經 `stage2_retrieval/Context.py` 用 `read_grid`，stage 3 用
 │   │                            訓練在 training/GloRet/，arm 名 `GloRet-<ContextEn>-<GlobalEn>`，設計見 stage2_retrieval/proposal.md），
 │   │                            reranker（RerankerScorers / Encode / Neural）接在後面，MultiPhases 串接
 │   │                            retrieve(上游, query) → RetrievalOutput(.candidates = CandidateSet)
-│   └─ stage 3  定位            SiftRansacLocalizer；SuperPathPoint (未實作)
+│   └─ stage 3  定位            PointLocalizer（sift／loftr／aliked-lightglue）；SuperPathPoint (未實作)
 │   每個 stage 方法在自己的 config 指定 encoder、head、pooling；不同 stage 可以用不同 encoder
 │   stage 2 的兩段式設計見 stage2_retrieval/spec.md
 ├─ training/ClassifyingRoutingHead/{train,evaluate}.py  啟動時套用 CpuBudget
@@ -369,7 +369,9 @@ config 的值只寫在一個地方：基礎模組裡的 RECIPES 表。每個 ent
 | `SLIDEWIN_RECIPES` | `stage2_retrieval/RetrieverSlidingWinSimRot.py` | `gigapath`、`uni2`、`uni2-avg`（`--stage2 slidewin:<名>`，raw_topk=1000） |
 | `BAGOFTILES_RECIPES`、`TILEVOTE_RECIPES`、`CLUSTERBOW_RECIPES`、`WINEMBED_RECIPES` | `stage2_retrieval/Retriever<方法>.py` | `--stage2 bagoftiles:<名>` 等：與 sliding window 對等的第一階段 retriever |
 | `MULTIPHASES_RECIPES` | `stage2_retrieval/MultiPhases.py` | `uni2-avg-dual`、`uni2-avg-csls`（`--stage2 multiphases:<名>`；任意串接用 `--stage2 arm:<arm>`） |
-| `SIFT_RECIPES` | `stage3_localization/SIFT_RANSAC.py` | `default`（`--stage3 sift:<名>`，topk=100） |
+| `SIFT_RECIPES` | `stage3_localization/LocalizerSift.py` | `default`（`--stage3 sift:<名>`，topk=100） |
+| `LOFTR_RECIPES` | `stage3_localization/LocalizerLoftr.py` | `ncc-stop` |
+| `ALIKED_LIGHTGLUE_RECIPES` | `stage3_localization/LocalizerAlikedLightGlue.py` | `ncc-stop` |
 
 stage 的 recipe 一個方法一張表，放在方法自己的模組；每個 stage package 的 `__init__.py` 有一張 `METHODS`
 表（方法名 → 模組、表、class），`recipe('<方法>:<recipe>')` 用到才 import。一個 stage 結果的 id 是

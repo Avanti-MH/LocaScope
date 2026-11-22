@@ -1,7 +1,7 @@
 """The views of a fitted answer and the grey correlation over them: where a stage 3 fit puts the photo on the slide, read back.
 
 `views` re-reads the slide around a fit and warps the photo onto it; `grey_ncc` is the correlation of the two over the photo's footprint; `ecc_refine` refines a fit's map by OpenCV's ECC on grey.
-`SIFT_RANSAC`'s `'ncc'` confidence is `grey_ncc` of the `found` view, and the RealTest demo draws the same views, so both read this one
+`PointFit`'s `'ncc'` confidence is `grey_ncc` of the `found` view, and the RealTest demo draws the same views, so both read this one
 file. The slide reader and the `ReadSpec` maker come in as arguments and the answer's rows are chosen by the caller: nothing here
 touches the cache.
 """

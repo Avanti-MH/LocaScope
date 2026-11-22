@@ -12,7 +12,7 @@
 > | `mask.filter_patchable(tile_size, ds)` | `mask.patchable(side_l0)`，回傳 view，不改原 mask |
 > | `GigaPathSlidingWinSim(...)`（已移除） | sliding window 是 stage 2 的一種 retriever：`--stage2 slidewin:gigapath`（`stage2_retrieval/RetrieverSlidingWinSimRot.py`）；stage 1 同理，`--stage1 knn:gigapath` 等 |
 > | `.find_best()` → `SlideWinSimResult` | `retriever.retrieve(EstMppResult, query)` → `RetrievalOutput`，其 `.candidates` 是 `CandidateSet`（`stage2_retrieval/Retriever.py`、`StageInterface.py`）；retriever 之後可接 reranker，合成一個 `MultiPhases` |
-> | `SiftRansacLocalizer(container, query, location).read_wsi_crop()...` | `SiftRansacLocalizer(...).build(wsi).localize(query, CandidateSet, topk)` → `LocalizationResultSet`，位置以 level-0 記帳 |
+> | `SiftRansacLocalizer(container, query, location).read_wsi_crop()...` | `LocalizerSift(...).build(wsi).localize(query, CandidateSet, topk)` → `LocalizationResultSet`，位置以 level-0 記帳 |
 > | `retrieval.best_x0` 等像素欄位 | `cs.origin_l0(cs.best)`、`cs.centre_l0(...)`：由候選集換算，不另存 |
 >
 > 實作另外多了本文件沒有的：每個 stage 以 spec（`"method:recipe"`）或已建好的物件傳入、
@@ -41,10 +41,10 @@ query image (np.ndarray / PIL)
     │    .compute_sim_maps()
     │    .find_best()                               →  SlideWinSimResult
     │
-    └─ SiftRansacLocalizer(wsi_container, qpc, retrieval)
+    └─ LocalizerSift(wsi_container, qpc, retrieval)       (a PointLocalizer subclass)
          .read_wsi_crop()
          .detect_and_match()
-         .estimate_homography()                     →  SiftRansacResult
+         .estimate_homography()                     →  PointLocalizationResult
                                                     →  LocaScopeResult
 ```
 
@@ -59,7 +59,7 @@ class LocaScopeResult:
     y: int                      # level-0 top-left Y
     mpp: float                  # mpp used (estimated or provided)
     retrieval: SlideWinSimResult
-    sift: SiftRansacResult
+    sift: PointLocalizationResult
 
     @property
     def sift_success(self) -> bool:
@@ -121,7 +121,7 @@ class LocaScope:
 3. `mask.filter_patchable(tile_size, ds_est)`（每次 locate 用當次 mpp 算）
 4. `GigaPathSlidingWinSim.build_query_features(qpc)`
 5. `.compute_sim_maps()` → `.find_best()` → `retrieval`
-6. `SiftRansacLocalizer(...).estimate_homography()` → `sift`
+6. `LocalizerSift(...).estimate_homography()` → `sift`
 7. 回傳 `LocaScopeResult`
 
 ---
