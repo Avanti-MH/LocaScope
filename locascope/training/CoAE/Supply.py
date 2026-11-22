@@ -81,7 +81,7 @@ from locascope.core.slides.ReadGeometry import ReadSpec
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.slides.SlideReader import SlideReader
 from locascope.core.tiles.TileSampler import SAMPLER_RECIPES, PlanSpec, SamplerConfig, TileSampler
-from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker
+from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker, TissueMaskConfig
 from locascope.training.CoAE.CoFigure import field_maps, n_moments, place_moments
 from locascope.training.CoAE.Config import LEVELS, CoaeConfig, DataConfig, Level, ProbeConfig
 from locascope.training.CoAE.GpuSims import frames, simulate
@@ -485,6 +485,9 @@ class Supply:
         plan: PlanSpec = PlanSpec('ladder', rungs_of(cfg.data.max_ds), camera)
         scfg: SamplerConfig = replace(SAMPLER_RECIPES[cfg.data.sampler], n_per_rung=ALL_PLACES)
         masks: MaskMaker = MaskMaker(MASK_RECIPES[cfg.data.mask], mask_job, device)
+        self.draw_plan: PlanSpec = plan                                              # what addresses the draws in `cfg.data.draw_cache` (`TileSampler.draw_address`)
+        self.draw_sampler: SamplerConfig = scfg
+        self.draw_mask_cfg: TissueMaskConfig = masks.cfg
         self.names: List[str] = []
         self.paths: List[str] = []
         self.readers: Dict[int, SlideReader] = {}                                    # the training process's own readers (`_read`, the probe), opened at first use

@@ -41,7 +41,7 @@ from locascope.training.CoAE.train import Views, own_state, targets_of, views_of
 
 DEV: torch.device = torch.device('cuda')
 # the UNI2-PCA masks are in the shared cache for every @pure-train slide; the draws go to this test's own cache
-CFG: CoaeConfig = replace(CoaeConfig(), data=replace(CoaeConfig().data, places=8, mask='uni2_pca', draw_cache='TestCoae', slides=1))
+CFG: CoaeConfig = replace(CoaeConfig(), data=replace(CoaeConfig().data, places=8, mask='uni2_pca', slides=1))
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 STATE: dict = {}
 CFG4: CoaeConfig = replace(CFG, data=replace(CFG.data, cell_parts=4))               # a cell lists a quarter of its pool an epoch: `seen` decides the next epoch

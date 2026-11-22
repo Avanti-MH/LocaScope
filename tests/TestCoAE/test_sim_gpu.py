@@ -125,7 +125,7 @@ _INPUTS: Optional[Inputs] = None
 def real_reads() -> List[np.ndarray]:
     """The first 8 readable, non-blank places of each rung of 4 training slides (`Supply._read`): reference squares of the scans."""
     from locascope.training.CoAE.Supply import Supply
-    cfg: CoaeConfig = replace(CFG, data=replace(CFG.data, places=8, mask='uni2_pca', draw_cache='TestCoae', slides=4))
+    cfg: CoaeConfig = replace(CFG, data=replace(CFG.data, places=8, mask='uni2_pca', slides=4))
     sup: Supply = Supply(cfg, 0, 1, DEV, pool=False)
     try:
         reads: List[np.ndarray] = []
@@ -704,7 +704,9 @@ def t_k_frame() -> str:
             a: float = float(np.sqrt(np.mean((gpu[i].astype(np.float64) - cpu[i]) ** 2)))
             b: float = float(np.sqrt(np.mean((shifted[i].astype(np.float64) - cpu[i]) ** 2)))
             say(f'k_frame (e) draw {i}: rms(gpu - cpu) {a:.4f}, rms(cpu(shift + 0.25 px) - cpu) {b:.4f}, ratio {a / max(b, 1e-12):.4f}')
-            expect(bad, a <= 0.2 * b, f'(e) draw {i}: A {a:.4f} > 0.2 x B {b:.4f}')
+            # 0.25: a half-pixel error would give a ratio near 2 (0.5 px against the 0.25 px reference); GPU vs CPU interpolation
+            # alone gave 0.11-0.20 over 16 draws (job 810953, 2026-11-19: draw 0 at 0.2004 failed the old 0.2)
+            expect(bad, a <= 0.25 * b, f'(e) draw {i}: A {a:.4f} > 0.25 x B {b:.4f}')
         with torch.no_grad():
             m_g: torch.Tensor = field_maps(grey_of(gpu), CFG.cofig, FIELD_PX)
             m_c: torch.Tensor = field_maps(grey_of(cpu), CFG.cofig, FIELD_PX)

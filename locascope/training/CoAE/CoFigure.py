@@ -15,7 +15,7 @@ THE ALIGNED PATH below (`signal_maps`, `observations`, `place_targets` ... ) is 
     obs   = observations(maps, cfg)                        # [B, N, h, w], channel order `layout(cfg)`, T z-scored a version
     tg    = place_targets(obs, geos, cfg, versions, photo_px)   # the targets of each version, in the reference's frame
 
-THE SIGNALS (phasetiles' settings, `RetrieverPhaseTiles.phase_map`, batched; frequencies in cycles / 256 px):
+THE SIGNALS (phasetiles' settings, computed by `RetrieverPhaseTiles.monogenic_signals`, batched; frequencies in cycles / 256 px):
     localphase   a monogenic vector [even, odd x, odd y] a frequency (`freqs`), unit at every pixel, averaged over the cell
     congruency   the phase congruency over `pc_scales` and its orientation: [pc, pc cos 2t, pc sin 2t]
     t_weighted   T weighted on the rings `t_band`: the band of the image itself, averaged over the cell; z-scored a version over the
@@ -47,7 +47,7 @@ import numpy as np
 import torch
 import torch.nn.functional as TF
 
-from locascope.core.stage2_retrieval.RetrieverPhaseTiles import _local_mean, _taper
+from locascope.core.stage2_retrieval.RetrieverPhaseTiles import monogenic_signals, windowed_spectrum
 from locascope.training.CoAE.Config import CoFigureConfig
 from locascope.training.CoAE.Sims import Geometry
 
@@ -110,40 +110,10 @@ def _cells(x: torch.Tensor, cell: int) -> torch.Tensor:
 
 def _pixel_signals(grey: torch.Tensor, cfg: CoFigureConfig) -> Dict[str, torch.Tensor]:
     """The signals of grey canvases [B, H, W] (float 0-255) at every pixel: {signal: [B, C, H, W]}."""
-    b, h, w = grey.shape
-    dev: torch.device = grey.device
     g: torch.Tensor = grey.float()
-    d: torch.Tensor = (g - g.mean(dim=(1, 2), keepdim=True)) * _taper(h, cfg.taper_px, dev)[None, :, None] * _taper(w, cfg.taper_px, dev)[None, None, :]
-    f: torch.Tensor = torch.fft.fft2(d)
-    fy: torch.Tensor = (torch.fft.fftfreq(h, device=dev) * 256.0)[:, None].expand(h, w)
-    fx: torch.Tensor = (torch.fft.fftfreq(w, device=dev) * 256.0)[None, :].expand(h, w)
-    r: torch.Tensor = torch.hypot(fy, fx).clamp(min=1e-6)
-
-    def mono(f0: float) -> torch.Tensor:                                     # [B, 3, H, W]: even, odd x, odd y
-        lg: torch.Tensor = torch.exp(-torch.log(r / f0) ** 2 / (2 * np.log(cfg.lg_sigma) ** 2))
-        lg[0, 0] = 0.0
-        fg: torch.Tensor = f * lg
-        return torch.stack([torch.fft.ifft2(fg).real, torch.fft.ifft2(fg * (1j * fx / r)).real, torch.fft.ifft2(fg * (1j * fy / r)).real], 1)
-
-    out: Dict[str, torch.Tensor] = {}
-    if 'localphase' in cfg.signals:
-        parts: List[torch.Tensor] = []
-        for f0 in cfg.freqs:
-            m: torch.Tensor = mono(float(f0))
-            parts.append(m / m.norm(dim=1, keepdim=True).clamp(min=1e-6))
-        out['localphase'] = torch.cat(parts, 1)
-    if 'congruency' in cfg.signals:
-        acc: torch.Tensor = torch.zeros(b, 3, h, w, device=dev)
-        amp_sum: torch.Tensor = torch.zeros(b, h, w, device=dev)
-        for f0 in cfg.pc_scales:
-            m = mono(float(f0))
-            acc += m
-            amp_sum += m.norm(dim=1)
-        energy: torch.Tensor = acc.norm(dim=1)
-        pc: torch.Tensor = (energy - 0.05 * _local_mean(amp_sum, 256)).clamp(min=0) / (amp_sum + 1e-6)
-        theta: torch.Tensor = torch.atan2(acc[:, 2], acc[:, 1])
-        out['congruency'] = torch.stack([pc, pc * torch.cos(2 * theta), pc * torch.sin(2 * theta)], 1)
+    out: Dict[str, torch.Tensor] = monogenic_signals(g, cfg.signals, cfg.freqs, cfg.pc_scales, cfg.lg_sigma, cfg.taper_px)
     if 't_weighted' in cfg.signals:
+        f, _, _, r = windowed_spectrum(g, cfg.taper_px)
         lo, hi = cfg.t_band
         ring: torch.Tensor = ((r >= lo - 0.5) & (r < hi + 0.5)).float()
         out['t_weighted'] = torch.fft.ifft2(f * ring).real[:, None]
