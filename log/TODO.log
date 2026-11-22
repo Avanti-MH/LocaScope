@@ -1903,3 +1903,18 @@ test_coae.py 的 _losses_by_hand、tile_confusion.py 的 with_old_rows/OLD_CHECK
 
 ## 2026-11-17  兩份 RealPhotos.py 合併成一個共用模組
 - [ ] locascope/training/GloRet/RealPhotos.py（GloRet 的真實照片抽樣清單）與 locascope/training/RerankHead/RealPhotos.py（winembed 的真實照片觀察驗證：清單讀取、H 檢查 RealPhoto/centre_error、real_stream）做的是類似的事，違反「一個工具、可替換部件」。等 winembed（GigaCoAE+RN3:WinEmbed::latent）訓練完，檢查能否合併成一個共用模組（例如 locascope/core/ 下的 RealPhotos：清單、H、抽樣策略可插拔），GloRet 與 RerankHead 都改 import 它。
+
+## 2026-11-19  stage 3：近乎奇異的 H 可能被 ncc 接受成答案（待討論，尚未動程式）
+發現：replay 把 S1129862,G7E,110809 #5（arm phasetiles:localphase）列為 sift:ncc-stop-magsac-ecc 的 gained（rank 33，ncc 0.630），
+現場重跑同一個 recipe（id 7dd87b09a0786ed5）rank 33 的 ncc 是 -0.211：同樣 77 個好匹配、17 個 inlier、中心 (61513.872, 73906.972)，
+所以是同一個 H。這個 H 左上 2x2 = [[0.3075, 2.3717], [0.0094, 0.0726]]，h00*h11 與 h01*h10 都是 0.022322（差 < 1e-9）= 行列式約 0，
+照片被壓成一條線；warp 出來的是雜訊，ncc 隨數值噪音在 0.63 與 -0.21 之間跳。replay 的「找到」是假的。
+  - PointFit.is_invertible（cv2.invert + DECOMP_LU）只擋「精確奇異」；它的 docstring 自己說近奇異的 H 會通過（本檔 failure mode B）。
+    這個 H 通過了，所以 ncc-stop 在退化 H 上只要 ncc 碰巧 >= 0.6 就會當答案收下。現場這次碰巧是 -0.21，沒收。
+  - [ ] 想法（未決定）：擬合後加退化檢查（左上 2x2 的條件數或奇異值比超過門檻 → 視為擬合失敗，不進 ncc）。會改變部分結果，
+        要動 sift 的 VERSION 與快取 id，所有 sift 快取重算；現在不做，因為 sift 的 id 剛驗證與 RealTest 快取一致（cachecheck PASS）。
+  - [ ] 之前的資料：兩個 arm（phasetiles:localphase、slidewin:uni2-avg）的 MODE=full（2009 張）跑完後，統計 gained／被接受的答案中
+        有多少 H 的左上 2x2 條件數極大（退化），再決定要不要加檢查、門檻怎麼訂。
+  - 沒驗證：replay 沒存當時的 H，「同一個 H」是由中心位置與 inlier 數一致推論的。
+  - 對照：#166（gained，使用者看圖確認是真的找到，2026-11-19）的 H 是正常的長方形，不是退化。
+  - 2026-11-19 補註：上面引用的 replay 結果（rank 33、ncc 0.630 等）已於同日刪除（replay 程式已刪、結果與現場重跑對不上）；這些數字來自刪除前的讀取，現在查不到。
