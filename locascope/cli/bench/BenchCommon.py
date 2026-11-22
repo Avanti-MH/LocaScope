@@ -261,13 +261,25 @@ def by_index(rows) -> Dict[int, List[Dict[str, str]]]:
     return out
 
 
+def read_array(path) -> np.ndarray:
+    """An array role's file (`Tables.set_array`): the array as it was written,
+    dtype and shape, never a pickle."""
+    return np.load(path, allow_pickle=False)
+
+
 class Tables:
     """One stage entry's tables while a slide runs: rows per role, written
-    together when the slide is done."""
+    together when the slide is done.
 
-    def __init__(self, entry, id: str, rec: dict, roles):
+    `arrays` names array roles: one `.npy` a role, set whole (`set_array`),
+    written in the same `Entry.writing` as the tables, so a variant that holds
+    both is ONE variant -- its record last. A table role is read by
+    `read_rows`, an array role by `read_array`."""
+
+    def __init__(self, entry, id: str, rec: dict, roles, arrays: Sequence[str] = ()):
         self.entry, self.id, self.rec = entry, id, rec
         self.rows = {r: [] for r in roles}
+        self.arrays: Dict[str, Optional[np.ndarray]] = {r: None for r in arrays}
 
     def add(self, role: str, index: int, rows) -> None:
         self.rows[role].extend({'index': index, **r} for r in rows)
@@ -277,27 +289,43 @@ class Tables:
         built once per slide; their own columns, no FoV `index`."""
         self.rows[role].extend(rows)
 
+    def set_array(self, role: str, array: np.ndarray) -> None:
+        """The array of an array role, whole; its dtype is kept as it is."""
+        if role not in self.arrays:
+            raise KeyError(f'{role!r} is not an array role of this variant: {list(self.arrays)}')
+        self.arrays[role] = array
+
     def write(self) -> None:
+        unset: List[str] = [r for r, a in self.arrays.items() if a is None]
+        if unset:
+            raise ValueError(f'array roles {unset} were never set')
         with self.entry.writing(self.id, self.rec) as put:
             for role, rows in self.rows.items():
                 write_rows(put(role, '.csv'), rows)
+            for role, array in self.arrays.items():
+                with open(put(role, '.npy'), 'wb') as f:
+                    np.save(f, array, allow_pickle=False)
 
 
-def status(entry: Any, id: str, rec: Dict[str, Any], roles: Sequence[str] = ()) -> str:
+def status(entry: Any, id: str, rec: Dict[str, Any], roles: Sequence[str] = (),
+           arrays: Sequence[str] = ()) -> str:
     """`'hit'`, `'miss'` or `'stale'` of variant `id` against `rec`. With
-    `roles`, a hit also needs those tables among the files the variant was
-    written with (the cache's `members`): which tables an entry holds is what
-    it contains, not what it is, so it is not part of `rec`."""
+    `roles` (tables) and `arrays` (array roles), a hit also needs those files
+    among the ones the variant was written with (the cache's `members`): which
+    files an entry holds is what it contains, not what it is, so it is not
+    part of `rec`."""
     state: str
     diff: List[str]
     state, diff = entry.status(id, rec)
     if state == 'stale':
         print(f'  [{entry.kind}] {entry.record_path(id)} is stale: '
               + '; '.join(diff), flush=True)
-    if state == 'hit' and roles:
+    if state == 'hit' and (roles or arrays):
         have: set = {p.name for p in entry.members(id)}
-        missing: List[str] = [r for r in roles
-                              if entry.path(r, id, '.csv').name not in have]
+        missing: List[str] = ([r for r in roles
+                               if entry.path(r, id, '.csv').name not in have]
+                              + [r for r in arrays
+                                 if entry.path(r, id, '.npy').name not in have])
         if missing:
             print(f'  [{entry.kind}] {entry.record_path(id)} lacks {missing}',
                   flush=True)
