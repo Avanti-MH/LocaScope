@@ -1,4 +1,6 @@
-"""F2 -- the query's tiles find their nearest tiles on the slide, and vote: a first-phase retriever.
+"""FAILED -- do not use, do not build on (user, 2026-11-22). Kept only as a record of the tried idea; no RealTest run.
+
+F2 -- the query's tiles find their nearest tiles on the slide, and vote: a first-phase retriever.
 
     r   = RetrieverTileVote(TILEVOTE_RECIPES['uni2-avg-exact'], device).build(wsi, mask)
     out = r.retrieve(est_mpp_result, shot_img)

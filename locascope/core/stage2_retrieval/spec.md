@@ -639,7 +639,7 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 
 ## 邊界
 
-- Stage 3（`SiftRansacLocalizer`）直接吃 `CandidateSet`：crop 的 level-0 讀圖點由上面那條公式算，加上 padding，記帳全程用 level-0。它用自己 `build(wsi)` 建的 reader 讀，不向 retriever 借。
+- Stage 3（`PointLocalizer`）直接吃 `CandidateSet`：crop 的 level-0 讀圖點由上面那條公式算，加上 padding，記帳全程用 level-0。它用自己 `build(wsi)` 建的 reader 讀，不向 retriever 借。
 - 以前的作法（以鴨子定型讀候選的 `best_x`、`best_y`、`best_region_index`、`best_rotation`、`ds`，crop 原點記成 `int(region.x / ds) + x0`）把 region 原點的小數截掉。openslide 以 bilinear 取樣（位置的小數會被內插出來），所以回報的位置偏 `-frac(region.x / ds) * ds` 個 level-0 像素，方向固定。實測（當時 `MppRoutingHead` cache 的 mask，現在在 `Masks`；`diag_read_exp.py` 的 phase / origins flow）：BRACS 幾乎每個 region 都偏將近一個 level 像素，L1 約 1 µm、L2 約 4 µm；Ki67 在 L1、L2 為 0，L3 起約 1 µm 以上。
 - Stage 3 的 `topk` 跟著 K′ 設定；Stage 3 要求旋轉正確（硬要求，見「目標與指標」）。
 

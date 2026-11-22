@@ -9,7 +9,8 @@ Every step is a fixed transform, every number of it a field of the config:
 
   1. the level stage 1 routes to (`SlideLevels.route`: or the nearest finer one that holds the query);
   2. each tissue region of it, its box grown by `edge_px` level px (so a window whose centre is in the box is whole inside the map),
-     read and made a map by the `rep`'s provider. `phase_map`: grey, mean off, a Tukey taper, FFT, log-Gabor bands at `freqs`
+     read and made a map by the `rep`'s provider. `phase_map` (the signals themselves: `monogenic_signals`, batched, also what the
+     CoAE's Co-figure reads): grey, mean off, a Tukey taper, FFT, log-Gabor bands at `freqs`
      (cycles per 256 px) with their Riesz pair, back to space, each pixel's vector made unit (the contrast dropped, the phase kept:
      `localphase`), or the phase congruency of `pc_scales` (`congruency`); averaged on `cell` px cells. `coae-latent`: the latent
      of every tile of the region's `grid_stride` px grid, stitched (`stitch`, weights `tent`) on `cell` px cells. Made once a level and kept;
@@ -264,39 +265,61 @@ def _local_mean(x: torch.Tensor, size: int) -> torch.Tensor:
     return (_box_sum(xp, size, size)[:, :h, :w] / (size * size)).float()
 
 
-def phase_map(grey: torch.Tensor, cfg: RetrieverPhaseTilesConfig) -> torch.Tensor:
-    """The map of a grey image [H, W] (float, 0-255): [C, H // cell, W // cell]. Frequencies are in cycles per 256 px."""
-    h, w = grey.shape
+def windowed_spectrum(grey: torch.Tensor, taper_px: int) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The spectrum of grey images [B, H, W] (float, 0-255), mean off and a Tukey taper of `taper_px`: (f [B, H, W] complex, fy and fx
+    [H, W] the frequency of each bin in cycles per 256 px, r [H, W] their radius clamped at 1e-6). THE one place the images are
+    prepared for the bands."""
+    _, h, w = grey.shape
     dev: torch.device = grey.device
-    d: torch.Tensor = (grey - grey.mean()) * _taper(h, cfg.taper_px, dev)[:, None] * _taper(w, cfg.taper_px, dev)[None, :]
+    d: torch.Tensor = (grey - grey.mean(dim=(1, 2), keepdim=True)) * _taper(h, taper_px, dev)[None, :, None] * _taper(w, taper_px, dev)[None, None, :]
     f: torch.Tensor = torch.fft.fft2(d)
     fy: torch.Tensor = (torch.fft.fftfreq(h, device=dev) * 256.0)[:, None].expand(h, w)
     fx: torch.Tensor = (torch.fft.fftfreq(w, device=dev) * 256.0)[None, :].expand(h, w)
     r: torch.Tensor = torch.hypot(fy, fx).clamp(min=1e-6)
+    return f, fy, fx, r
 
-    def mono(f0: float) -> torch.Tensor:
-        lg: torch.Tensor = torch.exp(-torch.log(r / f0) ** 2 / (2 * np.log(cfg.lg_sigma) ** 2))
+
+def monogenic_signals(grey: torch.Tensor, signals: Sequence[str], freqs: Sequence[float], pc_scales: Sequence[float],
+                      lg_sigma: float, taper_px: int) -> Dict[str, torch.Tensor]:
+    """THE local-phase signals of grey images [B, H, W] (float, 0-255; the dtype is the caller's) at every pixel: {signal: [B, C, H, W]}
+    for each of `signals` (`localphase`: [B, 3 * len(freqs), H, W], the unit monogenic vector [even, odd x, odd y] of each of `freqs`;
+    `congruency`: [B, 3, H, W], [pc, pc cos 2t, pc sin 2t] over `pc_scales`). Frequencies are in cycles per 256 px; the bands are
+    log-Gabor of width `lg_sigma`. A batch of one is the single image: `_local_mean` takes the first axis as channels, whatever its size."""
+    f, fy, fx, r = windowed_spectrum(grey, taper_px)
+    b, h, w = grey.shape
+    dev: torch.device = grey.device
+
+    def mono(f0: float) -> torch.Tensor:                                     # [B, 3, H, W]: even, odd x, odd y
+        lg: torch.Tensor = torch.exp(-torch.log(r / f0) ** 2 / (2 * np.log(lg_sigma) ** 2))
         lg[0, 0] = 0.0
         fg: torch.Tensor = f * lg
-        return torch.stack([torch.fft.ifft2(fg).real, torch.fft.ifft2(fg * (1j * fx / r)).real, torch.fft.ifft2(fg * (1j * fy / r)).real])
+        return torch.stack([torch.fft.ifft2(fg).real, torch.fft.ifft2(fg * (1j * fx / r)).real, torch.fft.ifft2(fg * (1j * fy / r)).real], 1)
 
-    if cfg.rep == 'localphase':
+    out: Dict[str, torch.Tensor] = {}
+    if 'localphase' in signals:
         parts: List[torch.Tensor] = []
-        for f0 in cfg.freqs:
+        for f0 in freqs:
             m: torch.Tensor = mono(float(f0))
-            parts.append(m / m.norm(dim=0, keepdim=True).clamp(min=1e-6))
-        out: torch.Tensor = torch.cat(parts)
-    else:
-        acc: torch.Tensor = torch.zeros(3, h, w, device=dev)
-        amp_sum: torch.Tensor = torch.zeros(1, h, w, device=dev)
-        for f0 in cfg.pc_scales:
+            parts.append(m / m.norm(dim=1, keepdim=True).clamp(min=1e-6))
+        out['localphase'] = torch.cat(parts, 1)
+    if 'congruency' in signals:
+        acc: torch.Tensor = torch.zeros(b, 3, h, w, device=dev)
+        amp_sum: torch.Tensor = torch.zeros(b, h, w, device=dev)
+        for f0 in pc_scales:
             m = mono(float(f0))
             acc += m
-            amp_sum += m.norm(dim=0, keepdim=True)
-        energy: torch.Tensor = acc.norm(dim=0, keepdim=True)
+            amp_sum += m.norm(dim=1)
+        energy: torch.Tensor = acc.norm(dim=1)
         pc: torch.Tensor = (energy - 0.05 * _local_mean(amp_sum, 256)).clamp(min=0) / (amp_sum + 1e-6)
-        theta: torch.Tensor = torch.atan2(acc[2:3], acc[1:2])
-        out = torch.cat([pc, pc * torch.cos(2 * theta), pc * torch.sin(2 * theta)])
+        theta: torch.Tensor = torch.atan2(acc[:, 2], acc[:, 1])
+        out['congruency'] = torch.stack([pc, pc * torch.cos(2 * theta), pc * torch.sin(2 * theta)], 1)
+    return out
+
+
+def phase_map(grey: torch.Tensor, cfg: RetrieverPhaseTilesConfig) -> torch.Tensor:
+    """The map of a grey image [H, W] (float, 0-255): [C, H // cell, W // cell]. Frequencies are in cycles per 256 px."""
+    h, w = grey.shape
+    out: torch.Tensor = monogenic_signals(grey[None], (cfg.rep,), cfg.freqs, cfg.pc_scales, cfg.lg_sigma, cfg.taper_px)[cfg.rep][0]
     hc, wc = h // cfg.cell, w // cfg.cell
     return TF.avg_pool2d(out[None, :, :hc * cfg.cell, :wc * cfg.cell], cfg.cell)[0]
 
@@ -821,4 +844,4 @@ class RetrieverPhaseTiles(Retriever):
 
 
 __all__ = ['MAPS', 'MapKind', 'MapProvider', 'PHASETILES_RECIPES', 'PhaseCandidate', 'CoaeMapConfig', 'CoaeLatentMap', 'PixelMap',
-           'RetrieverPhaseTiles', 'RetrieverPhaseTilesConfig', 'coae_latent_config', 'phase_map', 'register_map', 'stitch', 'tent', 'zncc_maps']
+           'RetrieverPhaseTiles', 'RetrieverPhaseTilesConfig', 'coae_latent_config', 'monogenic_signals', 'phase_map', 'register_map', 'stitch', 'tent', 'windowed_spectrum', 'zncc_maps']
