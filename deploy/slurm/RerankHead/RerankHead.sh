@@ -1,9 +1,10 @@
 #!/bin/bash
 #SBATCH --job-name=RerankHead             # Job name -> log/<name>, result/<name>/
-#SBATCH --partition=8gpus                 # Partition
-#SBATCH --time=48:00:00                   # partition 8gpus caps at 2 days
+#SBATCH --partition=16gpus                # Partition: 2 nodes x 8 GPUs by default (the user, 2026-11-19)
+#SBATCH --time=48:00:00                   # partition 16gpus caps at 2 days
 #SBATCH --account=MST114560               # Account
-#SBATCH --nodes=1                         # Number of nodes
+#SBATCH --nodes=2                         # Number of nodes: on 1 node x 8 GPUs every rank holds twice the levels; job 810920 ran
+                                          # out of host memory in the precompute (24 levels skipped, Errno 12 at the loaders' fork)
 #SBATCH --gpus-per-node=8                 # one process per card, training one model together; fewer: see below
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads and photo renders
 #SBATCH --mem=1600G                       # 200G per GPU, the H200 cap
@@ -31,7 +32,7 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 #    ENCODER=gigapath EXTRA="--k 100" sbatch deploy/slurm/RerankHead/RerankHead.sh
 #    HEADS="tilegt corrnet winembed" TAG=run1 sbatch deploy/slurm/RerankHead/RerankHead.sh
 #    HEADS=winembed ENCODER=GigaCoAE+RN3 POOLING=latent sbatch deploy/slurm/RerankHead/RerankHead.sh   # a CoAE network's usage as the tile feature (winembed only)
-#    REAL_VAL=gigapath-winembed_found50_missed50 HEADS=winembed sbatch deploy/slurm/RerankHead/RerankHead.sh   # + the real photos of real_val/<name>.tsv scored every epoch, observed only; no list yet: made first, once (make_list.py)
+#    REAL_VAL=gigapath-winembed_found50_missed50 HEADS=winembed sbatch deploy/slurm/RerankHead/RerankHead.sh   # + the real photos of real_val/<name>.tsv scored every epoch, observed only (list in result/RerankHead/real_val/; no list yet: train.py makes it first, once, from its recipe in real_val/make_list.py)
 #    REAL_VAL=gigapath-winembed_found50_missed50 REAL_VAL_BUILD_ONLY=1 sbatch --partition=dev --gpus-per-node=1 --cpus-per-task=4 --mem=16G --time=00:30:00 deploy/slurm/RerankHead/RerankHead.sh   # only the list, no training
 #    DRY_RUN=1 bash deploy/slurm/RerankHead/RerankHead.sh                # the plan; opens nothing
 #    SMOKE=1 sbatch deploy/slurm/RerankHead/RerankHead.sh                # 2 slides a dataset, 3 visits, 1 epoch
@@ -53,8 +54,8 @@ N_TRAIN_WSI="${N_TRAIN_WSI:-0}"          # slides per training dataset; 0 = all
 N_VAL_WSI="${N_VAL_WSI:-10}"            # slides of each dataset @pure-half-val draws from
 READ_WORKERS="${READ_WORKERS:-5}"        # slide-read workers a process; 0 = all its CPUs. Job 605745 (4 nodes x 4 GPUs x 11 workers): CPUs
                                          # peaked at 26-51% of 48, and /dev/shm (the blocks the workers hand over) ran out on a node
-REAL_VAL="${REAL_VAL:-}"                # a list of real photos (real_val/<name>.tsv) scored every epoch beside the validation; observed only, '' = off; not there yet: made first (once)
-REAL_VAL_BUILD_ONLY="${REAL_VAL_BUILD_ONLY:-0}"   # 1 = only make the list of REAL_VAL (when it is not there) and stop: no training
+REAL_VAL="${REAL_VAL:-}"                # a list of real photos (result/RerankHead/real_val/<name>.tsv) scored every epoch beside the validation; observed only, '' = off; not there yet: made first (once) by train.py
+REAL_VAL_BUILD_ONLY="${REAL_VAL_BUILD_ONLY:-0}"   # 1 = only make the list of REAL_VAL (when it is not there) and stop: no training (train.py --real-val-build-only)
 EXTRA="${EXTRA:-}"
 SMOKE="${SMOKE:-0}"
 DRY_RUN="${DRY_RUN:-0}"
@@ -81,28 +82,16 @@ case "${SLURM_JOB_NAME:-}" in
 esac
 [ "$DRY_RUN" = "1" ] && EXTRA="--dry-run $EXTRA"
 
-# The list of real photos is made once, by this job, before the training (one process; the training only reads it). One that is already
-# there is read as it is, never made again. DRY_RUN opens nothing, so it makes nothing.
-if [ -n "$REAL_VAL" ] && [ "$DRY_RUN" != "1" ]; then
-  REAL_VAL_LIST="locascope/training/RerankHead/real_val/$REAL_VAL.tsv"
-  if [ -f "$REAL_VAL_LIST" ]; then
-    echo "  real-val list exists, read as it is: $REAL_VAL_LIST"
-  else
-    echo "  real-val list is not there, making it: $REAL_VAL_LIST"
-    python -u -m locascope.training.RerankHead.real_val.make_list "$REAL_VAL" || { echo "making the list $REAL_VAL failed"; exit 3; }
-  fi
-fi
-if [ "$REAL_VAL_BUILD_ONLY" = "1" ]; then
-  [ -n "$REAL_VAL" ] || { echo "REAL_VAL_BUILD_ONLY=1 needs REAL_VAL=<list name>"; exit 2; }
-  exit 0
-fi
+# The list of real photos (result/RerankHead/real_val/<name>.tsv) is made by train.py itself (rank 0, before the training) when it is not
+# there; REAL_VAL_BUILD_ONLY=1 passes --real-val-build-only: make the list and stop.
+[ "$REAL_VAL_BUILD_ONLY" = "1" ] && { [ -n "$REAL_VAL" ] || { echo "REAL_VAL_BUILD_ONLY=1 needs REAL_VAL=<list name>"; exit 2; }; EXTRA="--real-val-build-only $EXTRA"; }
 
 # One process per GPU the job was given (`torchrun`): each takes every Nth slide of an epoch, encodes its levels and
 # trains on them, and after every step the gradients are averaged over the processes, so there is one model. With
 # fewer GPUs, ask for them with their share of the CPUs and memory:
 #   sbatch --gpus-per-node=4 --cpus-per-task=48 --mem=800G deploy/slurm/RerankHead/RerankHead.sh
-# Two nodes (16 GPUs; the `16gpus` partition) are the same with a torchrun on each node, joined at the first:
-#   sbatch --partition=16gpus --nodes=2 --gpus-per-node=8 --cpus-per-task=96 --mem=1600G deploy/slurm/RerankHead/RerankHead.sh
+# Two nodes (16 GPUs; the `16gpus` partition) are the default: a torchrun on each node, joined at the first. One node:
+#   sbatch --partition=8gpus --nodes=1 --gpus-per-node=8 --cpus-per-task=96 --mem=1600G deploy/slurm/RerankHead/RerankHead.sh
 GPUS="${SLURM_GPUS_ON_NODE:-1}"
 NODES="${SLURM_NNODES:-1}"
 LAUNCH="python -u"

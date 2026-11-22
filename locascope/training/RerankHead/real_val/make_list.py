@@ -1,17 +1,19 @@
-"""make_list: the real-photo list `gigapath-winembed_found50_missed50` that `train.py --real-val <list>` scores every epoch (observe only).
-Run once, by `RerankHead.sh` (REAL_VAL=<list> and no `real_val/<list>.tsv` yet): `python -m locascope.training.RerankHead.real_val.make_list <list>`.
+"""make_list: the real-photo lists that `train.py --real-val <list>` scores every epoch (observe only), one recipe each in `REAL_VAL_LISTS`.
+Made by `train.py` itself (rank 0, before the training) when `<LISTS>/<list>.tsv` is not there yet; `train.py --real-val-build-only` makes it and
+stops. By hand: `python -m locascope.training.RerankHead.real_val.make_list <list>`.
 
-Spec: .claude/changespec/coae/spec.md, section "winembed 訓練加真實照片觀察驗證".
+Spec: .claude/changespec/coae/spec.md, section "winembed 訓練加真實照片觀察驗證"; .claude/changespec/coae/spec_realval.md.
 
-Range: the photos of SLIDES. "Found" = the Demo ncc file's `ncc` >= FOUND.
-  group `found`: the winembed gigapath arm found it; its stage 3 H is the photo's place.
-  group `missed`: the winembed gigapath arm did not find it and at least one MISSED_ARMS arm did; the H is the one of the arm with the highest
-           ncc among those that found it (ties in the order of MISSED_ARMS); when that arm's H is not sound the next one that found it is taken.
+Range: the photos of the recipe's `slides`. "Found" = the Demo ncc file's `ncc` >= the recipe's `found`.
+  group `found`: the recipe's found arm found it; its stage 3 H is the photo's place.
+  group `missed`: the found arm did not find it and at least one of the recipe's `missed_arms` did; the H is the one of the arm with the highest
+           ncc among those that found it (ties in the order of `missed_arms`); when that arm's H is not sound the next one that found it is taken.
 A photo is a candidate when its H is sound (stage 3 found a place, the row has an H, det > 0, the H maps the photo's centre onto the row's own
-centre within `RealPhotos.CENTRE_TOL_PX`: the `RealPhoto` of the training, `centre_error()`, the one definition). PER_GROUP photos per group are
+centre within `RealPhotos.CENTRE_TOL_PX`: the `RealPhoto` of the training, `centre_error()`, the one definition). `per_group` photos per group are
 drawn from the candidates by `quota` (even over the slides, a slide with fewer takes all, the rest is spread in name order) and `drawn` (crc32
 order, no random generator).
-Reads: Demo ncc files, RealTest cache stage 3 tables, the photos' file headers. Writes `real_val/<list>.tsv` and `real_val/<list>.counts.txt`."""
+Reads: Demo ncc files, RealTest cache stage 3 tables, the photos' file headers. Writes `<LISTS>/<list>.tsv` and `<LISTS>/<list>.counts.txt`
+(`RealPhotos.LISTS`, under the results root; no list is kept in the repo)."""
 
 from __future__ import annotations
 
@@ -31,19 +33,12 @@ from PIL import Image
 from locascope.core.slides.AccessDatasets import locate
 from locascope.training.RerankHead.RealPhotos import CENTRE_TOL_PX, DATASET, LISTS, RealPhoto, list_path
 
-SEED: int = 0
-PER_GROUP: int = 50
-FOUND: float = 0.6
 PHOTO_SUFFIXES: Tuple[str, ...] = ('.bmp', '.png', '.jpg', '.jpeg', '.tif', '.tiff')
 NCC_DIR: str = '/work/u26130998/DemoLocaScope/cache/realtest/RealTest'
 REALTEST_ROOT: str = '/work/u26130998/result/cache/RealTest'
 STAGE1: str = 'prototype-uni2-attn-set-transformer-attn-score-cross-on'
 SLIDES: Tuple[str, ...] = ('S1104043,G7E,110207', 'S1128162,G7E,110727', 'S1140701,G7E,111018', 'S1151088,G7E,111220')
-FOUND_ARM: Tuple[str, str] = ('winembed-gigapath-cls-avg', 'e34718e8c865')          # (stage 2 directory name, ncc file id)
-MISSED_ARMS: Tuple[Tuple[str, str], ...] = (('slidewin-gigapath-cls-mean', '7d9f2ef6d2e4'), ('slidewin-uni2-cls-avg-mean', 'b4c5f1c40a77'),
-                                            ('slidewin-GigaCoAE-RN3-fm-head-mean', '3c2eeb9ad90a'),
-                                            ('slidewin-GigaCoAE-RP3-fm-head-mean', '695c6ff1c16c'),
-                                            ('phasetiles-raw-localphase', '3efb812a3853'))    # the tie-break order
+ArmRef = Tuple[str, str]                        # (stage 2 directory name, ncc file id)
 GROUPS: Tuple[str, ...] = ('found', 'missed')
 H_KEYS: Tuple[str, ...] = tuple(f'h{i}{j}' for i in range(3) for j in range(3))
 GEOM_KEYS: Tuple[str, ...] = ('crop_x0', 'crop_y0', 'center_x0', 'center_y0')
@@ -56,6 +51,42 @@ NO_H: str = 'no homography (h00 empty)'
 BAD_DET: str = 'determinant <= 0'
 OFF_CENTRE: str = 'homography off its centre'
 Row = Dict[str, Any]                            # one merged answer / output row of a photo
+
+
+@dataclass(frozen=True)
+class ListRecipe:
+    """One real-photo list: which photos are `found`, which `missed`, and how many are drawn."""
+    found_arm: ArmRef                           # the arm whose finds are group `found` (and whose H is theirs)
+    missed_arms: Tuple[ArmRef, ...]             # the arms whose finds, when found_arm missed, are group `missed`; the order breaks ties of ncc
+    slides: Tuple[str, ...]
+    per_group: int
+    found: float                                # a photo is found when its ncc is >= this
+    seed: int
+
+
+#: The ncc file id is the demo's md5('stage1=<s1>|stage2=<s2>|stage3=<s3>')[:12] (stage 1 prototype uni2, stage 3 sift:default); the demo renamed
+#: its files from md5('stage1=..|stage2=..') on 2026-11-19: the old ids (e34718e8c865 ...) no longer exist.
+REAL_VAL_LISTS: Dict[str, ListRecipe] = {
+    'gigapath-winembed_found50_missed50': ListRecipe(
+        found_arm=('winembed-gigapath-cls-avg', '1900ccbfcb01'),
+        missed_arms=(('slidewin-gigapath-cls-mean', '58995f31b692'), ('slidewin-uni2-cls-avg-mean', '977f5ba556e5'),
+                     ('slidewin-GigaCoAE-RN3-fm-head-mean', '8ef9637a64ee'), ('slidewin-GigaCoAE-RP3-fm-head-mean', 'f80fe2b15348'),
+                     ('phasetiles-raw-localphase', '735c4c4017b3')),
+        slides=SLIDES, per_group=50, found=0.6, seed=0),
+    'uni2-slidewin_found50_missed50': ListRecipe(
+        found_arm=('slidewin-uni2-cls-avg-mean', '977f5ba556e5'),
+        missed_arms=(('slidewin-gigapath-cls-mean', '58995f31b692'), ('slidewin-GigaCoAE-RN3-fm-head-mean', '8ef9637a64ee'),
+                     ('slidewin-GigaCoAE-RP3-fm-head-mean', 'f80fe2b15348'), ('phasetiles-raw-localphase', '735c4c4017b3'),
+                     ('winembed-gigapath-cls-avg', '1900ccbfcb01')),
+        slides=SLIDES, per_group=50, found=0.6, seed=0),
+}
+
+
+def recipe_of(name: str) -> ListRecipe:
+    """The recipe of the list `name`; an unknown name raises and names the known ones."""
+    if name not in REAL_VAL_LISTS:
+        raise ValueError(f'unknown real-photo list {name!r}; known: {", ".join(sorted(REAL_VAL_LISTS))}')
+    return REAL_VAL_LISTS[name]
 
 
 @dataclass(frozen=True)
@@ -141,28 +172,29 @@ class SlideCount:
     unsound: Dict[str, int] = field(default_factory=dict)       # reason (of the first arm tried) -> photos that are no candidate for it
 
 
-def candidates(slide: str, ncc_found: Dict[Tuple[str, int], float],
+def candidates(slide: str, recipe: ListRecipe, ncc_found: Dict[Tuple[str, int], float],
                ncc_missed: Dict[str, Dict[Tuple[str, int], float]]) -> Tuple[Dict[str, List[Pick]], Dict[str, SlideCount]]:
-    """The candidates of a slide by group, and the counts. found: ncc of FOUND_ARM >= FOUND -> its H. missed: that ncc < FOUND or missing, and some
-    MISSED_ARMS arm >= FOUND -> the arms that found it by (-ncc, order in MISSED_ARMS); the first whose `pick_of` is a candidate."""
+    """The candidates of a slide by group, and the counts. found: ncc of the found arm >= `recipe.found` -> its H. missed: that ncc < `recipe.found`
+    or missing, and some missed arm >= `recipe.found` -> the arms that found it by (-ncc, order in `recipe.missed_arms`); the first whose
+    `pick_of` is a candidate."""
     files: Dict[int, str] = photo_files(slide)
-    rows_found: Dict[int, Row] = stage3_rows(slide, FOUND_ARM[0])
-    rows_missed: Dict[str, Dict[int, Row]] = {arm: stage3_rows(slide, arm) for arm, _ in MISSED_ARMS}
+    rows_found: Dict[int, Row] = stage3_rows(slide, recipe.found_arm[0])
+    rows_missed: Dict[str, Dict[int, Row]] = {arm: stage3_rows(slide, arm) for arm, _ in recipe.missed_arms}
     out: Dict[str, List[Pick]] = {g: [] for g in GROUPS}
     counts: Dict[str, SlideCount] = {g: SlideCount() for g in GROUPS}
     indices: List[int] = sorted(set(files) | {i for (s, i) in ncc_found if s == slide} | {i for d in ncc_missed.values() for (s, i) in d if s == slide})
     for index in indices:
         f_ncc: float = ncc_found.get((slide, index), float('nan'))
-        if f_ncc >= FOUND:
+        if f_ncc >= recipe.found:
             counts['found'].found += 1
-            pick, reason = pick_of(slide, index, 'found', FOUND_ARM[0], f_ncc, rows_found, files)
+            pick, reason = pick_of(slide, index, 'found', recipe.found_arm[0], f_ncc, rows_found, files)
             if pick is not None:
                 out['found'].append(pick)
             else:
                 counts['found'].unsound[reason] = counts['found'].unsound.get(reason, 0) + 1
             continue
-        found_by: List[Tuple[float, int, str]] = [(-d[(slide, index)], order, arm) for order, (arm, _) in enumerate(MISSED_ARMS)
-                                                  for d in (ncc_missed[arm],) if d.get((slide, index), float('nan')) >= FOUND]
+        found_by: List[Tuple[float, int, str]] = [(-d[(slide, index)], order, arm) for order, (arm, _) in enumerate(recipe.missed_arms)
+                                                  for d in (ncc_missed[arm],) if d.get((slide, index), float('nan')) >= recipe.found]
         if not found_by:
             continue
         counts['missed'].found += 1
@@ -204,13 +236,13 @@ def quota(n_candidates: Dict[str, int], total: int) -> Dict[str, int]:
     return take
 
 
-def crc_key(p: Pick) -> Tuple[int, int]:
-    return zlib.crc32(f'{SEED}|{p.photo.slide}|{p.photo.index}'.encode()), p.photo.index
+def crc_key(p: Pick, seed: int) -> Tuple[int, int]:
+    return zlib.crc32(f'{seed}|{p.photo.slide}|{p.photo.index}'.encode()), p.photo.index
 
 
-def drawn(cands: List[Pick], k: int) -> List[Pick]:
-    """The first k by crc32 of `SEED|slide|index` (then index): the same on any machine."""
-    return sorted(cands, key=crc_key)[:k]
+def drawn(cands: List[Pick], k: int, seed: int) -> List[Pick]:
+    """The first k by crc32 of `seed|slide|index` (then index): the same on any machine."""
+    return sorted(cands, key=lambda p: crc_key(p, seed))[:k]
 
 
 def tsv_line(p: Pick) -> str:
@@ -220,29 +252,29 @@ def tsv_line(p: Pick) -> str:
     return '\t'.join(cells)
 
 
-def main() -> None:
-    ap: argparse.ArgumentParser = argparse.ArgumentParser()
-    ap.add_argument('name', help='the list to make: `real_val/<name>.tsv` and `real_val/<name>.counts.txt`')
-    args: argparse.Namespace = ap.parse_args()
+def make_list(name: str) -> None:
+    """Make the list `name` from its recipe: write `<LISTS>/<name>.counts.txt` and, last and whole, `<LISTS>/<name>.tsv`."""
+    recipe: ListRecipe = recipe_of(name)
+    slides: Tuple[str, ...] = recipe.slides
     os.makedirs(LISTS, exist_ok=True)
-    ncc_found: Dict[Tuple[str, int], float] = ncc_of(FOUND_ARM[1])
-    ncc_missed: Dict[str, Dict[Tuple[str, int], float]] = {arm: ncc_of(i) for arm, i in MISSED_ARMS}
+    ncc_found: Dict[Tuple[str, int], float] = ncc_of(recipe.found_arm[1])
+    ncc_missed: Dict[str, Dict[Tuple[str, int], float]] = {arm: ncc_of(i) for arm, i in recipe.missed_arms}
     cands: Dict[str, Dict[str, List[Pick]]] = {}
     counts: Dict[str, Dict[str, SlideCount]] = {}
-    for slide in SLIDES:
-        cands[slide], counts[slide] = candidates(slide, ncc_found, ncc_missed)
+    for slide in slides:
+        cands[slide], counts[slide] = candidates(slide, recipe, ncc_found, ncc_missed)
         print(f'{slide}: ' + ', '.join(f'{g} {len(cands[slide][g])}' for g in GROUPS), flush=True)
     picked: List[Pick] = []
-    lines: List[str] = [f'make_list: list {args.name}, SEED {SEED}, PER_GROUP {PER_GROUP}, FOUND {FOUND}, CENTRE_TOL_PX {CENTRE_TOL_PX}',
-                        f'slides: {", ".join(SLIDES)}', f'found arm: {FOUND_ARM[0]}',
-                        f'missed arms (tie-break order): {", ".join(a for a, _ in MISSED_ARMS)}', '']
+    lines: List[str] = [f'make_list: list {name}, SEED {recipe.seed}, PER_GROUP {recipe.per_group}, FOUND {recipe.found}, CENTRE_TOL_PX {CENTRE_TOL_PX}',
+                        f'slides: {", ".join(slides)}', f'found arm: {recipe.found_arm[0]}',
+                        f'missed arms (tie-break order): {", ".join(a for a, _ in recipe.missed_arms)}', '']
     lines.append('| group | slide | ncc found | candidates | quota | drawn | missed: later arm used | not a candidate (reason: photos) |')
     lines.append('|---|---|---|---|---|---|---|---|')
     totals: Dict[str, int] = {g: 0 for g in GROUPS}
     for g in GROUPS:
-        take: Dict[str, int] = quota({s: len(cands[s][g]) for s in SLIDES}, PER_GROUP)
-        for slide in SLIDES:
-            chosen: List[Pick] = drawn(cands[slide][g], take[slide])
+        take: Dict[str, int] = quota({s: len(cands[s][g]) for s in slides}, recipe.per_group)
+        for slide in slides:
+            chosen: List[Pick] = drawn(cands[slide][g], take[slide], recipe.seed)
             picked += chosen
             totals[g] += len(chosen)
             c: SlideCount = counts[slide][g]
@@ -250,18 +282,25 @@ def main() -> None:
             lines.append(f'| {g} | {slide} | {c.found} | {len(cands[slide][g])} | {take[slide]} | {len(chosen)} | {c.fallback} | {why} |')
     lines.append('')
     lines.append(f'drawn: found {totals["found"]}, missed {totals["missed"]}, total {len(picked)}')
-    lines.append(f'{OFF_CENTRE}: ' + str(sum(c.unsound.get(OFF_CENTRE, 0) for s in SLIDES for c in counts[s].values()))
+    lines.append(f'{OFF_CENTRE}: ' + str(sum(c.unsound.get(OFF_CENTRE, 0) for s in slides for c in counts[s].values()))
                  + '  (not 0 = report, do not widen CENTRE_TOL_PX)')
     picked.sort(key=lambda p: (p.photo.slide, p.photo.group, p.photo.index))
-    with open(os.path.join(LISTS, f'{args.name}.counts.txt'), 'w') as f:
+    with open(os.path.join(LISTS, f'{name}.counts.txt'), 'w') as f:
         f.write('\n'.join(lines) + '\n')
-    tmp: str = list_path(args.name) + '.tmp'                    # the list appears whole or not at all: its presence means "made"
+    tmp: str = list_path(name) + '.tmp'                         # the list appears whole or not at all: its presence means "made"
     with open(tmp, 'w') as f:
         f.write('\t'.join(COLUMNS) + '\n')
         for p in picked:
             f.write(tsv_line(p) + '\n')
-    os.replace(tmp, list_path(args.name))
+    os.replace(tmp, list_path(name))
     print('\n'.join(lines), flush=True)
+
+
+def main() -> None:
+    ap: argparse.ArgumentParser = argparse.ArgumentParser()
+    ap.add_argument('name', choices=sorted(REAL_VAL_LISTS), help='the list to make: `<LISTS>/<name>.tsv` and `<LISTS>/<name>.counts.txt`')
+    args: argparse.Namespace = ap.parse_args()
+    make_list(args.name)
 
 
 if __name__ == '__main__':

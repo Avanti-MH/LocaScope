@@ -79,6 +79,7 @@ from locascope.training.RerankHead.Visits import (FovData, FovResult, LevelDiskC
                                         drawn_levels, fov_stream, precompute_levels, prepare_fov, take_timers, tick)
 from locascope.training.RerankHead.RealPhotos import (DATASET, OBSERVE, RealPhoto, list_path, read_list,   # noqa: E402
                                                       real_stream)
+from locascope.training.RerankHead.real_val.make_list import REAL_VAL_LISTS, make_list   # noqa: E402
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES                             # noqa: E402
 
 ARCHS: Tuple[str, ...] = (*NEURAL_ARCHS, 'winembed')
@@ -179,8 +180,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                          'seed is --fov-seed plus the epoch. Off: the same ~30 thousand FoVs every epoch')
     ap.add_argument('--val-fov-seed', type=int, default=0)
     ap.add_argument('--real-val', default='',
-                    help='a list of real photos (`RealPhotos.LISTS/<name>.tsv`) scored every epoch beside the validation. '
+                    help='a list of real photos (`RealPhotos.LISTS/<name>.tsv`) scored every epoch beside the validation; one that is '
+                         'not there yet is made first, once, by rank 0, from its recipe (`real_val/make_list.REAL_VAL_LISTS`). '
                          'OBSERVED ONLY: no checkpoint is chosen on them, nothing stops or is tuned on them; \'\' = off')
+    ap.add_argument('--real-val-build-only', action='store_true',
+                    help='make the list of --real-val (when it is not there) and stop: no training')
     ap.add_argument('--mask-cache-job', default='Masks', help='where the hest masks are')
     # data per visit
     ap.add_argument('--fov-per-visit', type=int, default=64)
@@ -260,8 +264,10 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     args: argparse.Namespace = ap.parse_args(argv)
     if args.select_k not in KS:
         ap.error(f'--select-k must be one of {KS}')
-    if args.real_val and not os.path.isfile(list_path(args.real_val)):
-        ap.error(f'--real-val {args.real_val}: no list {list_path(args.real_val)}')
+    if args.real_val and not os.path.isfile(list_path(args.real_val)) and args.real_val not in REAL_VAL_LISTS:
+        ap.error(f'--real-val {args.real_val}: no list {list_path(args.real_val)} and no recipe for it; recipes: {", ".join(sorted(REAL_VAL_LISTS))}')
+    if args.real_val_build_only and not args.real_val:
+        ap.error('--real-val-build-only needs --real-val <list name>')
     try:
         retriever_arm(args.encoder, args.pooling)
     except ArmSyntaxError as exc:
@@ -672,6 +678,20 @@ def main() -> int:
         console=True)
     if args.dry_run:
         say('dry run: nothing opened, nothing written', console=True)
+        return 0
+    if args.real_val:
+        # the list is made once, by rank 0, before anything reads it; one that is already there is read as it is, never made again
+        if rank == 0:
+            if os.path.isfile(list_path(args.real_val)):
+                say(f'real-val   : list exists, read as it is: {list_path(args.real_val)}', console=True)
+            else:
+                say(f'real-val   : list is not there, making it: {list_path(args.real_val)}', console=True, flush=True)
+                make_list(args.real_val)
+        if world > 1:
+            torch.distributed.barrier(device_ids=[local] if torch.cuda.is_available() else None)
+    if args.real_val_build_only:
+        say('real-val   : build only, no training', console=True)
+        dist_done()
         return 0
 
     torch.manual_seed(args.seed)                  # the same on every process: the same first weights

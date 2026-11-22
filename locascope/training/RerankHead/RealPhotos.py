@@ -1,6 +1,7 @@
 '''Real photos, to be scored beside the simulated validation: observed, never selected on.
 
-A list (`real_val/<name>.tsv`, made once by `real_val/make_list.py`) holds, for each photo, where it stands
+A list (`<LISTS>/<name>.tsv`, under the results root; made once from its recipe `real_val/make_list.REAL_VAL_LISTS[<name>]` by
+`train.py --real-val <name>`, rank 0, when it is not there) holds, for each photo, where it stands
 on its slide: stage 3's homography `H` (photo px -> px of the stage 3 crop at `level`), the crop's level-0 corner and the
 level and ds the crop was cut at. `placed` turns a row into a `Visits.Placed`, so the photo goes through the very same
 `Visits.searched` a render does, and `real_stream` is `Visits.fov_stream` for them. The conditions are the stage 2 of
@@ -29,12 +30,13 @@ from locascope.cli.bench.BenchCommon import Truth, query_grid_centre
 from locascope.core.slides.AccessDatasets import locate
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker
+from locascope.paths import RESULT_DIR
 from locascope.training.RerankHead.Labels import LabelConfig
 from locascope.training.RerankHead.Visits import FovResult, Placed, searched, tick
 
 OBSERVE: str = 'real-photo (observe only)'      # THE label: the log title and the wandb prefix
 DATASET: str = 'ki67_with_photo'
-LISTS: str = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'real_val')     # <LISTS>/<name>.tsv
+LISTS: str = os.path.join(RESULT_DIR, 'RerankHead', 'real_val')     # <LISTS>/<name>.tsv and <name>.counts.txt: made by `real_val/make_list.py`
 CENTRE_TOL_PX: float = 2.0                      # level-0 px: H(photo centre) against the list's center_x0, center_y0
 #: d(photo px) / d(px of np.rot90(photo, rot // 90)), by rot (the table in `BenchCommon.query_grid_centre`, differentiated)
 QUARTER: Dict[int, np.ndarray] = {
