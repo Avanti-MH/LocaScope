@@ -18,7 +18,7 @@ realtest_task() {
   # which stages
   STAGE1="${STAGE1:-knn:gigapath}"
   STAGE2="${STAGE2:-slidewin:gigapath}"
-  STAGE3="${STAGE3:-sift:default}"
+  STAGE3="${STAGE3:-sift:ransac-ratio}"
   SEG="${SEG:-hest}"
 
   # stage 2

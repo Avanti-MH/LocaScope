@@ -63,7 +63,7 @@ PER_LEVEL="${PER_LEVEL:-$SMOKE_PER_LEVEL}"   # FoVs per native level per slide (
 SEG="${SEG:-hest}"             # the mask stages 1 and 2 search (MASK_RECIPES)
 STAGE1="${STAGE1:-knn:gigapath}"
 STAGE2="${STAGE2:-slidewin:gigapath}"
-STAGE3="${STAGE3:-sift:default}"
+STAGE3="${STAGE3:-sift:ransac-ratio}"
 ROUTE="${ROUTE:-both}"
 LIMIT="${LIMIT:-0}"            # first N FoVs per slide (smoke); 0 = all
 SAVE_PHOTOS="${SAVE_PHOTOS:-0}"  # 1 = keep every photo beside its record

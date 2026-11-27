@@ -87,7 +87,7 @@ ORACLE = 'oracle'
 #: `--stage2-encoder-pooling cls_avg`); a chain's `phases` (configs of different
 #: classes) are chosen by the recipe or the arm: no flag sets a chain.
 _NOT_FLAGS = {1: ('encoder', 'mask_cfg', 'sampler_cfg', 'levels'),
-              2: ('phases', 'tiles', 'source'), 3: ()}
+              2: ('phases', 'tiles', 'source'), 3: ('ops',)}
 
 
 def weights_of_config(cfg: Any) -> List[str]:
@@ -1463,7 +1463,7 @@ def add_run_args(ap) -> None:
                     help='slides of each dataset a --datasets id draws from: the first of its own order')
     ap.add_argument('--stage1', default='knn:gigapath', help='<method>:<recipe>')
     ap.add_argument('--stage2', default='slidewin:gigapath', help='<method>:<recipe>')
-    ap.add_argument('--stage3', default='sift:default', help='<method>:<recipe>')
+    ap.add_argument('--stage3', default='sift:ransac-ratio', help='[x<N>:]<extractor>[-<matcher>]:<fitter>-<confirmer>[-<op>...] (stage3_localization.Grammar), or cascade-list:<recipe>')
     ap.add_argument('--route', choices=['stage1', 'oracle', 'both'], default='both',
                     help="the level stage 2 searches: stage 1's, the level the "
                          'FoV was placed at, or each in turn')

@@ -54,7 +54,7 @@ source deploy/slurm/_env.sh    # HF_HOME, PYTHONPATH; PRETEST (the tests run fir
 #  SCREEN=1 (default; SCREEN=0 off; never for SMOKE=1 or DRY_RUN=1): after a training that returned 0 the same job runs the screening RealTest of the run's own weights
 #  (realtest_arm in _realtest.sh, runs the 8 RealTest task groups over the job's own GPUs and cpus (8 GPUs: side by side; 4: two each, one after the other), ~20-40 min: arm `arm:<ENCODER>:WinEmbed::<POOLING>+vit1024-<code>`, <code> read from the produced `*--best.pt` name, PHOTO_LIST
 #  SCREEN_LIST default result/RealTestLists/screen_v1_run.tsv, stage 1 prototype:uni2-attn-set-transformer-attn-score-cross-on, stage 2 `...@300`, stage 3
-#  cascade-list:nms-x4-seed-x2-sift-ncc-stop-magsac with STAGE3_TOPK=300, cache result/cache/ExpRealTest/).
+#  cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop with STAGE3_TOPK=300, cache result/cache/ExpRealTest/).
 #  The weights are NOT moved: LOCASCOPE_WEIGHTS_FROM=result/<job>/weights/ is set for the screening children only. The job exits with the screening's status if the training was fine.
 #
 #  DIAG=1 (default; DIAG=0 off; never for SMOKE=1 or DRY_RUN=1): after the screening the same job runs the topology diagnostics (WinViTDiag.sh: gamma, shuffle, mask,
@@ -151,7 +151,7 @@ if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$SCREEN" != "0" ] && [ "$DRY
       export EXTRA=""                                   # EXTRA above is the training's; realtest_task passes its own to locate_photo
       export LOCASCOPE_WEIGHTS_FROM="$WDIR"
       export STAGE3_TOPK=300
-      realtest_arm "screen" "$ARM" "cascade-list:nms-x4-seed-x2-sift-ncc-stop-magsac" "ExpRealTest"
+      realtest_arm "screen" "$ARM" "cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop" "ExpRealTest"
     )
     SCREEN_STATUS=$?
   fi

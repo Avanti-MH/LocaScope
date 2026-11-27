@@ -48,7 +48,7 @@ Usage:
 
     masks = MaskMaker(MASK_RECIPES['hest'], job, device)   # job's mask cache
     pl = LocaScopePipeline(wsi, masks, stage1='knn:gigapath',
-                           stage2='slidewin:gigapath', stage3='sift:default',
+                           stage2='slidewin:gigapath', stage3='sift:ransac-ratio',
                            device=device).build()
     result = pl.run(shot_img)       # result.stage1, .stage2, .stage3
 

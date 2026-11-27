@@ -26,7 +26,7 @@
 # OMP_NUM_THREADS=12 (MKL/OPENBLAS likewise); CpuBudget then reads 12 and splits it into reader workers + torch threads.
 #
 # Example (screening list, two slidewin arms):
-#   PHOTO_LIST=<list.tsv> STAGE1=prototype:uni2-attn-set-transformer-attn-score-cross-on STAGE3=sift:ncc-stop-magsac \
+#   PHOTO_LIST=<list.tsv> STAGE1=prototype:uni2-attn-set-transformer-attn-score-cross-on STAGE3=sift:magsac-ncc-stop \
 #   ARMS="slidewin_RV2|arm:Uni2CoAE+RV2:SlidingWindow::cls+mean;slidewin_RP2|arm:Uni2CoAE+RP2:SlidingWindow::cls+mean" \
 #   .claude/tools/submit.sh ... -J ExpRealTestMulti -- deploy/slurm/RealTestMulti.sh
 
@@ -43,7 +43,7 @@ source deploy/slurm/_realtest.sh
 
 JOB="${SLURM_JOB_NAME:-RealTestMulti}"
 ARMS="${ARMS:-}"
-STAGE3="${STAGE3:-sift:default}"
+STAGE3="${STAGE3:-sift:ransac-ratio}"
 PHOTO_LIST="${PHOTO_LIST:-}"
 
 if [ -z "$ARMS" ]; then echo "ARMS is empty: <label>|<STAGE2>[|<STAGE3>] separated by newline or ';'"; exit 2; fi

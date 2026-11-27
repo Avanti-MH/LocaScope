@@ -10,7 +10,7 @@ verifies them as it verifies any stage 2 candidate: it reads the photo's tiles a
 and stops at the first window whose fit is confirmed (`stop`). `window_px` is the STEP of the scan, not the read size: the read is the photo's tile count + padding at the level (a
 1440 x 1024 photo at ds 8 reads 10 x 8 tiles; the step is 8 tiles).
 
-The matcher is stage 3's, chosen by `--stage3 <method>:<recipe>` (`sift:ncc-stop-magsac`, `aliked-lightglue:ncc-stop`, `loftr:ncc-stop`, ...): Full
+The matcher is stage 3's, chosen by `--stage3 <method>:<recipe>` (`sift:magsac-ncc-stop`, `aliked:ransac-ncc-stop`, `loftr:ransac-ncc-stop`, ...): Full
 Scan fixes only where to look, never how to match. The photo's scale is not read: the level is the recipe's and stage 3's homography takes the rest.
 
 Two data conditions give stage 3 its input, neither is a method of the stage packages (nothing is estimated, nothing is ranked):
@@ -31,7 +31,7 @@ edge), as the tile scan does.
 
 Run (one slide a task; the entries are one per slide, written when the slide is done, so a killed task redoes that slide):
 
-    python -m locascope.baselines.FullScan --baseline fullscan:ds8 --slide-index 15 [--stage3 sift:ncc-stop-magsac] [--stage3-topk 1000]
+    python -m locascope.baselines.FullScan --baseline fullscan:ds8 --slide-index 15 [--stage3 sift:magsac-ncc-stop] [--stage3-topk 1000]
                                            [--limit N] [--cache-job RealTest] [--dry-run]
 
 `--dry-run` prints the state (hit / miss / stale) of the three entries of every slide and writes nothing. The entries sit in the cache tree RealTest
@@ -74,7 +74,7 @@ from locascope.core.tiles.TissueMaskConfig import MaskMaker, add_mask_args, mask
 from locascope.host.cpu import CpuBudget
 
 READ_PX: int = 256 * 8                          # a window's read crop side in px at every shrink (256 px tile x 8); the level-0 step is READ_PX * shrink
-STAGE3_SPEC: str = 'sift:ncc-stop-magsac'       # the default matcher: magsac homography, no ECC, ncc >= 0.6 stops
+STAGE3_SPEC: str = 'sift:magsac-ncc-stop'       # the default matcher: magsac homography, no ECC, ncc >= 0.6 stops
 STAGE3_TOPK: int = 1000                         # windows stage 3 verifies: at least a slide's windows (FullScanWindows.raw_topk is the same)
 CACHE_JOB: str = 'RealTest'                     # the cache the entries are written into (the arms the demo lists)
 ROLES_SCAN: Tuple[str, ...] = ('output', 'matches')                       # the tables `run_stage3` fills; `answer` is added by the runner
@@ -634,7 +634,7 @@ def run_slide(name: str, cond1: FixedLevel, cond2: FullScanWindows, stage3: Stag
 def main() -> int:
     ap: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
     ap.add_argument('--baseline', required=True, help='<method>:<recipe> of locascope.baselines.METHODS, e.g. fullscan:ds8')
-    ap.add_argument('--stage3', default=STAGE3_SPEC, help='<method>:<recipe>: the matcher')
+    ap.add_argument('--stage3', default=STAGE3_SPEC, help='<head>:<tail>: the finder and the fit (stage3_localization.Grammar)')
     add_mask_args(ap)
     ap.add_argument('--mask-cache-job', default='Masks', help="whose mask cache the --seg mask is read from and written to")
     ap.add_argument('--cache-job', default=CACHE_JOB, help='the cache the three entries are read from and written to')

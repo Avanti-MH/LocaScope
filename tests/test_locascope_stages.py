@@ -15,6 +15,7 @@ same kind of encoder, and re-wrote most of the same argparse flags.
     python tests/test_locascope_stages.py --only rot
     python tests/test_locascope_stages.py --only learned
     python tests/test_locascope_stages.py --only fullscan
+    python tests/test_locascope_stages.py --only clock
 
 `--only rot` is `unrotate_points` against `np.rot90` (CPU, no model); `--only learned`
 is the learned matchers (`aliked-lightglue`, `loftr`) finding a known similarity on a
@@ -94,10 +95,11 @@ from locascope.core.stage2_retrieval.Retriever import RetrievalOutput           
 from locascope.core.stage2_retrieval.StageInterface import BoxCandidate, CandidateSet     # noqa: E402
 from locascope.core import stage3_localization                                            # noqa: E402
 from locascope.core.stage3_localization.PointFit import ESTIMATORS, WARPS, fit_homography  # noqa: E402
-from locascope.core.stage3_localization.PointLocalizer import SCHEDULES, verify_in_rank_order  # noqa: E402
-from locascope.core.stage3_localization.PointMatching import unrotate_points              # noqa: E402
-from locascope.core.stage3_localization.LocalizerSift import (SIFT_RECIPES, LocalizerSift,  # noqa: E402
-                                                              knn_ratio_matches)
+from locascope.core.stage3_localization.PointLocalizer import (SCHEDULES, PointLocalizer,  # noqa: E402
+                                                               PointLocalizerConfig, verify_in_rank_order)
+from locascope.core.stage3_localization.PointMatching import FINDERS, PhaseClock, phase_class, unrotate_points  # noqa: E402
+from locascope.core.stage3_localization.PhaseOpenCV import knn_ratio_matches              # noqa: E402
+from locascope.core.stage3_localization.PhaseRecipes import EXTRACTOR_RECIPES, JOINT_RECIPES  # noqa: E402
 from locascope.core.stage3_localization.FitView import ecc_refine, grey_ncc          # noqa: E402
 from locascope.core.stage3_localization.StageInterface import LocalizationResultSet  # noqa: E402
 from locascope.core.stage3_localization.LocalizerCascadeList import (CASCADE_LIST_RECIPES, LocalizerCascadeList,  # noqa: E402
@@ -327,12 +329,16 @@ def check_sims(retriever, out, wsi, mask, query_np, estimate, args, device) -> b
     return ok
 
 
+def stage3_cfg(spec: str, args: Any, **over: Any) -> PointLocalizerConfig:
+    """The recipe of `spec` (stage3_localization.recipe) with this run's min_inliers and padding, and `over` (top-level fields of the config)."""
+    cfg: PointLocalizerConfig = stage3_localization.recipe(spec)[2]
+    return replace(cfg, fitter=replace(cfg.fitter, min_inliers=args.min_inliers), padding=args.padding, **over)
+
+
 def run_stage3(wsi, query_qc, cs, args, device=None):
     """Stage 3 on stage 2's output, matched on `device` (a CUDA device matches
     on the GPU, None or a CPU with OpenCV)."""
-    localizer = LocalizerSift(replace(
-        SIFT_RECIPES['default'], min_inliers=args.min_inliers,
-        padding=args.padding), device).build(wsi)
+    localizer = PointLocalizer(stage3_cfg('sift:ransac-ratio', args), device).build(wsi)
     result = localizer.localize_one(query_qc, cs)
     print(f'  success={result.success}  matches={result.match_count}  '
          f'inliers={result.inlier_count}')
@@ -911,7 +917,7 @@ def learned_checks() -> bool:
     angle: float = math.radians(3.0)
     R: np.ndarray = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
 
-    def finds_the_place(matcher_name: str, k: int) -> None:
+    def finds_the_place(head: str, k: int) -> None:
         # the turned photo (what the matcher sees, rotate_query(photo, 90 k)) is the upright view; the photo is its turn back
         view_w: int = photo_w if k % 2 == 0 else photo_h
         view_h: int = photo_h if k % 2 == 0 else photo_w
@@ -920,10 +926,10 @@ def learned_checks() -> bool:
         view: np.ndarray = cv2.warpAffine(crop, M, (view_w, view_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
         photo: np.ndarray = np.ascontiguousarray(np.rot90(view, k=-k))
         assert photo.shape[:2] == (photo_h, photo_w), f'the photo is {photo.shape[:2]}'
-        _method, _name, cfg, cls = stage3_localization.recipe(f'{matcher_name}:ncc-stop')
-        matcher: Any = cls(cfg, device).matcher         # the constructor runs check_installed: PINS and WEIGHTS are checked too
-        qf = matcher.query_features(photo, 90 * k)
-        src, dst, _cost = matcher.match(qf, crop)
+        cfg: PointLocalizerConfig = stage3_localization.recipe(f'{head}:ransac-ncc-stop')[2]
+        finder: Any = PointLocalizer(cfg, device).finder         # the constructor runs check_installed: pins and weights are checked too
+        qf = finder.query_features(photo, 90 * k)
+        src, dst, _cost = finder.match(qf, crop)
         assert len(src) >= 4, f'{len(src)} pairs'
         H, mask = fit_homography(src, dst, cv2.RANSAC, 5.0)
         assert H is not None and mask is not None, 'no fit'
@@ -934,17 +940,98 @@ def learned_checks() -> bool:
         assert err < 3.0, f'the centre landed {err:.2f} px off ({got.tolist()} for {target.tolist()})'
         assert n_in >= 10, f'{n_in} inliers of {len(src)} pairs'
 
-    print('learned matchers on a known similarity')
-    for matcher_name in ('aliked-lightglue', 'loftr'):
-        for k in (0, 1):
-            check(f'{matcher_name}, rotation {90 * k}: the centre is found',
-                  lambda m=matcher_name, kk=k: finds_the_place(m, kk))
+    print('every head of the grammar on a known similarity')
+    head: str
+    for head in [*EXTRACTOR_RECIPES, *JOINT_RECIPES]:
+        cfg0: PointLocalizerConfig = stage3_localization.recipe(f'{head}:ransac-ncc-stop')[2]
+        F: Any = phase_class(FINDERS, cfg0.finder)
+        if any(not d for d in F.requirements(cfg0.finder).weights.values()):
+            print(f'  skip  {head}: its weights are not downloaded and pinned yet')
+            continue
+        for k in (0, 1, 2, 3):
+            check(f'{head}, rotation {90 * k}: the centre is found',
+                  lambda h=head, kk=k: finds_the_place(h, kk))
 
     failed: List[str] = [n for n, ok in results if not ok]
     print(f'{len(results) - len(failed)}/{len(results)} passed')
     if failed:
         print('failed: ' + ', '.join(failed))
     return not failed
+
+
+def clock_checks() -> bool:
+    """`PhaseClock`, the one owner of a phase's time: with `timing` None it never calls `torch.cuda.synchronize` (the production path pays for no
+    clock); with a dict it syncs on entry and exit and adds the span's seconds; and the sift finder's `crop_sift` and `match` are both above 0.
+    `synchronize` is counted by a stand-in, so the first two need no GPU."""
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    calls: List[int] = []
+    real_sync: Callable[..., Any] = torch.cuda.synchronize
+
+    def counted(*a: Any, **k: Any) -> None:
+        calls.append(1)
+
+    def silent_without_timing() -> None:
+        calls.clear()
+        with PhaseClock(None, torch.device('cuda')).span('x'):
+            pass
+        assert not calls, f'{len(calls)} synchronize calls with timing None'
+
+    def syncs_and_adds_with_timing() -> None:
+        calls.clear()
+        timing: Dict[str, float] = {}
+        for _ in range(2):
+            with PhaseClock(timing, torch.device('cuda')).span('x'):
+                time.sleep(0.002)
+        assert len(calls) == 4, f'{len(calls)} synchronize calls for two spans'
+        assert timing['x'] >= 0.004, timing
+
+    def finder_times_both_phases() -> None:
+        scene: Dict[str, Any] = equal_scene()
+        finder: Any = PointLocalizer(stage3_localization.recipe('sift:ransac-ratio')[2], None).finder
+        qf: Any = finder.query_features(scene['photo'], 0)
+        timing: Dict[str, float] = {}
+        finder.match(qf, scene['crop'], timing)
+        assert timing['crop_sift'] > 0 and timing['match'] > 0, timing
+
+    torch.cuda.synchronize = counted
+    try:
+        print('PhaseClock')
+        check('timing None: no synchronize', silent_without_timing)
+        check('a timing dict: two synchronize per span, seconds added', syncs_and_adds_with_timing)
+    finally:
+        torch.cuda.synchronize = real_sync
+    check('the sift finder times crop_sift and match', finder_times_both_phases)
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
+def equal_scene() -> Dict[str, Any]:
+    """A made-up slide (smooth noise), the crop read from it at (100, 100), and a 600 x 450 photo sampled from it by a known similarity
+    (scale 1, 3 degrees), with `M`: photo px -> crop px."""
+    rng: np.random.Generator = np.random.default_rng(11)
+    noise: np.ndarray = cv2.GaussianBlur(rng.normal(0.0, 1.0, (1200, 1200)).astype(np.float32), (0, 0), 3.0)
+    grey: np.ndarray = np.clip(128.0 + 40.0 * noise / float(noise.std()), 0, 255).astype(np.uint8)
+    slide: np.ndarray = np.ascontiguousarray(np.dstack([grey, grey, grey]))
+    angle: float = math.radians(3.0)
+    R: np.ndarray = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
+    centre: np.ndarray = np.array([299.5, 224.5])
+    M: np.ndarray = np.hstack([R, (np.array([640.0, 570.0]) - R @ centre).reshape(2, 1)])        # photo px -> slide px
+    photo: np.ndarray = cv2.warpAffine(slide, M, (600, 450), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+    crop: np.ndarray = np.ascontiguousarray(slide[100:1100, 100:1100])
+    return dict(slide=slide, photo=np.ascontiguousarray(photo), crop=crop, origin=(100, 100))
 
 
 def check_stage3_matcher(wsi, query_qc, cs, args, device, gpu_result) -> bool:
@@ -978,7 +1065,7 @@ def check_stage3_coarsen(wsi, query_qc, cs, args, device, base_result) -> bool:
     ok: bool = True
     results: dict = {}
     for c in (1, 2, 4):
-        localizer = LocalizerSift(replace(SIFT_RECIPES['default'], min_inliers=args.min_inliers, padding=args.padding, coarsen=c), device).build(wsi)
+        localizer = PointLocalizer(stage3_cfg('sift:ransac-ratio', args, coarsen=c), device).build(wsi)
         results[c] = localizer.localize_one(query_qc, cs)
         r = results[c]
         print(f'  x{c}  success={r.success}  matches={r.match_count}  inliers={r.inlier_count}  centre=({r.center_x0:.2f}, {r.center_y0:.2f})  '
@@ -997,7 +1084,7 @@ def check_stage3_coarsen(wsi, query_qc, cs, args, device, base_result) -> bool:
 
 def check_stage3_box(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
     """A `BoxCandidate` holding the best window (a window's length on each side, as far as its region allows) read by stage 3 as a window is, at coarsen 1
-    and 2 (`sift:ncc-stop-magsac`): both succeed, the centres are within 8 level-0 px of the window's own answer, and the crop's level-0 box is the box
+    and 2 (`sift:magsac-ncc-stop`): both succeed, the centres are within 8 level-0 px of the window's own answer, and the crop's level-0 box is the box
     plus the padding on each side, clipped to the region."""
     best = cs.best
     grid = cs.grids[best.region_index]
@@ -1015,10 +1102,10 @@ def check_stage3_box(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
     want_h: float = (min(int(grid.height), by + box.span[0] * tile + pad) - max(0, by - pad)) * float(cs.ds)
     print(f'  window {rows}x{cols} tiles, box {box.span[0]}x{box.span[1]} tiles, crop expected {want_w:.0f}x{want_h:.0f} level-0 px')
     ok: bool = box.span[0] >= rows and box.span[1] >= cols
-    recipe = replace(SIFT_RECIPES['ncc-stop-magsac'], padding=args.padding)
-    window_result = LocalizerSift(recipe, device).build(wsi).localize_one(query_qc, replace(cs, candidates=(best,)))
+    recipe = replace(stage3_localization.recipe('sift:magsac-ncc-stop')[2], padding=args.padding)
+    window_result = PointLocalizer(recipe, device).build(wsi).localize_one(query_qc, replace(cs, candidates=(best,)))
     for c in (1, 2):
-        r = LocalizerSift(replace(recipe, coarsen=c), device).build(wsi).localize_one(query_qc, box_cs)
+        r = PointLocalizer(replace(recipe, coarsen=c), device).build(wsi).localize_one(query_qc, box_cs)
         good: bool = (bool(r.success) and math.hypot(r.center_x0 - window_result.center_x0, r.center_y0 - window_result.center_y0) <= 8.0
                       and abs(r.crop_l0[2] - want_w) <= c * float(cs.ds) and abs(r.crop_l0[3] - want_h) <= c * float(cs.ds))
         print(f'  x{c}  success={r.success}  centre=({r.center_x0:.2f}, {r.center_y0:.2f})  crop={r.crop_l0[2]:.0f}x{r.crop_l0[3]:.0f}')
@@ -1028,8 +1115,8 @@ def check_stage3_box(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
 
 
 def check_stage3_cascade_list(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
-    """`cascade-list:nms-x4-seed-x2-sift-ncc-stop-magsac` (`LocalizerCascadeList`) against the single-pass arms it is made of. (a) `merged_candidates` is what
-    `RetrieverMergeBoxes.run_candidates` makes, for the three Merge recipes. (b) The run is pass 1's checks (`LocalizerSift` at x4 on the `nms` list, 100
+    """`cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop` (`LocalizerCascadeList`) against the single-pass arms it is made of. (a) `merged_candidates` is what
+    `RetrieverMergeBoxes.run_candidates` makes, for the three Merge recipes. (b) The run is pass 1's checks (`PointLocalizer` at x4 on the `nms` list, 100
     boxes) and, only when pass 1 found nothing, pass 2's (x2, the `seed` list): same candidates, centres and confidences; `rank` runs from 0 without a gap,
     `pass_rank` restarts at 1 in pass 2. (c) With pass 1 forced not to find (`min_confidence=2.0`) both passes' rows are there. (d) Every row has `list_pass`,
     `list_name`, `pass_rank`, `merge_s`, `pass_s` and the box columns; `merge_s` is above 0 and within `pass_s`; `pair_rows` carry the run's rank."""
@@ -1041,17 +1128,17 @@ def check_stage3_cascade_list(wsi, query_qc, cs: CandidateSet, args, device) -> 
         print(f'  [{"ok" if same else "FAIL"}] merged_candidates == run_candidates ({k}: {len(by_function)} boxes of {len(cs)} windows)')
         ok &= same
 
-    base: LocalizerCascadeListConfig = CASCADE_LIST_RECIPES['nms-x4-seed-x2-sift-ncc-stop-magsac']
+    base: LocalizerCascadeListConfig = CASCADE_LIST_RECIPES['nms-x4-seed-x2-sift-magsac-ncc-stop']
 
     def tuned(p: CascadePass) -> CascadePass:
-        return replace(p, localizer=replace(p.localizer, min_inliers=args.min_inliers, padding=args.padding))
+        return replace(p, localizer=replace(p.localizer, fitter=replace(p.localizer.fitter, min_inliers=args.min_inliers), padding=args.padding))
 
     def run(cfg: LocalizerCascadeListConfig) -> List[Any]:
         return list(LocalizerCascadeList(cfg, device).build(wsi).localize(query_qc, cs, cfg.topk))
 
     def single(p: CascadePass) -> List[Any]:
         boxes: CandidateSet = merged_candidates(cs, query_qc, p.merge)
-        return list(LocalizerSift(p.localizer, device).build(wsi).localize(query_qc, boxes, int(p.localizer.topk)))
+        return list(PointLocalizer(p.localizer, device).build(wsi).localize(query_qc, boxes, int(p.localizer.topk)))
 
     def alike(r: Any, e: Any) -> bool:
         both_nan: bool = math.isnan(r.confidence) and math.isnan(e.confidence)
@@ -1080,7 +1167,7 @@ def check_stage3_cascade_list(wsi, query_qc, cs: CandidateSet, args, device) -> 
     print(f'  [{"ok" if ranks_ok else "FAIL"}] rank runs from 0 without a gap')
     ok &= ok_1 and ok_2 and ranks_ok
 
-    forced: LocalizerCascadeListConfig = replace(cfg, first=replace(cfg.first, localizer=replace(cfg.first.localizer, min_confidence=2.0)))
+    forced: LocalizerCascadeListConfig = replace(cfg, first=replace(cfg.first, localizer=replace(cfg.first.localizer, confirmer=replace(cfg.first.localizer.confirmer, min_confidence=2.0))))
     both: List[Any] = run(forced)
     m1: int = sum(1 for r in both if r.list_pass == 1)
     exp_a: List[Any] = single(forced.first)
@@ -1110,8 +1197,8 @@ def check_stage3_check_cost(wsi, query_qc, cs: CandidateSet, args, device) -> bo
     call (plus 50 ms of slack)."""
     want: List[str] = ['check_s', 'read_px', 'match_px_q', 'match_px_c', 'coarsen',
                        'read_s', 'feat_s', 'match_s', 'fit_s', 'refine_s', 'conf_s']
-    recipe = replace(SIFT_RECIPES['default'], min_inliers=args.min_inliers, padding=args.padding, workers=1, coarsen=2)
-    localizer = LocalizerSift(recipe, device).build(wsi)
+    recipe = stage3_cfg('sift:ransac-ratio', args, workers=1, coarsen=2)
+    localizer = PointLocalizer(recipe, device).build(wsi)
     t0: float = time.perf_counter()
     results = localizer.localize(query_qc, cs, 3)
     wall: float = time.perf_counter() - t0
@@ -1136,7 +1223,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--stages', type=parse_stages, default=(1, 2, 3))
-    ap.add_argument('--only', choices=['matcher', 'stop', 'fit', 'ecc', 'rot', 'learned', 'fullscan'], default=None,
+    ap.add_argument('--only', choices=['matcher', 'stop', 'fit', 'ecc', 'rot', 'learned', 'fullscan', 'clock'], default=None,
                     help='run one slide-free check and stop: `matcher`, stage 3\'s ratio matcher against '
                          'OpenCV\'s on made-up descriptors; `stop`, its verification order and its answer '
                          'on made-up results; `fit`, its estimator x warp fits on made-up pairs; '
@@ -1189,7 +1276,8 @@ def main() -> int:
 
     if args.only is not None:
         only_checks: dict = {'matcher': matcher_checks, 'stop': stop_checks, 'fit': fit_checks, 'ecc': ecc_checks,
-                             'rot': rot_checks, 'learned': learned_checks, 'fullscan': fullscan_checks}
+                             'rot': rot_checks, 'learned': learned_checks, 'fullscan': fullscan_checks,
+                             'clock': clock_checks}
         passed: bool = only_checks[args.only]()
         print('PASS' if passed else 'FAIL')
         return 0 if passed else 1

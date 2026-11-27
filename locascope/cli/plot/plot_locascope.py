@@ -1238,7 +1238,7 @@ def main():
         print('\n'.join(df.columns))
         return
     df.to_csv(out / 'joined.csv', index=False)
-    print(real_summary(df, stages[2].cfg.confidence_type) if args.real
+    print(real_summary(df, stages[2].cfg.confirmer.kind) if args.real
           else summary(df, args.by or None))
 
     sel = df if args.select == 'all' else df.query(args.select)

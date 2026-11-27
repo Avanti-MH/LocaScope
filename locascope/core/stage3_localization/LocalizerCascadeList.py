@@ -3,8 +3,8 @@
 Stage 2 hands over ONE raw list of windows (`...SlidingWindow::fm_cls+mean@300`, no Merge behind it). `cascade-list` makes two lists of it, each
 with a Merge recipe (`RetrieverMergeBoxes.merged_candidates`, the one owner of the merge), and checks them one after the other:
 
-  pass 1  list A (e.g. `nms`)  -> the inner localizer a (e.g. `x4:sift:ncc-stop-magsac`); it ends at its first find
-  pass 2  list B (e.g. `seed`) -> the inner localizer b (e.g. `x2:sift:ncc-stop-magsac`); only for a photo pass 1 did not find
+  pass 1  list A (e.g. `nms`)  -> the inner localizer a (e.g. `x4:sift:magsac-ncc-stop`); it ends at its first find
+  pass 2  list B (e.g. `seed`) -> the inner localizer b (e.g. `x2:sift:magsac-ncc-stop`); only for a photo pass 1 did not find
 
 The result is one `LocalizationResultSet`: pass 1's checks first, pass 2's after, `rank` their place in that order (position is the rank).
 This module owns the order of the two passes and nothing else: the lists are `merged_candidates`', every check an inner localizer's, and
@@ -42,11 +42,11 @@ class CascadePass(IdentifiedConfig):
     merge:     RetrieverMergeBoxesConfig
     localizer: PointLocalizerConfig
 
-    BASELINE = {'merge': 'RetrieverMergeBoxesConfig', 'localizer': 'LocalizerSiftConfig'}
+    BASELINE = {'merge': 'RetrieverMergeBoxesConfig', 'localizer': 'PointLocalizerConfig'}
     VERSION = 0
 
     def __post_init__(self) -> None:
-        if not getattr(self.localizer, 'stop', False):
+        if not self.localizer.confirmer.stop:
             raise ValueError('a cascade-list pass needs a localizer that stops at its first find (stop=True)')
 
 
@@ -70,7 +70,7 @@ class LocalizerCascadeListConfig(IdentifiedConfig):
 
 
 def _pass(merge: str, stage3: str) -> CascadePass:
-    """A pass named by a Merge recipe and a stage 3 text (`x4:sift:ncc-stop-magsac`): both are looked up in their own tables, so a pass
+    """A pass named by a Merge recipe and a stage 3 text (`x4:sift:magsac-ncc-stop`): both are looked up in their own tables, so a pass
     IS that arm's Merge and that arm's stage 3 -- nothing is spelled twice."""
     from locascope.core import stage3_localization                                       # noqa: PLC0415
     return CascadePass(merge=MERGE_RECIPES[merge], localizer=stage3_localization.recipe(stage3)[2])
@@ -78,12 +78,12 @@ def _pass(merge: str, stage3: str) -> CascadePass:
 
 #: `--stage3 cascade-list:<name>`; named `<list A>-x<a>-<list B>-x<b>-<inner method>-<inner recipe>`
 CASCADE_LIST_RECIPES: Dict[str, LocalizerCascadeListConfig] = {
-    'nms-x4-seed-x2-sift-ncc-stop-magsac':  LocalizerCascadeListConfig(first=_pass('nms',  'x4:sift:ncc-stop-magsac'),
-                                                                      second=_pass('seed', 'x2:sift:ncc-stop-magsac'), topk=300),
-    'nms-x4-g1c4-x2-sift-ncc-stop-magsac':  LocalizerCascadeListConfig(first=_pass('nms',  'x4:sift:ncc-stop-magsac'),
-                                                                      second=_pass('g1c4', 'x2:sift:ncc-stop-magsac'), topk=300),
-    'seed-x4-seed-x2-sift-ncc-stop-magsac': LocalizerCascadeListConfig(first=_pass('seed', 'x4:sift:ncc-stop-magsac'),
-                                                                      second=_pass('seed', 'x2:sift:ncc-stop-magsac'), topk=300),
+    'nms-x4-seed-x2-sift-magsac-ncc-stop':  LocalizerCascadeListConfig(first=_pass('nms',  'x4:sift:magsac-ncc-stop'),
+                                                                      second=_pass('seed', 'x2:sift:magsac-ncc-stop'), topk=300),
+    'nms-x4-g1c4-x2-sift-magsac-ncc-stop':  LocalizerCascadeListConfig(first=_pass('nms',  'x4:sift:magsac-ncc-stop'),
+                                                                      second=_pass('g1c4', 'x2:sift:magsac-ncc-stop'), topk=300),
+    'seed-x4-seed-x2-sift-magsac-ncc-stop': LocalizerCascadeListConfig(first=_pass('seed', 'x4:sift:magsac-ncc-stop'),
+                                                                      second=_pass('seed', 'x2:sift:magsac-ncc-stop'), topk=300),
 }
 
 

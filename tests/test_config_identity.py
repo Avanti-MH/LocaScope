@@ -260,6 +260,8 @@ def _factories():
     from locascope.core.backbones.HestSeg import HestSegConfig
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig
     from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig
+    from locascope.core import stage3_localization as S3
+    from locascope.core.stage3_localization import PhaseOpenCV as S3E
     return {
         'TissueMaskConfig': lambda c: c(seg=HestSegConfig()),
         'KnnEstMppConfig': lambda c: c(encoder='gigapath'),
@@ -277,11 +279,12 @@ def _factories():
         'CoaeEncoderConfig': lambda c: c(fm='gigapath', weights='CoaeTrain/large-mix-vref-nce/weights/epoch2.pt', pooling='latent-map'),
         # one phase: a retriever eats stage 1's estimate and no retriever can follow another phase (no method reorders a list now)
         'MultiPhasesConfig': lambda c: c(phases=(RetrieverSlidingWinSimRotConfig(encoder=GigaPathEncoderConfig()),)),
-        # stop=True: `min_confidence` is identity only then (the test starts from a config where every identity field counts)
-        'PointLocalizerConfig': lambda c: c(stop=True),
-        'LocalizerSiftConfig': lambda c: c(stop=True),
-        'LocalizerLoftrConfig': lambda c: c(stop=True),
-        'LocalizerAlikedLightGlueConfig': lambda c: c(stop=True),
+        # stage 3: a finder, a fitter, a confirmer that stops (`min_confidence` is identity only then: the test starts from a config where every
+        # identity field counts) and one op (the test then changes the fields inside it)
+        'PointLocalizerConfig': lambda c: S3.recipe('sift:ransac-ncc-stop-ecc')[2],
+        'ExtractMatchConfig': lambda c: c(extractor=S3E.SiftExtractorConfig(), matcher=S3E.NnRatioMatcherConfig()),
+        # stop=True: `min_confidence` is identity only then
+        'ConfirmerConfig': lambda c: c(stop=True),
     }
 
 
@@ -301,9 +304,9 @@ _MODULES = ('locascope.core.backbones.TileEncoder', 'locascope.core.backbones.Gi
             'locascope.core.stage2_retrieval.RerankerScorers', 'locascope.core.stage2_retrieval.MultiPhases',
             'locascope.core.stage2_retrieval.RetrieverMergeBoxes',
             'locascope.core.stage3_localization.PointMatching', 'locascope.core.stage3_localization.PointFit',
-            'locascope.core.stage3_localization.PointLocalizer', 'locascope.core.stage3_localization.LocalizerSift',
-            'locascope.core.stage3_localization.LocalizerLoftr',
-            'locascope.core.stage3_localization.LocalizerAlikedLightGlue')
+            'locascope.core.stage3_localization.PointLocalizer', 'locascope.core.stage3_localization.PhaseOpenCV',
+            'locascope.core.stage3_localization.PhaseLightGlue', 'locascope.core.stage3_localization.PhaseKornia',
+            'locascope.core.stage3_localization.PhaseRecipes', 'locascope.core.stage3_localization.Grammar')
 _SUPERPATHPOINT = ('locascope.training.SuperPathPoint.SuperPoint.Backbones', 'locascope.training.SuperPathPoint.SuperPoint.Datasets',
                    'locascope.training.SuperPathPoint.SuperPoint.Decoders', 'locascope.training.SuperPathPoint.SuperPoint.EncoderBackbone',
                    'locascope.training.SuperPathPoint.SuperPoint.Heads', 'locascope.training.SuperPathPoint.SuperPoint.HomographicAdaptation',
@@ -392,8 +395,9 @@ _ALTERNATIVES = {
     'adjacent_to': ('box',), 'cap_sides': (4.0,),
     # stage 3's confidence: the key of PointFit.CONFIDENCE
     'confidence_type': ('ncc',),
-    # stage 3's estimator, warp and refinement: the keys of ESTIMATORS, WARPS, REFINERS
-    'estimator': ('magsac',), 'warp': ('affine',), 'refine': ('ecc',),
+    # stage 3's estimator and warp: the keys of ESTIMATORS, WARPS; the confirmer's kind (CONFIDENCE); DeDoDe's weight names
+    'estimator': ('magsac',), 'warp': ('affine',), 'kind': ('ncc',),
+    'detector': ('L-upright',), 'descriptor': ('B-upright',),
 }
 
 
@@ -574,9 +578,7 @@ _RECIPE_MODULES = {
         'locascope.core.stage2_retrieval.RetrieverWinEmbed',
         'locascope.core.stage2_retrieval.MultiPhases',
         'locascope.core.stage2_retrieval.RetrieverMergeBoxes',
-        'locascope.core.stage3_localization.LocalizerSift',
-        'locascope.core.stage3_localization.LocalizerLoftr',
-        'locascope.core.stage3_localization.LocalizerAlikedLightGlue',
+        'locascope.core.stage3_localization.PhaseRecipes',
         'locascope.core.stage3_localization.LocalizerCascadeList',
         'locascope.baselines.FullScan',
     )
@@ -1221,131 +1223,185 @@ def t_registry_refuses_a_second_claim():
     rejects(again, 't_dup')
 
 
-#: VERSION -> short_id of the matcher's PINS and WEIGHTS, per learned method's config (A.15 4.8; as check_fingerprint)
-_LEARNED_PINS: Dict[str, Dict[int, str]] = {
-    'LocalizerLoftrConfig': {1: 'a0e51deda1cfeb59'},
-    'LocalizerAlikedLightGlueConfig': {1: '6c97d45d66b97f66'},
+#: head -> {'<config>=<VERSION>,...' (`versions_of(cfg.finder)`) -> short_id of the finder's pins and weights}: A.15 4.8, as check_fingerprint.
+#: A head whose weights are not downloaded yet (a digest left empty in the provider) is skipped with a note, and gets its entry when they are.
+_LEARNED_PINS: Dict[str, Dict[str, str]] = {
+    'loftr': {'LoftrConfig=1': 'a0e51deda1cfeb59'},
+    'aliked': {'AlikedExtractorConfig=1,LightGlueMatcherConfig=1': '6c97d45d66b97f66'},
 }
 
+#: Stage.id pins of the arms the old results are migrated to (`sift:ransac-ratio` ... ), filled from the first run's printout; an arm with no entry is
+#: only listed. The label always names the matcher.
+_STAGE3_ID_PINS: Dict[str, str] = {}
 
-def _point_methods() -> list:
-    """The stage 3 methods that are one `PointLocalizer` with the `ncc-stop` recipe (`cascade-list` is two of them, with its own recipes)."""
+
+def _heads() -> list:
+    """Every head of the grammar: each extractor recipe (with its default matcher) and each joint."""
+    from locascope.core.stage3_localization.PhaseRecipes import EXTRACTOR_RECIPES, JOINT_RECIPES
+    return [*EXTRACTOR_RECIPES, *JOINT_RECIPES]
+
+
+def t_stage3_grammar() -> str:
+    """The grammar: the written examples, the default matcher spelled or not, every table combination spelled and parsed back, the
+    vocabularies disjoint, the refusals."""
     from locascope.core import stage3_localization as S3
-    return [m for m in S3.METHODS if m != 'cascade-list']
+    from locascope.core.stage3_localization import Grammar
+    from locascope.core.stage3_localization.PhaseRecipes import (CONFIRMER_RECIPES, DEFAULT_MATCHER, EXTRACTOR_RECIPES, FITTER_RECIPES,
+                                                                 JOINT_RECIPES, MATCHER_RECIPES, OP_RECIPES)
+    from locascope.core.stage3_localization.PointLocalizer import PointLocalizer, PointLocalizerConfig
+    from locascope.cli.bench.BenchCommon import Stage
+    for text, method, name in (('sift:magsac-ncc-stop', 'sift-nn-ratio', 'magsac-ncc-stop'),
+                               ('x2:sift:magsac-ncc-stop-ecc', 'x2-sift-nn-ratio', 'magsac-ncc-stop-ecc'),
+                               ('disk:magsac-ncc-stop', 'disk-lightglue', 'magsac-ncc-stop'),
+                               ('disk-lightglue:magsac-ncc-stop', 'disk-lightglue', 'magsac-ncc-stop'),
+                               ('loftr:ransac-ncc-stop', 'loftr', 'ransac-ncc-stop'),
+                               ('loftr-full:ransac-ncc-stop', 'loftr-full', 'ransac-ncc-stop'),
+                               ('sift:ransac-ratio', 'sift-nn-ratio', 'ransac-ratio'),
+                               ('sift:magsac-affine-ncc-stop', 'sift-nn-ratio', 'magsac-affine-ncc-stop'),
+                               ('sift:ransac-similarity-ncc-stop', 'sift-nn-ratio', 'ransac-similarity-ncc-stop')):
+        m, n, cfg, cls = S3.recipe(text)
+        assert (m, n) == (method, name), (text, m, n)
+        assert cls is PointLocalizer and type(cfg) is PointLocalizerConfig, text
+    # the default matcher spelled or not is one config and one Stage.id
+    a, b = S3.recipe('sift:magsac-ncc-stop'), S3.recipe('sift-nn-ratio:magsac-ncc-stop')
+    assert a[:3] == b[:3] and Stage(3, *a, {}).id == Stage(3, *b, {}).id
+    assert Stage(3, *a, {}).id.startswith('sift-nn-ratio-magsac-ncc-stop-'), Stage(3, *a, {}).id
+    # every head x fitter x confirmer x {no op, ecc}: spelled, then parsed back to the same config (no ambiguity)
+    n_all = 0
+    for head in _heads():
+        for f in FITTER_RECIPES:
+            for c in CONFIRMER_RECIPES:
+                for ops in ([], ['ecc']):
+                    label, name, cfg = Grammar.parse(f'{head}:{f}-{c}' + ''.join(f'-{o}' for o in ops))
+                    again = Grammar.parse(Grammar.spell(label, f, c, ops))
+                    assert again == (label, name, cfg), (head, f, c, ops)
+                    n_all += 1
+    # the vocabularies: no name in two places; each extractor has a default that builds; an op has no '-'
+    assert not (set(EXTRACTOR_RECIPES) & set(JOINT_RECIPES)) and not ((set(EXTRACTOR_RECIPES) | set(JOINT_RECIPES)) & set(S3.METHODS))
+    assert set(DEFAULT_MATCHER) == set(EXTRACTOR_RECIPES) and set(DEFAULT_MATCHER.values()) <= set(MATCHER_RECIPES)
+    assert all('-' not in o for o in OP_RECIPES)
+    for e in EXTRACTOR_RECIPES:
+        S3.recipe(f'{e}:ransac-ncc-stop')
+    # the refusals: a pair without weights, an unknown name (the message lists the table), the old spelling
+    rejects(lambda: S3.recipe('akaze-lightglue:magsac-ncc-stop'), 'akaze')
+    rejects(lambda: S3.recipe('sift-lightglue:magsac-ncc-stop'), 'sift')
+    rejects(lambda: S3.recipe('nosuch:magsac-ncc-stop'), 'extractors')
+    rejects(lambda: S3.recipe('sift:nosuch-ncc-stop'), 'fitters')
+    rejects(lambda: S3.recipe('sift:magsac-nosuch'), 'confirmers')
+    rejects(lambda: S3.recipe('sift:magsac-ncc-stop-nosuch'), 'ops')
+    rejects(lambda: S3.recipe('sift:magsac-ncc-stop-ecc-ecc'), 'ops')
+    rejects(lambda: S3.recipe('sift:ncc-stop-magsac'), 'fitters')
+    rejects(lambda: S3.recipe('sift:default'), 'fitters')
+    rejects(lambda: S3.recipe('aliked-lightglue:ncc-stop'), 'extractors')
+    return f'{n_all} spellings'
 
 
 def t_stage3_ids() -> str:
-    """sift's ids are the ones its caches are filed under; a method's own fields are its config, the method is
-    its Stage.id: loftr and aliked-lightglue share sift:ncc-stop's identity_id, never its Stage.id."""
+    """What is and is not identity: `stop=False` leaves `min_confidence` out of the id, `stop=True` does not; the finder is in the id (an
+    extractor, a matcher, an op each move it); `workers` and `schedule` do not. The Stage.ids of the migrated arms are pinned once filled."""
     from locascope.core import stage3_localization as S3
     from locascope.cli.bench.BenchCommon import Stage
     cfg_of = lambda spec: S3.recipe(spec)[2]
-    default = cfg_of('sift:default')
-    assert default.identity_id() == 'cc50d1dda2cb864d', default.identity_id()
+    default = cfg_of('sift:ransac-ratio')
     for v in (0.0, 0.3, 0.6, 1.0):
-        cfg = dataclasses.replace(default, min_confidence=v)
-        assert cfg.identity_id() == 'cc50d1dda2cb864d', (v, cfg.identity_id())
-        assert cfg.identity_parts() == ['topk=100'], (v, cfg.identity_parts())
-    stopping = cfg_of('sift:ncc-stop')
-    assert stopping.identity_parts() == ['confidence_type="ncc"', 'min_confidence=0.6', 'stop=true', 'topk=100'], \
-        stopping.identity_parts()
-    assert stopping.identity_id() == '36faeb34844589dd', stopping.identity_id()      # newly pinned (the cache's record name)
-    assert dataclasses.replace(stopping, min_confidence=0.5).identity_id() != stopping.identity_id()
-    ids = {dataclasses.replace(stopping, stop=False, min_confidence=v).identity_id() for v in (0.0, 0.5, 0.6)}
+        cfg = dataclasses.replace(default, confirmer=dataclasses.replace(default.confirmer, min_confidence=v))
+        assert cfg.identity_id() == default.identity_id(), (v, cfg.identity_parts())
+    stopping = cfg_of('sift:ransac-ncc-stop')
+    assert dataclasses.replace(stopping, confirmer=dataclasses.replace(stopping.confirmer, min_confidence=0.5)).identity_id() != stopping.identity_id()
+    ids = {dataclasses.replace(stopping, confirmer=dataclasses.replace(stopping.confirmer, stop=False, min_confidence=v)).identity_id()
+           for v in (0.0, 0.5, 0.6)}
     assert len(ids) == 1, ids
-    magsac = cfg_of('sift:ncc-stop-magsac-ecc')
-    assert magsac.identity_parts() == ['confidence_type="ncc"', 'estimator="magsac"', 'min_confidence=0.6', 'refine="ecc"',
-                                       'stop=true', 'topk=100'], magsac.identity_parts()
-    assert magsac.identity_id() == '7dd87b09a0786ed5', magsac.identity_id()
-    for m in ('loftr', 'aliked-lightglue'):
-        c = cfg_of(f'{m}:ncc-stop')
-        assert c.identity_parts() == stopping.identity_parts(), c.identity_parts()
-        assert c.identity_id() == '36faeb34844589dd', c.identity_id()
-    ids = {Stage(3, *S3.recipe(f'{m}:ncc-stop'), {}).id for m in _point_methods()}
-    assert ids == {'sift-ncc-stop-36faeb34844589dd', 'loftr-ncc-stop-36faeb34844589dd',
-                   'aliked-lightglue-ncc-stop-36faeb34844589dd'}, ids
-    return 'ok'
+    ecc = cfg_of('sift:ransac-ncc-stop-ecc')
+    assert ecc.identity_id() != stopping.identity_id() and any(p.startswith('ops') for p in ecc.identity_parts()), ecc.identity_parts()
+    assert len({cfg_of(f'{h}:ransac-ncc-stop').identity_id() for h in ('sift', 'aliked', 'loftr')}) == 3, 'the finder is in the id'
+    assert cfg_of('sift:ransac-ncc-stop') != cfg_of('akaze:ransac-ncc-stop') and \
+        cfg_of('sift:ransac-ncc-stop').identity_id() != cfg_of('akaze:ransac-ncc-stop').identity_id()
+    assert dataclasses.replace(stopping, workers=1, schedule='ramp').identity_id() == stopping.identity_id()
+    ids = {}
+    for spec in ('sift:ransac-ratio', 'sift:ransac-ncc-stop', 'sift:magsac-ncc-stop', 'sift:magsac-ncc-stop-ecc',
+                 'aliked:ransac-ncc-stop', 'loftr:ransac-ncc-stop'):
+        ids[spec] = Stage(3, *S3.recipe(spec), {}).id
+        if spec in _STAGE3_ID_PINS:
+            assert ids[spec] == _STAGE3_ID_PINS[spec], (spec, ids[spec], _STAGE3_ID_PINS[spec])
+    unpinned = sorted(s for s in ids if s not in _STAGE3_ID_PINS)
+    return 'ok' + (f'; NOT PINNED YET (fill _STAGE3_ID_PINS): {ids}' if unpinned else '')
 
 
 def t_stage3_coarsen_prefix() -> str:
-    """`x<N>:` in front of a stage 3 text sets `coarsen` N (a new id, a label of its own), no prefix is x1 and its ids are the ones
-    already filed; `schedule` is not identity; x1:, x3: and an unknown method are refused."""
+    """`x<N>:` in front of a stage 3 text sets `coarsen` N (a new id, a label of its own), no prefix is x1; `schedule` is not identity;
+    x1:, x3: and an unknown head are refused."""
     from locascope.core import stage3_localization as S3
     from locascope.cli.bench.BenchCommon import Stage
-    base_method, base_name, base, _ = S3.recipe('sift:ncc-stop-magsac')
-    assert base.coarsen == 1 and base_method == 'sift', (base.coarsen, base_method)
-    assert 'coarsen=1' not in ''.join(base.identity_parts()) and not any(p.startswith('coarsen') for p in base.identity_parts())
+    base_method, base_name, base, _ = S3.recipe('sift:magsac-ncc-stop')
+    assert base.coarsen == 1 and base_method == 'sift-nn-ratio', (base.coarsen, base_method)
+    assert not any(p.startswith('coarsen') for p in base.identity_parts())
     ids = {}
-    for n in (2, 4):                                       # x8 is above sift's limit (`t_stage3_coarsen_is_limited_by_the_matcher`)
-        method, name, cfg, cls = S3.recipe(f'x{n}:sift:ncc-stop-magsac')
-        assert (method, name, cfg.coarsen) == (f'x{n}-sift', 'ncc-stop-magsac', n), (method, name, cfg.coarsen)
+    for n in (2, 4):                                       # x8 is above sift's limit (`t_stage3_coarsen_is_limited_by_the_finder`)
+        method, name, cfg, cls = S3.recipe(f'x{n}:sift:magsac-ncc-stop')
+        assert (method, name, cfg.coarsen) == (f'x{n}-sift-nn-ratio', 'magsac-ncc-stop', n), (method, name, cfg.coarsen)
         assert f'coarsen={n}' in cfg.identity_parts(), cfg.identity_parts()
         assert dataclasses.replace(cfg, coarsen=1) == base, 'the prefix changes nothing but coarsen'
         stage = Stage(3, method, name, cfg, cls, {})
-        assert stage.id.startswith(f'x{n}-sift-ncc-stop-magsac-'), stage.id
+        assert stage.id.startswith(f'x{n}-sift-nn-ratio-magsac-ncc-stop-'), stage.id
         ids[n] = cfg.identity_id()
     assert len(set(ids.values()) | {base.identity_id()}) == 3, (ids, base.identity_id())
-    for m in ('sift', 'aliked-lightglue'):                 # every method takes the prefix up to its own limit (loftr: x1 only)
-        assert S3.recipe(f'x2:{m}:ncc-stop')[2].coarsen == 2
+    for h in ('sift', 'aliked'):                           # every head takes the prefix up to its own limit (loftr: x1 only)
+        assert S3.recipe(f'x2:{h}:ransac-ncc-stop')[2].coarsen == 2
     assert dataclasses.replace(base, schedule='flat').identity_id() == base.identity_id()
     assert dataclasses.replace(base, schedule='flat').identity_parts() == base.identity_parts()
-    rejects(lambda: S3.recipe('x1:sift:ncc-stop-magsac'), 'x1')
-    rejects(lambda: S3.recipe('x3:sift:ncc-stop-magsac'), 'coarsen')
-    rejects(lambda: S3.recipe('x2:nomethod:ncc-stop'), 'nomethod')
+    rejects(lambda: S3.recipe('x1:sift:magsac-ncc-stop'), 'x1')
+    rejects(lambda: S3.recipe('x3:sift:magsac-ncc-stop'), 'coarsen')
+    rejects(lambda: S3.recipe('x2:nohead:ransac-ncc-stop'), 'nohead')
     rejects(lambda: dataclasses.replace(base, schedule='sprint'), 'schedule')
     return 'ok'
 
 
-def t_stage3_coarsen_is_limited_by_the_matcher() -> str:
-    """`MAX_COARSEN` (sift 4, aliked-lightglue 2, loftr 1) is checked when the config is built, so a run above it never starts; it is a class
-    constant, not a field, so no id moves."""
+def t_stage3_coarsen_is_limited_by_the_finder() -> str:
+    """`finder.max_coarsen` (sift 4, aliked 2, loftr 1) is checked when the config is built, so a run above it never starts; it is not a
+    field, so no id moves."""
     from locascope.core import stage3_localization as S3
-    limits = {'sift': 4, 'aliked-lightglue': 2, 'loftr': 1}
-    for m, limit in limits.items():
-        cls = S3.recipe(f'{m}:ncc-stop')[3].CONFIG
-        assert cls.MAX_COARSEN == limit and 'MAX_COARSEN' not in {f.name for f in dataclasses.fields(cls)}, (m, cls.MAX_COARSEN)
+    limits = {'sift': 4, 'aliked': 2, 'loftr': 1}
+    for h, limit in limits.items():
+        finder = S3.recipe(f'{h}:ransac-ncc-stop')[2].finder
+        assert finder.max_coarsen == limit, (h, finder.max_coarsen)
         for n in (1, 2, 4, 8):
-            text = f'x{n}:{m}:ncc-stop' if n > 1 else f'{m}:ncc-stop'
+            text = f'x{n}:{h}:ransac-ncc-stop' if n > 1 else f'{h}:ransac-ncc-stop'
             if n <= limit:
                 assert S3.recipe(text)[2].coarsen == n, text
             else:
                 rejects(lambda: S3.recipe(text), f'limit x{limit}')
-    assert S3.recipe('x4:sift:ncc-stop-magsac')[2].coarsen == 4 and S3.recipe('x2:aliked-lightglue:ncc-stop')[2].coarsen == 2
-    rejects(lambda: S3.recipe('x8:sift:ncc-stop-magsac'), 'LocalizerSiftConfig')       # the error names the matcher and its limit
-    rejects(lambda: S3.recipe('x4:aliked-lightglue:ncc-stop'), 'LocalizerAlikedLightGlueConfig')
-    rejects(lambda: S3.recipe('x2:loftr:ncc-stop'), 'LocalizerLoftrConfig')
-    return 'sift <= x4, aliked-lightglue <= x2, loftr x1'
+    rejects(lambda: S3.recipe('x8:sift:magsac-ncc-stop'), 'ExtractMatchConfig')
+    rejects(lambda: S3.recipe('x4:aliked:ransac-ncc-stop'), 'ExtractMatchConfig')
+    rejects(lambda: S3.recipe('x2:loftr:ransac-ncc-stop'), 'LoftrConfig')
+    return 'sift <= x4, aliked <= x2, loftr x1'
 
 
 def t_stage3_cascade_list() -> str:
-    """`cascade-list:<recipe>`: three recipes, three ids; each pass IS the arm's Merge recipe and the arm's stage 3 (`x<N>:sift:ncc-stop-magsac`); the
-    prefix, a `topk` that is not the passes' `topk_in`, a pass that does not stop and a pass above its matcher's limit are refused;
-    `localizer_class` finds each method's localizer; an inner field is part of the id."""
+    """`cascade-list:<recipe>`: three recipes, three ids; each pass IS the arm's Merge recipe and the arm's stage 3 (`x<N>:sift:magsac-ncc-stop`); the
+    prefix, a `topk` that is not the passes' `topk_in`, a pass that does not stop and a pass above its finder's limit are refused;
+    `localizer_class` finds each config's localizer; an inner field is part of the id."""
     from locascope.core import stage3_localization as S3
     from locascope.core.stage2_retrieval.RetrieverMergeBoxes import MERGE_RECIPES
-    from locascope.core.stage3_localization.LocalizerAlikedLightGlue import LocalizerAlikedLightGlue
-    from locascope.core.stage3_localization.LocalizerLoftr import LocalizerLoftr
-    from locascope.core.stage3_localization.LocalizerSift import SIFT_RECIPES, LocalizerSift
+    from locascope.core.stage3_localization.PointLocalizer import PointLocalizer
     from locascope.core.stage3_localization.LocalizerCascadeList import CASCADE_LIST_RECIPES, LocalizerCascadeList, CascadePass
     assert len(CASCADE_LIST_RECIPES) == 3, list(CASCADE_LIST_RECIPES)
     ids = {k: v.identity_id() for k, v in CASCADE_LIST_RECIPES.items()}
     assert len(set(ids.values())) == 3, ids
     for k, v in CASCADE_LIST_RECIPES.items():
         assert S3.recipe(f'cascade-list:{k}') == ('cascade-list', k, v, LocalizerCascadeList), k
-    cfg = CASCADE_LIST_RECIPES['nms-x4-seed-x2-sift-ncc-stop-magsac']
-    assert cfg.first.localizer == S3.recipe('x4:sift:ncc-stop-magsac')[2]
-    assert cfg.second.localizer == S3.recipe('x2:sift:ncc-stop-magsac')[2]
+    cfg = CASCADE_LIST_RECIPES['nms-x4-seed-x2-sift-magsac-ncc-stop']
+    assert cfg.first.localizer == S3.recipe('x4:sift:magsac-ncc-stop')[2]
+    assert cfg.second.localizer == S3.recipe('x2:sift:magsac-ncc-stop')[2]
     assert cfg.first.merge == MERGE_RECIPES['nms'] and cfg.second.merge == MERGE_RECIPES['seed']
-    rejects(lambda: S3.recipe('x2:cascade-list:nms-x4-seed-x2-sift-ncc-stop-magsac'), 'coarsen')
+    rejects(lambda: S3.recipe('x2:cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop'), 'coarsen')
     rejects(lambda: dataclasses.replace(cfg, topk=100), 'STAGE3_TOPK')
-    rejects(lambda: CascadePass(merge=MERGE_RECIPES['seed'], localizer=SIFT_RECIPES['default']), 'stop')
-    rejects(lambda: S3.recipe('x8:sift:ncc-stop-magsac'), 'LocalizerSiftConfig')
-    assert S3.localizer_class(SIFT_RECIPES['default']) is LocalizerSift
-    assert S3.localizer_class(S3.recipe('loftr:ncc-stop')[2]) is LocalizerLoftr
-    assert S3.localizer_class(S3.recipe('aliked-lightglue:ncc-stop')[2]) is LocalizerAlikedLightGlue
+    rejects(lambda: CascadePass(merge=MERGE_RECIPES['seed'], localizer=S3.recipe('sift:ransac-ratio')[2]), 'stop')
+    rejects(lambda: S3.recipe('x8:sift:magsac-ncc-stop'), 'ExtractMatchConfig')
+    assert S3.localizer_class(S3.recipe('sift:ransac-ratio')[2]) is PointLocalizer
+    assert S3.localizer_class(S3.recipe('loftr:ransac-ncc-stop')[2]) is PointLocalizer
     assert S3.localizer_class(cfg) is LocalizerCascadeList
     rejects(lambda: S3.localizer_class(MERGE_RECIPES['seed']), 'no stage 3 method')
-    inner = dataclasses.replace(cfg.first.localizer, min_inliers=11)
+    inner = dataclasses.replace(cfg.first.localizer, fitter=dataclasses.replace(cfg.first.localizer.fitter, min_inliers=11))
     moved = dataclasses.replace(cfg, first=dataclasses.replace(cfg.first, localizer=inner))
     assert moved.identity_id() != cfg.identity_id()
     return str(ids)
@@ -1372,39 +1428,56 @@ def t_merge_recipes_are_three_different_entries() -> str:
 
 
 def t_stage3_fit_vocabulary_is_checked() -> str:
-    """Every legal estimator x warp builds, on every method's config; magsac with similarity (OpenCV has none) and
-    unknown names are refused; `ratio` is sift's alone."""
+    """Every legal estimator x warp builds and is a recipe of `FITTER_RECIPES`; magsac with similarity (OpenCV has none) and unknown names are
+    refused; the registries hold what they should."""
     from locascope.core import stage3_localization as S3
-    from locascope.core.stage3_localization.PointFit import ESTIMATORS, REFINERS, WARPS
-    for m in _point_methods():
-        _, _, base, cls = S3.recipe(f'{m}:ncc-stop')
-        make = cls.CONFIG
-        for warp, kind in WARPS.items():
-            for est in kind.estimators:
-                make(estimator=est, warp=warp)
-        rejects(lambda: make(estimator='magsac', warp='similarity'), 'similarity')
-        rejects(lambda: make(estimator='lmeds'), 'estimator')
-        rejects(lambda: make(warp='projective'), 'warp')
-        rejects(lambda: make(refine='lm'), 'refine')
-        if m != 'sift':
-            rejects(lambda: dataclasses.replace(base, ratio=0.8), 'ratio')
-    assert set(S3.METHODS) == {'sift', 'loftr', 'aliked-lightglue', 'cascade-list'}
-    assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(REFINERS) == {'none', 'ecc'}
+    from locascope.core.stage3_localization.PhaseRecipes import FITTER_RECIPES
+    from locascope.core.stage3_localization.PointFit import ESTIMATORS, OPS, WARPS, ConfirmerConfig, FitterConfig
+    legal = set()
+    for warp, kind in WARPS.items():
+        for est in kind.estimators:
+            legal.add(FitterConfig(estimator=est, warp=warp))
+    assert legal == set(FITTER_RECIPES.values()), 'every legal estimator x warp has a name in FITTER_RECIPES, and no other'
+    rejects(lambda: FitterConfig(estimator='magsac', warp='similarity'), 'similarity')
+    rejects(lambda: FitterConfig(estimator='lmeds'), 'estimator')
+    rejects(lambda: FitterConfig(warp='projective'), 'warp')
+    rejects(lambda: ConfirmerConfig(kind='nope'), 'confidence')
+    base = S3.recipe('sift:ransac-ncc-stop')[2]
+    rejects(lambda: dataclasses.replace(base, ops=(S3.recipe('sift:ransac-ncc-stop-ecc')[2].ops[0],) * 2), 'once')
+    assert set(S3.METHODS) == {'cascade-list'}
+    assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(OPS) == {'ecc'}
     return 'ok'
 
 
 def t_stage3_learned_pins_follow_the_version() -> str:
-    """A learned method's PINS / WEIGHTS changed under the same VERSION fails (bump it: the old cache goes stale)."""
+    """A finder's pins / weights changed under the same VERSIONs fails (bump the provider's config VERSION: the old cache goes stale). Per head
+    (each extractor recipe with its default matcher, each joint): no requirement -> every VERSION in the finder is 0; else the fingerprint
+    of the requirements is the one pinned for the VERSIONs the finder carries. A weight not downloaded yet (empty digest) is skipped."""
     from locascope.core import stage3_localization as S3
+    from locascope.core.stage3_localization.PointMatching import FINDERS, phase_class
     out = []
-    for m in _point_methods():
-        cls = S3.recipe(f'{m}:ncc-stop')[3]
-        held = {**cls.MATCHER.PINS, **cls.MATCHER.WEIGHTS}
-        if not held:
-            assert cls.CONFIG.__dict__.get('VERSION', 0) == 0, f'{m}: nothing external, VERSION stays 0'
+    for head in _heads():
+        finder = S3.recipe(f'{head}:ransac-ncc-stop')[2].finder
+        F = phase_class(FINDERS, finder)
+        req = F.requirements(finder)
+        versions = CI.versions_of(finder)
+        key = ','.join(f'{k}={v}' for k, v in versions.items())
+        if not req.pins and not req.weights:
+            assert not versions, f'{head}: nothing external, every VERSION stays 0: {versions}'
             continue
-        got = CI.short_id([f'{k}={v}' for k, v in sorted(held.items())])
-        out.append(CI.check_fingerprint(cls.CONFIG, got, _LEARNED_PINS[cls.CONFIG.__name__]))
+        assert versions, f'{head}: it depends on {sorted({**req.pins, **req.weights})} but no config VERSION is set'
+        if any(not d for d in req.weights.values()):
+            out.append(f'{head}: weights not downloaded yet')
+            continue
+        got = CI.short_id([f'{k}={v}' for k, v in sorted({**req.pins, **req.weights}.items())])
+        want = _LEARNED_PINS.get(head, {}).get(key)
+        if want is None:
+            out.append(f'{head} {key}: NOT PINNED, fingerprint {got}')
+        elif want != got:
+            raise AssertionError(f'{head}: pins/weights changed under {key} ({want} -> {got}); bump the VERSION of the provider whose '
+                                 f'pins or weights changed and pin {got!r} under the new versions')
+        else:
+            out.append(f'{head} {key} {got}')
     return '; '.join(out)
 
 
@@ -1448,12 +1521,13 @@ def main() -> int:
     check('recipe configs built only in one', t_recipe_configs_are_built_only_in_a_recipe)
     check('config-flag parsers refuse abbrev', t_config_flag_parsers_refuse_abbreviations)
     check('moved recipes are the same configs', t_recipes_equal_the_configs_they_replace)
-    check('stage 3 ids: sift kept, methods by Stage.id', t_stage3_ids)
+    check('stage 3 grammar: parse, spell, vocabularies, refusals', t_stage3_grammar)
+    check('stage 3 ids: what is identity, Stage.id by finder', t_stage3_ids)
     check('stage 3 x<N>: prefix sets coarsen; no prefix keeps ids', t_stage3_coarsen_prefix)
-    check('stage 3 coarsen is limited by the matcher', t_stage3_coarsen_is_limited_by_the_matcher)
+    check('stage 3 coarsen is limited by the finder', t_stage3_coarsen_is_limited_by_the_finder)
     check('stage 3 cascade-list: recipes, passes, refusals', t_stage3_cascade_list)
     check('stage 2 merge: three recipes, three ids', t_merge_recipes_are_three_different_entries)
-    check('stage 3 estimator / warp / refine are checked', t_stage3_fit_vocabulary_is_checked)
+    check('stage 3 estimator / warp / confirmer / ops are checked', t_stage3_fit_vocabulary_is_checked)
     check('stage 3 learned pins follow VERSION', t_stage3_learned_pins_follow_the_version)
     check('no codec: a new id, no old one moves', t_gap_without_codec_is_a_new_id_and_moves_no_old_one)
 

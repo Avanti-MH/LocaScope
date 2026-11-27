@@ -4,7 +4,7 @@ three stages, every stage's output and by-products kept as cache entries.
 
     python -m locascope.cli.bench.bench_locascope \\
         --datasets @legacy-val --n-wsi 10 \\
-        --stage1 knn:gigapath --stage2 slidewin:gigapath --stage3 sift:default \\
+        --stage1 knn:gigapath --stage2 slidewin:gigapath --stage3 sift:ransac-ratio \\
         --route both
 
 SHOTS: the first --n-wsi slides of each dataset a --datasets id draws from; per slide

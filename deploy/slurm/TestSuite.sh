@@ -16,6 +16,7 @@
 #  Any list of the repo's tests in ONE job. The registry is tests/suites.py (python tests/suites.py --list).
 #
 #    TESTS="rerank,config,stage2" sbatch deploy/slurm/TestSuite.sh
+#    LOCASCOPE_ROOT=<another checkout> TESTS=... sbatch -J Exp<Name> <that checkout>/deploy/slurm/TestSuite.sh   # run a copy, not the repo
 #    TESTS="rerank:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh     # name:sub1,sub2 = the old ONLY
 #    TESTS=all sbatch -t 04:00:00 deploy/slurm/TestSuite.sh                              # every suite; the estimate must fit -t
 #
@@ -35,7 +36,8 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+# LOCASCOPE_ROOT: the checkout the tests run (default the repo); sbatch copies this script, so the root cannot come from its own path
+cd "${LOCASCOPE_ROOT:-/work/u26130998/LocaScope}" || exit 2
 source deploy/slurm/_env.sh
 export PYTHONUNBUFFERED=1
 

@@ -280,7 +280,7 @@ def plan_tissuemask(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 def plan_stages(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """tests/test_locascope_stages.py. `run` = the --stages run (knob STAGES_RUN, 1,2,3); with FILTER_SWEEP=1 it is the
     four-way (overlap x filter) sweep at --stages 1,2 instead (that mode is what 200G+ of memory is for). The other subsets
-    are the `--only` checks (matcher stop fit ecc rot learned fullscan: stage 3's and the learned matchers'). Knobs: DATASET (@legacy-val),
+    are the `--only` checks (matcher stop fit ecc rot learned fullscan clock: stage 3's and the learned matchers'). Knobs: DATASET (@legacy-val),
     RUNG (1), PICK_SEED (0), SAMPLES (100), K (11), BATCH (4096), PADDING (2), MIN_INLIERS (10), CHECK_SIMS=1, PRECISION (fp16)."""
     torch_home: Dict[str, str] = {'TORCH_HOME': f'{WORK}/model_weights/torch'}    # learned matchers load weights from $TORCH_HOME/hub/checkpoints
     base: List[str] = [
@@ -422,7 +422,7 @@ SUITES: Dict[str, Suite] = {s.name: s for s in (
     Suite('ainn', 15, ('tile_encoder', 'resume', 'encoders'), ('tile_encoder', 'resume', 'encoders'), plan_ainn, 'locascope/core model code'),
     Suite('analyze', 1, ('test_analyze_locascope',), ('test_analyze_locascope',), single_plan(('tests/test_analyze_locascope.py',)), 'AnalyzeLocaScope'),
     Suite('config', 1, CONFIG_TESTS, CONFIG_TESTS, plan_config, 'config identity and arguments, phasetiles edge_px, slidewin window scores'),
-    Suite('stages', 12, ('run', 'matcher', 'stop', 'fit', 'ecc', 'rot', 'learned', 'fullscan'), ('run',), plan_stages, 'test_locascope_stages.py'),
+    Suite('stages', 12, ('run', 'matcher', 'stop', 'fit', 'ecc', 'rot', 'learned', 'fullscan', 'clock'), ('run',), plan_stages, 'test_locascope_stages.py'),
     Suite('patching', 30, ('grid', 'coords', 'containers'), ('grid', 'coords', 'containers'), plan_patching, 'PatchingLib'),
     Suite('readpath', 30, CAMERA_SECTIONS, (), plan_readpath, 'slide reader, camera, FoV supply (subsets: camera sections)'),
     Suite('store', 15, ('cache', 'store'), ('cache', 'store'), plan_store, 'the feature / map caches and stores'),

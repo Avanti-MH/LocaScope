@@ -1,10 +1,10 @@
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Any, Callable, ClassVar, Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
 
-
+from locascope.core.config.ConfigIdentity import IdentifiedConfig, parts_of, register   # noqa: E402
 from locascope.core.slides.ReadGeometry import ReadSpec                              # noqa: E402
 from locascope.core.slides.SlideReader import SlideReader                            # noqa: E402
 from locascope.core.stage3_localization.FitView import ecc_refine, grey_ncc, views  # noqa: E402
@@ -177,10 +177,6 @@ class RefinerType:
     refine: Callable[[FitFrame, np.ndarray, WarpType], RefineOutcome]
 
 
-def no_refine(frame: FitFrame, H: np.ndarray, warp: WarpType) -> RefineOutcome:
-    return RefineOutcome(H, False, None)
-
-
 def ecc_refine_fit(frame: FitFrame, H: np.ndarray, warp: WarpType) -> RefineOutcome:
     '''ECC from H on the `found` view; the refined H is kept only where its
     grey ncc is higher than H's (no threshold), else H stays.'''
@@ -201,7 +197,79 @@ def ecc_refine_fit(frame: FitFrame, H: np.ndarray, warp: WarpType) -> RefineOutc
     return RefineOutcome(H_ref, True, ncc1) if better else RefineOutcome(H, False, ncc0)
 
 
-REFINERS: Dict[str, RefinerType] = {
-    'none': RefinerType(no_refine),
+#: the ops a fit can be given after it is accepted, in the order a config lists them; no op is an empty tuple
+OPS: Dict[str, RefinerType] = {
     'ecc': RefinerType(ecc_refine_fit),
 }
+
+
+# ── the small configs: the fitter, the confirmer and the ops ──────────────────
+
+@register('fitter')
+@dataclass(frozen=True)
+class FitterConfig(IdentifiedConfig):
+    '''How the pairs are fitted: `estimator` x `warp` (`ESTIMATORS`, `WARPS`: ransac
+    or magsac; homography, affine or similarity -- not magsac with similarity,
+    OpenCV has none), `ransac_px` the reprojection threshold, `min_inliers` how
+    many inliers make a fit.'''
+    estimator: str = 'ransac'
+    warp: str = 'homography'
+    ransac_px: float = 5.0
+    min_inliers: int = 10
+
+    BASELINE = {'estimator': 'ransac', 'warp': 'homography', 'ransac_px': 5.0, 'min_inliers': 10}
+    VERSION = 0
+
+    def __post_init__(self) -> None:
+        if self.estimator not in ESTIMATORS:
+            raise ValueError(f'no estimator {self.estimator!r}; they are {", ".join(ESTIMATORS)}')
+        if self.warp not in WARPS:
+            raise ValueError(f'no warp {self.warp!r}; they are {", ".join(WARPS)}')
+        if self.estimator not in WARPS[self.warp].estimators:
+            legal: str = '; '.join(f'{w}: {", ".join(t.estimators)}' for w, t in WARPS.items())
+            raise ValueError(f'estimator {self.estimator!r} does not fit warp {self.warp!r}; the legal ones are {legal}')
+
+
+@register('confirmer')
+@dataclass(frozen=True)
+class ConfirmerConfig(IdentifiedConfig):
+    '''What says how sure a fit is and when the search ends. `kind` is what the
+    confidence is (`CONFIDENCE`): 'ratio', inliers over matches, or 'ncc', the
+    grey correlation of the fit on the slide. With `stop`, the candidates are
+    verified in rank order and the search ends at r*, the first rank that
+    succeeded with a confidence of at least `min_confidence`; without, all are
+    verified. `min_confidence` is identity only with `stop` (`identity_parts`):
+    without it, it changes no output, so it cannot split an id.'''
+    kind: str = 'ratio'
+    stop: bool = False
+    min_confidence: float = 0.0
+
+    BASELINE = {'kind': 'ratio', 'stop': False, 'min_confidence': 0.0}
+    VERSION = 0
+
+    def __post_init__(self) -> None:
+        if self.kind not in CONFIDENCE:
+            raise ValueError(f'no confidence type {self.kind!r}; they are {", ".join(CONFIDENCE)}')
+
+    def stops_at(self, success: bool, confidence: float) -> bool:
+        '''Whether a candidate with this outcome is r*: `stop` is on, it
+        succeeded and its confidence is at least `min_confidence` (a nan
+        confidence is never).'''
+        return self.stop and success and confidence >= self.min_confidence
+
+    def identity_parts(self) -> List[str]:
+        return parts_of(self, exclude=() if self.stop else ('min_confidence',))
+
+
+class OpConfig(IdentifiedConfig):
+    '''Base of an op's config: `KIND` is its key in `OPS`.'''
+    KIND: ClassVar[str]
+
+
+@register('op_ecc')
+@dataclass(frozen=True)
+class EccOpConfig(OpConfig):
+    '''`ecc`: OpenCV's ECC from the accepted fit, kept where the grey ncc rises (`ecc_refine_fit`). No fields.'''
+    KIND: ClassVar[str] = 'ecc'
+    BASELINE = {}
+    VERSION = 0

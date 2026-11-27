@@ -111,21 +111,21 @@ S3_DEFAULT: str = 'sift-default'
 S3_MAGSAC: str = 'sift-ncc-stop-magsac'
 #: The arms of RealTest (stage 3 sift:ncc-stop-magsac) whose finds are a list's `missed` group.
 MISSED_MAGSAC: Tuple[ArmRef, ...] = (
-    ArmRef(S1_UNI2, 'phasetiles-raw-localphase', S3_MAGSAC, '42f07b29df00'),
-    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-RN3-latent-map-move96-mean', S3_MAGSAC, '40d495fd5146'),
-    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-RN3-fm-latent4-head-mean', S3_MAGSAC, 'ec1f6c8fe322'),
-    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-RN3-head-mean', S3_MAGSAC, '54dabc833a42'),
-    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-xP2-latent-map-move96-mean', S3_MAGSAC, '6f3a384260fd'),
-    ArmRef(S1_UNI2, 'winembed-GigaCoAE-RN3-latent', S3_MAGSAC, '3a0fc3dae288'),
-    ArmRef(S1_LEVEL0, 'fullscan-8192px-ds4', S3_MAGSAC, '814e8a29f515'))
+    ArmRef(S1_UNI2, 'phasetiles-raw-localphase', S3_MAGSAC, '173c6171b8bc'),
+    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-RN3-latent-map-move96-mean', S3_MAGSAC, 'ab15e238c7ad'),
+    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-RN3-fm-latent4-head-mean', S3_MAGSAC, 'e29989277733'),
+    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-RN3-head-mean', S3_MAGSAC, '389cfb957cbd'),
+    ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-xP2-latent-map-move96-mean', S3_MAGSAC, '6a0c18b6f67c'),
+    ArmRef(S1_UNI2, 'winembed-GigaCoAE-RN3-latent', S3_MAGSAC, 'aa40af361e3a'),
+    ArmRef(S1_LEVEL0, 'fullscan-8192px-ds4', S3_MAGSAC, 'ebaa9648efe3'))
 #: Only the photos whose H footprint's CENTRE lies in a region box of RealTest's search (both groups; user 2026-11-24: 'inside' left the uni2 list
 #: 20 missed photos on its four slides).
 REAL_VAL_LISTS: Dict[str, ListRecipe] = {
     'uni2-slidewin-inregion_found50_missed50': ListRecipe(
-        found_arm=ArmRef(S1_UNI2, 'slidewin-uni2-cls-avg-mean', S3_MAGSAC, '39dcdca213db'), missed_arms=MISSED_MAGSAC,
+        found_arm=ArmRef(S1_UNI2, 'slidewin-uni2-cls-avg-mean', S3_MAGSAC, 'a2b654175b32'), missed_arms=MISSED_MAGSAC,
         slides=SLIDES, per_group=50, found=0.6, seed=0, region='centre'),
     'gigapath-winembed-inregion_found50_missed50': ListRecipe(
-        found_arm=ArmRef(S1_UNI2, 'winembed-gigapath-cls-avg', S3_DEFAULT, '1900ccbfcb01'), missed_arms=MISSED_MAGSAC,
+        found_arm=ArmRef(S1_UNI2, 'winembed-gigapath-cls-avg', S3_DEFAULT, '5f91eab7276b'), missed_arms=MISSED_MAGSAC,
         slides=SLIDES, per_group=50, found=0.6, seed=0, region='centre'),
 }
 

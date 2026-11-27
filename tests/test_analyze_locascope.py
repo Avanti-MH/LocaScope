@@ -342,7 +342,7 @@ def t_s1_d_a_test_set_finds_the_thresholds_its_val_set_wrote() -> str:
 
 def _ref(H: Optional[np.ndarray] = None, wh: Tuple[int, int] = (400, 300)) -> la.Reference:
     """A reference of a 400 x 300 photo at ds 2, kappa 0.5 (so 1 level-0 px = 0.5 level px = 1 photo px)."""
-    return la.Reference('S', 1, np.eye(3) if H is None else H, wh, 2.0, 0.5, 'sift:ncc-stop-magsac-ecc', 0.9)
+    return la.Reference('S', 1, np.eye(3) if H is None else H, wh, 2.0, 0.5, 'sift:magsac-ncc-stop-ecc', 0.9)
 
 
 def _shift(dx: float, dy: float) -> np.ndarray:

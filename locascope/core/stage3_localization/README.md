@@ -27,26 +27,54 @@ legacy 跟 baseline 最容易混——判準是「它曾不曾是跟 canonical �
 
 ### 方法一覽
 
-#### 檔案（一個做法一個模組；共用的三個、方法的三個）
+stage 3 的點方法只有**一個** localizer：`PointLocalizer`。它的設定 `PointLocalizerConfig` 由各 phase 的小 config 組成，每個 phase 一張 registry、
+一個小 config、一張 recipe 表；不同的「做法」是 phase 的提供者（一個類別、一個小 config、各表一列），不是子類別。整個 localizer 換掉的只有清單策略
+`cascade-list`（`METHODS` 只有它）。
+
+| phase | 責任 | registry | 提供者（檔） |
+|---|---|---|---|
+| finder = extractor + matcher | 找 query 與 crop 的點對 | `EXTRACTORS`、`MATCHERS`、`FINDERS`（`PointMatching.py`） | extractor：`sift`、`akaze`（`PhaseOpenCV.py`）；`aliked`、`superpoint`、`disk`、`doghardnet`（`PhaseLightGlue.py`）；`keynet-affnet-hardnet`、`dedode`（`PhaseKornia.py`）。matcher：`nn-ratio`（`PhaseOpenCV.py`）；`lightglue`；`adalam`、`smnn`、`steered-smnn`。joint（特徵與匹配一體）：`loftr`（`PhaseKornia.py`）；`dual-softmax` 待 DeDoDe repo clone 後加 |
+| fitter | 擬合 | `ESTIMATORS`、`WARPS`（`PointFit.py`） | `FitterConfig`：ransac／magsac × 單應／仿射／相似 |
+| confirmer | 信心與停止 | `CONFIDENCE`（`PointFit.py`） | `ConfirmerConfig`：`ratio`、`ncc`、`ncc-stop` |
+| ops | 接受的擬合之後做的事 | `OPS`（`PointFit.py`） | `EccOpConfig`：`ecc` |
 
 | 檔 | 責任 |
 |---|---|
-| `PointMatching.py` | 點對尋找器的契約 `PointMatcher`（`rotates`、`PINS`、`WEIGHTS`、`from_config`、`query_features`、`match`）與共用零件：`unrotate_points`、`check_installed`（建構時比對 `PINS`／`WEIGHTS`）、`QueryFeatureCache` |
-| `PointFit.py` | 擬合工具（不是基底類別；不載入 torch）：`is_invertible`、`FitFrame`、`CONFIDENCE`、`ESTIMATORS`、`WARPS`、`REFINERS` |
-| `PointLocalizer.py` | 「點對 → 擬合」這一族定位器的基底：`PointLocalizerConfig`（共用欄位）、`PointLocalizationResult`、`PointLocalizer`（流程只寫一次；子類別只宣告 `CONFIG` 與 `MATCHER`）、`verify_pairs`、`verify_in_rank_order` |
-| `LocalizerSift.py` | 方法 `sift`：`SiftMatcher`、`knn_ratio_matches`、`LocalizerSiftConfig`（多一個 `ratio`）、`SIFT_RECIPES`、`LocalizerSift` |
-| `LocalizerLoftr.py` | 方法 `loftr`：`LoftrMatcher`、`LocalizerLoftrConfig`、`LOFTR_RECIPES`、`LocalizerLoftr` |
-| `LocalizerAlikedLightGlue.py` | 方法 `aliked-lightglue`：`AlikedLightGlueMatcher`、`LocalizerAlikedLightGlueConfig`、`ALIKED_LIGHTGLUE_RECIPES`、`LocalizerAlikedLightGlue` |
-| `LocalizerCascadeList.py` | 方法 `cascade-list`（級聯確認；不是點方法，見下）：`CascadePass`、`LocalizerCascadeListConfig`、`CASCADE_LIST_RECIPES`、`CascadeListResult`、`LocalizerCascadeList` |
-| `StageInterface.py`、`FitView.py` | 共有介面（見下）；擬合結果的視圖與 ncc |
-| `__init__.py` | `METHODS`：`sift`、`loftr`、`aliked-lightglue`、`cascade-list`；`recipe(spec)`；`localizer_class(cfg)` |
+| `PointMatching.py` | finder 的契約與共用：`Features`、`Requirements`、`Extractor`、`PairMatcher`、`PairFinder`、`ExtractMatch`（extractor + matcher 的 finder；鎖、`torch.no_grad`、旋轉、計時由它一人擁有）、`PhaseClock`、`QueryFeatureCache`、`unrotate_points`、`check_installed`；基底 config `ExtractorConfig`、`MatcherConfig`、`FinderConfig`、`ExtractMatchConfig`；registry |
+| `PointFit.py` | 擬合、確認、op：`is_invertible`、`FitFrame`、`CONFIDENCE`、`ESTIMATORS`、`WARPS`、`OPS`；小 config `FitterConfig`、`ConfirmerConfig`、`EccOpConfig` |
+| `PhaseOpenCV.py`、`PhaseLightGlue.py`、`PhaseKornia.py` | 各套件的提供者與它們的小 config（套件在建構模型時才 import） |
+| `PhaseRecipes.py` | 文法的詞彙表：`EXTRACTOR_RECIPES`、`JOINT_RECIPES`、`MATCHER_RECIPES`、`FITTER_RECIPES`、`CONFIRMER_RECIPES`、`OP_RECIPES`、`DEFAULT_MATCHER` |
+| `Grammar.py` | arm 文法：`parse`、`spell` |
+| `PointLocalizer.py` | 唯一的 localizer：`PointLocalizerConfig`（finder、fitter、confirmer、ops 加搜尋外框）、`PointLocalizationResult`、`PointLocalizer`、`verify_pairs`、`verify_in_rank_order` |
+| `LocalizerCascadeList.py` | 清單策略 `cascade-list`（見下） |
+| `StageInterface.py`、`FitView.py` | 共有介面；擬合結果的視圖與 ncc |
+| `__init__.py` | `METHODS`（`cascade-list`）；`recipe(spec)`；`localizer_class(cfg)` |
+| `LocalizerSift.py`、`LocalizerLoftr.py`、`LocalizerAlikedLightGlue.py` | 已退役（只剩一行說明內容搬去哪）；刪檔待使用者同意 |
+
+#### arm 文法
+
+`--stage3 [x<N>:]<extractor>[-<matcher>]:<fitter>-<confirmer>[-<op>...]`；joint 佔 `<extractor>[-<matcher>]` 的位置。
+matcher 省略時用 `DEFAULT_MATCHER`（sift、akaze→`nn-ratio`；aliked、superpoint、disk、doghardnet→`lightglue`；keynet→`adalam`；
+dedode→`smnn`〔dual-softmax 加上後換〕；dedode-c4、dedode-g-c4→`steered-smnn`）。名字以各表的名字切，不盲切 `-`。沒有權重的組合
+（`akaze-lightglue`）在解析時 `ValueError`。label 一律寫出 matcher：`sift:magsac-ncc-stop` 與 `sift-nn-ratio:magsac-ncc-stop` 是同一個
+config、同一個 `Stage.id`（`sift-nn-ratio-magsac-ncc-stop-<hex>`）；joint 的 label 就是它的名字（`loftr`）。例：`sift:ransac-ratio`
+（舊 `sift:default`）、`x2:sift:magsac-ncc-stop-ecc`、`disk-lightglue:magsac-ncc-stop`、`loftr:ransac-ncc-stop`、`loftr-full:ransac-ncc-stop`。
+舊寫法（`sift:ncc-stop-magsac`）不留別名，只存在於一次性的遷移程式裡。外框（`padding` 2、`topk` 100、`coarsen` 1、`workers` 12、
+`flat`）只寫在 `Grammar.parse` 一處。
+
+#### 加一個提供者
+
+一個類別（`CONFIG` 指回自己的 config）、一個 `@register('<phase>_<kind>')` 的 frozen dataclass 小 config（`KIND`、literal `BASELINE`、`VERSION`；
+extractor 另有 `MAX_COARSEN`）、`PhaseRecipes.py` 該 phase 表的一列（每個欄位都寫出來）、`PointMatching.py` registry 的一列；extractor 還要
+`DEFAULT_MATCHER` 一列，matcher 的 `TAKES` 寫它接受的 extractor 與權重。不改 `PointLocalizer`、bench、pipeline。提供者的 `extract`／`match`
+不自己計時、不上鎖。
 
 #### `cascade-list` — 級聯確認：兩張候選名單、兩段檢查
 
 `--stage3 cascade-list:<recipe>`。stage 2 交來一張原始的窗名單（後面不接 Merge）；`cascade-list` 用兩個 Merge recipe 各合併一次
 （`RetrieverMergeBoxes.merged_candidates`，合併的唯一擁有者），第一段名單 A 交給內層 localizer a，有結果達到內層的停止條件就結束；
 沒找到才跑第二段名單 B 與內層 localizer b。回傳的 `LocalizationResultSet` 第一段在前、第二段在後，`rank` 是合起來的順序。
-recipe 名字 `<名單A>-x<a>-<名單B>-x<b>-<內層方法>-<內層 recipe>`，例 `nms-x4-seed-x2-sift-ncc-stop-magsac`；每段的解析度是內層設定的
+recipe 名字 `<名單A>-x<a>-<名單B>-x<b>-<內層 arm>`，例 `nms-x4-seed-x2-sift-magsac-ncc-stop`；每段的解析度是內層設定的
 `coarsen`，檢查的框數是內層的 `topk`（100）。`x<N>:cascade-list:...` 不接受（沒有自己的 coarsen）。`STAGE3_TOPK` 必須等於兩段
 `merge.topk_in` 的較大者（300），否則建構時報錯。每個 output 列多 `list_pass`、`list_name`、`pass_rank`、`merge_s`（該段做名單的秒數）、
 `pass_s`（該段整段秒數，含合併）與框的欄位；照片的 `t_s` 是兩段加合併的總和。`merge_s` 由 `timed_merge` 量，stage 2 的 `Merge` phase 用同一個
@@ -54,59 +82,48 @@ recipe 名字 `<名單A>-x<a>-<名單B>-x<b>-<內層方法>-<內層 recipe>`，�
 
 #### `PointLocalizer` — canonical
 
-stage 3 的方法在 `stage3_localization/__init__.py` 的 `METHODS` 註冊（`sift`、`loftr`、
-`aliked-lightglue`；規格 `--stage3 <method>:<recipe>`，例 `sift:default`、`loftr:ncc-stop`），
-`LocaScopePipeline`（`locascope/core/pipeline.py`）由此建出定位器。
-把 retrieval 給的 tile 級精度（誤差 ≤ 1 tile）用點對（SIFT／LoFTR／ALIKED+LightGlue）+ RANSAC homography
-細化到 sub-pixel。`StageInterface.py` 定義所有定位器共有的介面：`Localizer` protocol、
-`LocalizationResult`（一個驗證過的候選）、`LocalizationResultSet`（`.best` = confidence 最大者，
-平手取名次較前的）。
+`LocaScopePipeline`（`locascope/core/pipeline.py`）由 `stage3_localization.recipe` 建出定位器。把 retrieval 給的 tile 級精度（誤差 ≤ 1 tile）
+用點對 + 穩健擬合細化到 sub-pixel。`StageInterface.py` 定義所有定位器共有的介面：`Localizer` protocol、
+`LocalizationResult`（一個驗證過的候選）、`LocalizationResultSet`（`.best` = confidence 最大者，平手取名次較前的）。
 
-- **入口**：`LocalizerSift(SIFT_RECIPES['default'], device=None).build(wsi)`，或
-  `stage3_localization.recipe('<method>:<recipe>')`（回 `(method, recipe, config, localizer class)`）。
-  設定是 `PointLocalizerConfig`（共用欄位：`min_inliers=10, padding=2, ransac_px=5.0, topk, stop,
-  confidence_type, min_confidence, estimator, warp, refine, workers`）加各方法自己的欄位
-  （`LocalizerSiftConfig.ratio=0.75`）；`sift:default` 的 `topk=100, workers=8`，`workers` 不進 identity。
-  然後 `localize(query, CandidateSet, topk) → LocalizationResultSet`：驗證 stage 2 名次最前的 `topk`
-  個候選，query 的特徵只算一次，各候選的 crop／配對／擬合各用一條 thread。要單獨跑一個候選
-  （畫圖、`test_locascope_stages`）用 `localize_one(query, cs, rank=0) → PointLocalizationResult`。
-  用自己 `build` 建的 `SlideReader` 讀圖，不向 retriever 借。`device` 是 CUDA 時 sift 的配對在 GPU 上
-  做（`knn_ratio_matches`，在 `LocalizerSift.py`），否則用 OpenCV BFMatcher；配對結果相同。
+- **入口**：`PointLocalizer(stage3_localization.recipe('sift:ransac-ratio')[2], device=None).build(wsi)`（`recipe` 回
+  `(method, name, config, localizer class)`）。然後 `localize(query, CandidateSet, topk) → LocalizationResultSet`：驗證 stage 2 名次最前的 `topk`
+  個候選，query 的特徵只算一次，各候選的 crop／配對／擬合各用一條 thread。要單獨跑一個候選（畫圖、`test_locascope_stages`）用
+  `localize_one(query, cs, rank=0) → PointLocalizationResult`。用自己 `build` 建的 `SlideReader` 讀圖，不向 retriever 借。`workers`、`schedule`
+  不進 identity。`device` 是 CUDA 時 sift 的配對在 GPU 上做（`knn_ratio_matches`，在 `PhaseOpenCV.py`），否則用 OpenCV BFMatcher；配對結果相同。
 - **三步**（畫圖時可逐步跑，先 `prepare(query, cs, rank)`）：
   1. `read_wsi_crop(padding)` — 候選視窗 `±padding` tile，夾在它的 region 內，在候選集的
      level 上讀；`crop_origin_l0` 是這次讀圖真正的 level-0 整數起點
-  2. `detect_and_match()` — query 與 crop 的點對，由該方法的 matcher 找（sift：SIFT keypoint + BFMatcher(knn=2) + Lowe ratio；loftr、aliked-lightglue：各自的模型）
-  3. `estimate_homography()` — RANSAC H（query px → crop px）；crop 的像素 (u, v) 在 level-0
+  2. `detect_and_match()` — query 與 crop 的點對，由 `finder` 找
+  3. `estimate_homography()` — 擬合 H（query px → crop px）；crop 的像素 (u, v) 在 level-0
      的 `crop_origin_l0 + (u, v) * ds`，所以 query 的 (0, 0) 和中心經 H 後直接得到 level-0
      位置，保留小數。inlier 不足或 H 退化時 fallback 回候選視窗本身的位置。
 - **Output** `PointLocalizationResult`（`LocalizationResult` 的子類）：`x0/y0`、`center_x0/y0`（level-0，
-  float）、`confidence`（接受的擬合為 `inlier_count / match_count`，失敗為 0.0）、`H`、
+  float）、`confidence`（`confirmer.kind` 說的值；失敗為該類型的 `no_fit`）、`H`、
   `inlier_count`、`match_count`、`success`、`rank`、`candidate`、`ds`、`level`、`crop_l0`
   （crop 的 level-0 框）、`pairs`（每個配對：query 像素、crop 配對點的 level-0
-  位置、描述子距離、是否為 inlier）。擬合失敗時位置退回候選視窗本身、`confidence` 為 0，
-  呼叫端不必另外判斷成功與否。
+  位置、描述子距離、是否為 inlier）。擬合失敗時位置退回候選視窗本身，呼叫端不必另外判斷成功與否。
   中心點優先於左上角：query 繞自己中心旋轉，中心不受旋轉影響。
 - **2026-10-05 前的記帳**把 crop 原點記成 `int(region.x / ds) + x0`，截掉 region 原點的
   小數；openslide 以 bilinear 取樣，所以回報位置偏 `-frac(region.x / ds) * ds` 個 level-0
   像素（BRACS L1 約 1 µm、L2 約 4 µm）。現在直接記讀圖起點；新舊記帳在已知位置上的
   比對（舊的誤差等於 -frac，新的 < 0.025 level 像素）記在 `log/TODO.log`。
 
-### 學習式方法的 VERSION 規則（`loftr`、`aliked-lightglue`）
+### 有外部依賴的提供者的 VERSION 規則（aliked、superpoint、disk、doghardnet、keynet、dedode、lightglue、adalam、smnn、loftr ...）
 
-1. **誰帶**：方法的設定類別（`LocalizerLoftrConfig`、`LocalizerAlikedLightGlueConfig`）在自己的類別本體宣告
-   `VERSION`，從 1 起；record 的 `versions` 會寫 `{'LocalizerLoftrConfig': 1}`。sift 沒有外部模型，`VERSION = 0`
-   （不入 record，既有快取仍 hit）。
-2. **代表什麼**：該方法 matcher 的 `PINS`（套件版本或 git commit）與 `WEIGHTS`（權重檔路徑 → sha256），以及
-   matcher 程式本身。
-3. **何時 bump**：`PINS` 或 `WEIGHTS` 的字面值有任何改變（升級 kornia／lightglue、換權重檔、fine-tune 後的新權重
-   取代原權重），或 matcher 的前後處理改了輸出。修 bug 而輸出不變則不 bump。
-4. **效果**：`record_diff` 比對 `versions`，舊 VERSION 的快取條目變 `stale`，下次執行重算並覆寫同名檔
-   （id、`Stage.id` 不變）。
-5. **`PINS`／`WEIGHTS` 的角色**：建構時 `check_installed` 比對已安裝的套件與權重檔，不符就 `RuntimeError`。
-6. **守門**：`tests/test_config_identity.py` 的 `_LEARNED_PINS` 釘「VERSION → `short_id(PINS 與 WEIGHTS)`」；
-   改了 `PINS`／`WEIGHTS` 卻沒 bump，`TestConfig` 失敗並印出要釘的新值。
+1. **誰帶**：提供者的小 config 在自己的類別本體宣告 `VERSION`，從 1 起（`AlikedExtractorConfig`、`LightGlueMatcherConfig`、`LoftrConfig` ...）；
+   record 的 `versions` 寫 `{'AlikedExtractorConfig': 1, 'LightGlueMatcherConfig': 1}`。沒有外部依賴的提供者（sift、akaze、nn-ratio）`VERSION = 0`
+   （不入 record）。
+2. **代表什麼**：該提供者的 `Requirements`（`pins`：套件版本或 git commit；`weights`：權重檔路徑 → sha256），以及提供者程式本身。
+3. **何時 bump**：pins 或 weights 的字面值有任何改變（升級 kornia／lightglue、換權重檔、fine-tune 後的新權重取代原權重），或提供者的前後處理改了輸出。
+   修 bug 而輸出不變則不 bump。
+4. **效果**：`record_diff` 比對 `versions`，舊 VERSION 的快取條目變 `stale`。
+5. **pins／weights 的角色**：建構 localizer 時 `check_installed(F.requirements(cfg.finder), ...)` 比對已安裝的套件與權重檔，不符就 `RuntimeError`。
+   尚未下載的權重在提供者裡以空的 sha256 留位（`UNPINNED`），建構會被拒絕，直到下載、算 sha256 後填入。
+6. **守門**：`tests/test_config_identity.py` 的 `_LEARNED_PINS` 釘「head → finder 的 VERSIONs → `short_id(pins 與 weights)`」；
+   改了 pins／weights 卻沒 bump，`TestConfig` 失敗並印出要釘的新值。
 
-### 各 recipe 的實測比較（2026-11-20，`scratch/realtest/ExpStage3.sh` 的 recheck）
+### 各 recipe 的實測比較（2026-11-20，`scratch/realtest/ExpStage3.sh` 的 recheck；表內是當時的舊寫法，對照：`sift:default` = `sift:ransac-ratio`、`sift:ncc-stop` = `sift:ransac-ncc-stop`、`sift:ncc-stop-magsac` = `sift:magsac-ncc-stop`、`-ecc` 結尾同理、`loftr:ncc-stop` = `loftr:ransac-ncc-stop`、`aliked-lightglue:ncc-stop` = `aliked:ransac-ncc-stop`）
 
 量法：RealTest 的 stage 2 候選（快取）不變，只換 stage 3，對照舊方法 `sift:default` 的答案。找到 = ncc ≥ 0.6。
 分類（舊方法找到的照片）：新答案離舊答案中心 ≤ 32 level-0 px 為 **same**（不論新 ncc）；新答案找到但 > 32 px 為

@@ -4,7 +4,7 @@ no ground truth. The stage tables of every photo land in the cache, as the
 bench's do for synthetic FoVs (locascope/cli/bench/bench_locascope.py).
 
     python -m locascope.cli.locate_photo \\
-        --stage1 knn:gigapath --stage2 slidewin:gigapath --stage3 sift:default
+        --stage1 knn:gigapath --stage2 slidewin:gigapath --stage3 sift:ransac-ratio
 
     --slide-index N     only the Nth slide of ki67_with_photo (a Slurm array task)
     --slides NAME ...   only these
@@ -246,7 +246,7 @@ def main() -> int:
         allow_abbrev=False)
     ap.add_argument('--stage1', default='knn:gigapath', help='<method>:<recipe>')
     ap.add_argument('--stage2', default='slidewin:gigapath', help='<method>:<recipe>')
-    ap.add_argument('--stage3', default='sift:default', help='<method>:<recipe>')
+    ap.add_argument('--stage3', default='sift:ransac-ratio', help='[x<N>:]<extractor>[-<matcher>]:<fitter>-<confirmer>[-<op>...], or cascade-list:<recipe>')
     ap.set_defaults(route='stage1')     # a real photo has no placed level: no oracle
     add_mask_args(ap)
     ap.add_argument('--mask-cache-job', default='Masks',

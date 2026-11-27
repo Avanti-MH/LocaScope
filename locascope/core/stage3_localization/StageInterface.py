@@ -107,7 +107,7 @@ class LocalizationResultSet:
 
 class Localizer(Protocol):
     '''Stage 3 (spec.md in stage2_retrieval): the candidates -> a position.
-    Every stage 3 method (PointLocalizer's subclasses, or one that is not a point method) honours this and nothing
+    Every stage 3 method (the one PointLocalizer, or one that is not a point method) honours this and nothing
     else is assumed of it. `query` is the query image; a method that wants it
     cut does the cutting itself.'''
 

@@ -9,16 +9,18 @@ import numpy as np
 import torch
 
 
-from locascope.core.config.ConfigIdentity import IdentifiedConfig, parts_of          # noqa: E402
+from locascope.core.config.ConfigIdentity import IdentifiedConfig, register          # noqa: E402
 from locascope.core.tiles.PatchingLib import QueryPatchContainer                     # noqa: E402
 from locascope.core.slides.ReadGeometry import ReadSpec                              # noqa: E402
 from locascope.core.slides.SlideReader import SlideReader                            # noqa: E402
 from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet  # noqa: E402
-from locascope.core.stage3_localization.PointFit import (CONFIDENCE, ESTIMATORS, REFINERS, WARPS,  # noqa: E402
-                                                         ConfidenceType, FitFrame, RefineOutcome,
+from locascope.core.stage3_localization.PointFit import (CONFIDENCE, ESTIMATORS, OPS, WARPS,  # noqa: E402
+                                                         ConfidenceType, ConfirmerConfig, FitFrame,
+                                                         FitterConfig, OpConfig, RefineOutcome,
                                                          WarpType, is_invertible)
-from locascope.core.stage3_localization.PointMatching import (PointMatcher, QueryFeatureCache,  # noqa: E402
-                                                              _timed, check_installed)
+from locascope.core.stage3_localization.PointMatching import (FINDERS, FinderConfig, PairFinder,  # noqa: E402
+                                                              QueryFeatureCache, _timed,
+                                                              check_installed, phase_class)
 from locascope.core.stage3_localization.StageInterface import (LocalizationResult,  # noqa: E402
                                                 LocalizationResultSet)
 
@@ -52,10 +54,10 @@ def verify_pairs(cfg: 'PointLocalizerConfig', frame: FitFrame, src: np.ndarray, 
     H: Optional[np.ndarray] = None
     inliers: int = 0
     success: bool = False
-    warp: WarpType = WARPS[cfg.warp]
+    warp: WarpType = WARPS[cfg.fitter.warp]
     if n_matches >= warp.min_pairs:
         t_ransac: float = time.perf_counter()        # TEMPORARY (stage 3 timing split)
-        H, mask = warp.fit(src, dst, ESTIMATORS[cfg.estimator].flag, cfg.ransac_px)
+        H, mask = warp.fit(src, dst, ESTIMATORS[cfg.fitter.estimator].flag, cfg.fitter.ransac_px)
         if timing is not None:
             _timed(timing, 'ransac', t_ransac)       # TEMPORARY (stage 3 timing split)
         if H is not None:
@@ -65,7 +67,7 @@ def verify_pairs(cfg: 'PointLocalizerConfig', frame: FitFrame, src: np.ndarray, 
             keep = mask.reshape(-1).astype(bool)
             inliers = int(keep.sum())
             if is_invertible(H):
-                success = inliers >= cfg.min_inliers
+                success = inliers >= cfg.fitter.min_inliers
             else:
                 # findHomography returns a degenerate H when RANSAC's support
                 # is the bare 4-point minimal sample: 4 pairs give exactly the
@@ -77,13 +79,15 @@ def verify_pairs(cfg: 'PointLocalizerConfig', frame: FitFrame, src: np.ndarray, 
     ncc_known: Optional[float] = None
     if success:
         t_refine: float = time.perf_counter()        # TEMPORARY (stage 3 timing split)
-        out: RefineOutcome = REFINERS[cfg.refine].refine(frame, H, warp)
+        op: OpConfig
+        for op in cfg.ops:                           # in the order the config lists them; no op, no loop
+            out: RefineOutcome = OPS[type(op).KIND].refine(frame, H, warp)
+            H, refined, ncc_known = out.H, refined or out.refined, out.ncc
         if timing is not None:
             _timed(timing, 'refine', t_refine)       # TEMPORARY (stage 3 timing split)
-        H, refined, ncc_known = out.H, out.refined, out.ncc
     # The confidence of an accepted fit, as the config's type says; no fit,
     # the type's own value for none.
-    kind: ConfidenceType = CONFIDENCE[cfg.confidence_type]
+    kind: ConfidenceType = CONFIDENCE[cfg.confirmer.kind]
     t_conf: float = time.perf_counter()              # TEMPORARY (stage 3 timing split)
     confidence: float
     if not success:
@@ -106,7 +110,7 @@ class CheckRecord:
     as read (at the read level), `match_px_q` / `match_px_c` the pixels the
     matcher saw of the photo and of the crop, `coarsen` the factor, and the
     steps' seconds -- read the crop, the crop's features, the match, the robust
-    fit, the refinement, the confidence -- 0 where a step did not run. The
+    fit, the ops, the confidence -- 0 where a step did not run. The
     steps overlap `check_s` only partly: the rest is waiting and glue. With
     `workers` above 1 the checks of a photo overlap in time, so their `check_s`
     add up to more than the photo's `t_s`.'''
@@ -296,96 +300,61 @@ def verify_in_rank_order(n: int, workers: int,
 
 # ── config ────────────────────────────────────────────────────────────────────
 
+@register('localizer_point')
 @dataclass(frozen=True)
 class PointLocalizerConfig(IdentifiedConfig):
-    '''What stage 3 is: how many inliers make a fit, how far past the window
-    the crop reaches, RANSAC's reprojection threshold, and how many of stage
-    2's candidates are verified. `workers` is how many are verified at once --
-    it changes no result.
+    '''What stage 3 is: a finder (what finds the pairs), a fitter (how they are
+    fitted), a confirmer (how sure a fit is and when the search ends) and the ops
+    an accepted fit is given, inside a search frame -- how far past the window the
+    crop reaches, how many of stage 2's candidates are verified, at what
+    resolution. Each phase is a small config of its own (`PointMatching`,
+    `PointFit`) and has a recipe table (`PhaseRecipes`); `Grammar.parse` writes
+    them together from `<extractor>[-<matcher>]:<fitter>-<confirmer>[-<op>...]`.
 
     `topk` is how many of stage 2's candidates -- the first ones, by stage 2's
     rank -- a caller hands to `localize` when it has no other say (the bench
     and locate_photo do); `localize` itself localizes the `topk` it is given.
-
-    `confidence_type` is what `confidence` is (`CONFIDENCE`): 'ratio', inliers
-    over matches, or 'ncc', the grey correlation of the fit on the slide. With
-    `stop`, the candidates are verified in rank order and the search ends at
-    r*, the first rank that succeeded with a confidence of at least
-    `min_confidence`; without, all `topk` are verified. `min_confidence` is
-    identity only with `stop` (`identity_parts`): without it, it changes no
-    output, so it cannot split an id.
-
-    `estimator` x `warp` is how the pairs are fitted (`ESTIMATORS`, `WARPS`: ransac
-    or magsac; homography, affine or similarity -- not magsac with similarity,
-    OpenCV has none); `refine` is what is done to an accepted fit (`REFINERS`:
-    'none', or 'ecc', OpenCV's ECC from the fit, kept where the grey ncc
-    rises). The defaults are the original stage 3.
-
-    The method -- what finds the pairs (sift, loftr, aliked-lightglue) -- is
-    the subclass, not a field (`METHODS`); a field one method alone has
-    (sift's `ratio`) is on its subclass. Every method's config shares this
-    zero point, so two methods with the same fields have the same identity_id;
-    their `Stage.id` (`<method>-<recipe>-<hex>`) and their records' `versions`
-    tell them apart.
+    `workers` is how many are verified at once and `schedule` how the ranks are
+    handed out (`SCHEDULES`): neither changes a result.
 
     `coarsen` is the resolution the fit is made at: the candidate set's ds times
-    `coarsen` (the photo is not shrunk; `PointLocalizer.fit_scale`). `schedule`
-    is how the ranks are handed out (`SCHEDULES`); like `workers` it changes no
-    result.'''
-    min_inliers: int = 10
-    padding:     int = 2
-    ransac_px:   float = 5.0
-    topk:        int = 10
-    stop:            bool = False
-    confidence_type: str = 'ratio'
-    min_confidence:  float = 0.0
-    estimator:   str = 'ransac'
-    warp:        str = 'homography'
-    refine:      str = 'none'
-    coarsen:     int = 1
-    workers:     int = 8
-    schedule:    str = 'flat'    # flat beat ramp on found and on unfound photos (848901: 2.44 vs 2.57 s, 10.84 vs 12.85 s)
+    `coarsen` (the photo is not shrunk; `PointLocalizer.fit_scale`), at most the
+    finder's `max_coarsen`.'''
+    finder:    FinderConfig
+    fitter:    FitterConfig
+    confirmer: ConfirmerConfig
+    ops:       Tuple[OpConfig, ...] = ()
+    padding:   int = 2
+    topk:      int = 100
+    coarsen:   int = 1
+    workers:   int = 12
+    schedule:  str = 'flat'    # flat beat ramp on found and on unfound photos (848901: 2.44 vs 2.57 s, 10.84 vs 12.85 s)
 
-    BASELINE = {'min_inliers': 10, 'padding': 2,
-                'ransac_px': 5.0, 'topk': 10,
-                'stop': False, 'confidence_type': 'ratio', 'min_confidence': 0.0,
-                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none', 'coarsen': 1}
+    BASELINE = {'finder': 'ExtractMatchConfig', 'fitter': 'FitterConfig', 'confirmer': 'ConfirmerConfig', 'ops': (),
+                'padding': 2, 'topk': 100, 'coarsen': 1}
     NOT_IDENTITY = ('workers', 'schedule')
-    #: The crop, the fit and the confidence (ConfigIdentity rule 3); a method's own matcher is versioned by its subclass.
+    #: The crop, the fit and the confidence (ConfigIdentity rule 3); each phase's own code is versioned by its small config.
     VERSION = 0
-    #: The largest `coarsen` the method's matcher is run at (a subclass sets its own): the photo is not shrunk, so the scale gap
-    #: between photo and crop grows with it. Not a field, so not identity.
-    MAX_COARSEN: ClassVar[int] = 4
 
     def __post_init__(self) -> None:
-        if self.confidence_type not in CONFIDENCE:
-            raise ValueError(f'no confidence type {self.confidence_type!r}; '
-                             f'they are {", ".join(CONFIDENCE)}')
-        if self.estimator not in ESTIMATORS:
-            raise ValueError(f'no estimator {self.estimator!r}; they are {", ".join(ESTIMATORS)}')
-        if self.warp not in WARPS:
-            raise ValueError(f'no warp {self.warp!r}; they are {", ".join(WARPS)}')
-        if self.refine not in REFINERS:
-            raise ValueError(f'no refine {self.refine!r}; they are {", ".join(REFINERS)}')
         if self.coarsen not in COARSENS:
             raise ValueError(f'coarsen {self.coarsen!r} is not one of {", ".join(map(str, COARSENS))}')
-        if self.coarsen > type(self).MAX_COARSEN:
-            raise ValueError(f'{type(self).__name__}: coarsen {self.coarsen} is above this matcher\'s limit x{type(self).MAX_COARSEN} '
+        if self.coarsen > self.finder.max_coarsen:
+            raise ValueError(f'{type(self.finder).__name__}: coarsen {self.coarsen} is above this finder\'s limit x{self.finder.max_coarsen} '
                              f'(the photo is not shrunk, so the scale gap grows with it)')
         if self.schedule not in SCHEDULES:
             raise ValueError(f'no schedule {self.schedule!r}; they are {", ".join(SCHEDULES)}')
-        if self.estimator not in WARPS[self.warp].estimators:
-            legal: str = '; '.join(f'{w}: {", ".join(t.estimators)}' for w, t in WARPS.items())
-            raise ValueError(f'estimator {self.estimator!r} does not fit warp {self.warp!r}; the legal ones are {legal}')
+        kinds: List[str] = [type(op).KIND for op in self.ops]
+        if len(set(kinds)) != len(kinds):
+            raise ValueError(f'an op is listed once; got {kinds}')
+        kind: str
+        for kind in kinds:
+            if kind not in OPS:
+                raise ValueError(f'no op {kind!r}; they are {", ".join(OPS)}')
 
     def stops_at(self, success: bool, confidence: float) -> bool:
-        '''Whether a candidate with this outcome is r*: `stop` is on, it
-        succeeded and its confidence is at least `min_confidence` (a nan
-        confidence is never).'''
-        return self.stop and success and confidence >= self.min_confidence
-
-    def identity_parts(self) -> List[str]:
-        return parts_of(self, exclude=() if self.stop else ('min_confidence',))
+        '''Whether a candidate with this outcome is r* (the confirmer's rule).'''
+        return self.confirmer.stops_at(success, confidence)
 
 
 # ── Result dataclass ──────────────────────────────────────────────────────────
@@ -402,9 +371,9 @@ class PointLocalizationResult(LocalizationResult):
     centre is the rotation-invariant anchor -- the query is rotated about it --
     so prefer it when the orientation is unknown. On a failed fit both fall
     back to the candidate window's own position, and `confidence` is the
-    `confidence_type`'s `no_fit` (0.0 for 'ratio', nan for 'ncc').
+    `confirmer.kind`'s `no_fit` (0.0 for 'ratio', nan for 'ncc').
 
-    `confidence` is reported as the config's `confidence_type` says, of an
+    `confidence` is reported as the config's `confirmer.kind` says, of an
     accepted fit. 'ratio': `inlier_count / match_count`, the share of the
     matches the fit explains, which log/TODO.log (2026-08-08) measured to
     separate right from wrong where the absolute inlier count does not (that
@@ -469,12 +438,12 @@ class PointLocalizationResult(LocalizationResult):
 
 class PointLocalizer:
     '''
-    Stage 3, the point family: the method's matcher (its `MATCHER`) finds the
-    pairs, a robust fit (RANSAC by default), optionally refined, inside the
-    candidate windows of stage 2 (the config names the estimator, the warp
-    and the refinement).
+    Stage 3, the point family, ONE localizer: the config's finder finds the
+    pairs, a robust fit (the fitter) is made, optionally given ops, and
+    confirmed, inside the candidate windows of stage 2. What differs between
+    sift, aliked + lightglue, loftr ... is the config's phases, not a subclass.
 
-        loc = LocalizerSift(SIFT_RECIPES['default']).build(wsi)
+        loc = PointLocalizer(stage3_localization.recipe('sift:ransac-ratio')[2]).build(wsi)
         results = loc.localize(query, candidate_set, topk)   # one per verified rank
         result = loc.localize_one(query, candidate_set, rank=0)
 
@@ -487,10 +456,7 @@ class PointLocalizer:
                           its region, read on demand at the candidate set's
                           level; `crop_origin_l0` is the level-0 integer the
                           read started at
-      detect_and_match    the matcher's pairs of query and crop (SIFT: brute-force
-                          match, Lowe ratio, on the GPU when the stage was given
-                          a CUDA device, `knn_ratio_matches`; OpenCV's BFMatcher
-                          otherwise)
+      detect_and_match    the finder's pairs of query and crop (`PairFinder`)
       estimate_homography the fit's H (`verify_pairs`): query px -> crop px; a crop pixel (u, v)
                           is level-0 crop_origin_l0 + (u, v) * ds, so the
                           query's (0, 0) and centre go through H and land at
@@ -498,7 +464,7 @@ class PointLocalizer:
 
     `localize` verifies the first `topk` candidates: the query's features
     once, each candidate's crop, match and fit on its own thread, handed out in
-    rank order (with `cfg.stop`, up to r*). A fit with fewer than `min_inliers`
+    rank order (with `cfg.confirmer.stop`, up to r*). A fit with fewer than `min_inliers`
     inliers, or a degenerate H, falls back to the candidate window's own
     position. Intermediate state stays on self for the figures; each step
     builds the ones before it if not called yet.
@@ -512,36 +478,35 @@ class PointLocalizer:
     default, with the same candidate results.
     '''
 
-    #: the method's config class (a PointLocalizerConfig subclass) and its PointMatcher class
-    CONFIG: ClassVar[type]
-    MATCHER: ClassVar[type]
+    CONFIG: ClassVar[type] = PointLocalizerConfig
 
     def __init__(self, cfg: PointLocalizerConfig,
                  device: Optional[Union[str, torch.device]] = None,
-                 matcher: Optional[PointMatcher] = None):
+                 finder: Optional[PairFinder] = None):
         '''`device` is how the matching runs, not what the stage is (the same
         split as `workers`): a CUDA device matches on the GPU, anything else --
         None, a CPU -- with OpenCV, as before. The matches are the same.
-        `matcher` is the built `MATCHER` to share (the candidates' own
+        `finder` is the built finder to share (the candidates' own
         localizers take their parent's: a learned model is loaded once); None
         builds it (`check_installed`: pins and weights checked).'''
         if not isinstance(cfg, self.CONFIG):
-            raise TypeError(f'{type(self).__name__} takes a {self.CONFIG.__name__} (a recipe of its method or a '
-                            f'replace of one), got {type(cfg).__name__}')
-        self.cfg = cfg
+            raise TypeError(f'{type(self).__name__} takes a {self.CONFIG.__name__} (a recipe of stage3_localization '
+                            f'or a replace of one), got {type(cfg).__name__}')
+        self.cfg: PointLocalizerConfig = cfg
         self.device: Optional[torch.device] = (
             None if device is None else torch.device(device))
-        if matcher is None:
-            check_installed(self.MATCHER)
-            matcher = self.MATCHER.from_config(cfg, self.device)
-        self.matcher: PointMatcher = matcher
+        if finder is None:
+            F: type = phase_class(FINDERS, cfg.finder)
+            check_installed(F.requirements(cfg.finder), F.__name__)      # type: ignore[attr-defined]
+            finder = F.from_config(cfg.finder, self.device)              # type: ignore[attr-defined]
+        self.finder: PairFinder = finder
         self.reader: Optional[SlideReader] = None
         self.last_timing: Dict[str, float] = {}      # TEMPORARY (stage 3 timing split)
         self._reset(None, None, 0)
 
     @property
     def min_inliers(self) -> int:
-        return self.cfg.min_inliers
+        return self.cfg.fitter.min_inliers
 
     @property
     def padding(self) -> int:
@@ -563,9 +528,9 @@ class PointLocalizer:
         self.wsi_crop: Optional[np.ndarray] = None
         #: level-0 integer the crop's read started at: wsi_crop[0, 0]
         self.crop_origin_l0: Optional[Tuple[int, int]] = None
-        #: the photo's matcher features by rotation (shared by the candidates of one `localize`)
+        #: the photo's finder features by rotation (shared by the candidates of one `localize`)
         self.features: Optional[QueryFeatureCache] = None
-        #: the matcher's pairs: photo px, crop px, the matcher's cost
+        #: the finder's pairs: photo px, crop px, the matcher's cost
         self.src: Optional[np.ndarray] = None
         self.dst: Optional[np.ndarray] = None
         self.cost: Optional[np.ndarray] = None
@@ -587,8 +552,8 @@ class PointLocalizer:
         '''Stage 3 on stage 2's output: the first `topk` candidates, verified,
         in rank order (position is the rank). The query's keypoints are
         computed once and shared; each rank runs on a localizer of its own,
-        `workers` at a time. With `cfg.stop` the set ends at r*, the first rank
-        that succeeded with a confidence of at least `cfg.min_confidence`
+        `workers` at a time. With `cfg.confirmer.stop` the set ends at r*, the first rank
+        that succeeded with a confidence of at least `cfg.confirmer.min_confidence`
         (`verify_in_rank_order`); without it, or where there is no r*, it is
         all of them.'''
         n: int = min(int(topk), len(cs))
@@ -597,13 +562,13 @@ class PointLocalizer:
         t_wall: float = time.perf_counter()          # TEMPORARY (stage 3 timing split)
         self.prepare(query, cs, 0)
         cut: QueryPatchContainer = self.query
-        feats: QueryFeatureCache = QueryFeatureCache(self.matcher, cut.img)
+        feats: QueryFeatureCache = QueryFeatureCache(self.finder, cut.img)
         if not feats.rotates:
             feats.get(0)             # a matcher that does not turn the photo: its features once, up front
         kids: List['PointLocalizer'] = []            # TEMPORARY (stage 3 timing split)
 
         def one(rank: int, dropped: Callable[[], bool]) -> Optional[PointLocalizationResult]:
-            loc: PointLocalizer = type(self)(self.cfg, self.device, self.matcher).build(self.reader)
+            loc: PointLocalizer = type(self)(self.cfg, self.device, self.finder).build(self.reader)
             loc._reset(cut, cs, rank)
             loc.features = feats
             loc.dropped = dropped
@@ -614,7 +579,7 @@ class PointLocalizer:
             cv2.setNumThreads(1)    # process-wide; see the class docstring (THREADS)
         stops: Optional[Callable[[PointLocalizationResult], bool]] = (
             (lambda r: self.cfg.stops_at(r.success, r.confidence))
-            if self.cfg.stop else None)         # nan >= x is False: nan is never r*
+            if self.cfg.confirmer.stop else None)         # nan >= x is False: nan is never r*
         results: List[PointLocalizationResult] = verify_in_rank_order(
             n, self.cfg.workers, one, stops, SCHEDULES[self.cfg.schedule])
         # TEMPORARY (stage 3 timing split): the candidates' steps added up (the
@@ -716,9 +681,9 @@ class PointLocalizer:
         if self.wsi_crop is None:
             self.read_wsi_crop()
         if self.features is None:
-            self.features = QueryFeatureCache(self.matcher, self.query.img)
+            self.features = QueryFeatureCache(self.finder, self.query.img)
         qf: Any = self.features.get(self.candidate.rotation)
-        self.src, self.dst, self.cost = self.matcher.match(qf, self.wsi_crop, self.timing)
+        self.src, self.dst, self.cost = self.finder.match(qf, self.wsi_crop, self.timing)
         return self.src, self.dst, self.cost
 
     # ── Stage 3 ──────────────────────────────────────────────────────────────

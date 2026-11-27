@@ -40,7 +40,7 @@ PER_LEVEL="${PER_LEVEL:-50}"
 SEG="${SEG:-hest}"
 STAGE1="${STAGE1:-knn:gigapath}"
 STAGE2="${STAGE2:-slidewin:gigapath}"
-STAGE3="${STAGE3:-sift:default}"
+STAGE3="${STAGE3:-sift:ransac-ratio}"
 LIMIT="${LIMIT:-0}"
 STAGE_JOB="${STAGE_JOB:-BenchLocaScope}"   # whose cache is read
 TOL_PX="${TOL_PX:-16}"                     # located = the final answer within this many px of the truth (photo pixels)

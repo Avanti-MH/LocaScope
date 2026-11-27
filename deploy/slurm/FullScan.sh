@@ -33,7 +33,7 @@ export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers
 #
 # VARIABLES (a value left empty is the module's own):
 #   RECIPE         ds8 | ds4 | ds8-ov50 | ds4-ov50 (FULLSCAN_RECIPES; -ov50 = windows overlapping by half); default ds8
-#   STAGE3         the matcher, <method>:<recipe>, any stage 3 method (sift, aliked-lightglue, loftr); default sift:ncc-stop-magsac
+#   STAGE3         the matcher, <method>:<recipe>, any stage 3 arm (sift, aliked, loftr, ...); default sift:magsac-ncc-stop
 #   STAGE3_TOPK    windows stage 3 verifies (--stage3-topk; the module's is 1000, at least a slide's windows)
 #   SEG            the mask recipe (MASK_RECIPES); default hest
 #   LIMIT          first N photos of each slide (a smoke run); 0 = all
@@ -49,7 +49,7 @@ export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers
 # Bad nodes:     added by .claude/tools/submit.sh (sbatch --exclude=... otherwise)
 
 RECIPE="${RECIPE:-ds8}"
-STAGE3="${STAGE3:-sift:ncc-stop-magsac}"
+STAGE3="${STAGE3:-sift:magsac-ncc-stop}"
 STAGE3_TOPK="${STAGE3_TOPK:-}"
 SEG="${SEG:-hest}"
 LIMIT="${LIMIT:-0}"
