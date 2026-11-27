@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=CoaeRealCofig         # -> log/%x, result/%x/real_cofig.json
-#SBATCH --partition=dev
+#SBATCH --partition=8gpus
 #SBATCH --time=00:20:00
 #SBATCH --account=MST114560
 #SBATCH --nodes=1

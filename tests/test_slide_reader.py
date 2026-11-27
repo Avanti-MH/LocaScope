@@ -15,6 +15,7 @@ Run through `deploy/slurm/TestReadPath.sh`. Needs a slide; no GPU, no model.
            r*T + T/2). Blocks at an integer ds, one read per region
            otherwise; every tile must equal the reference's to the pixel. The decoy is the reference read one
            level px to the right: it must differ, or the region is blank glass.
+    workers  `workers_kind='threads'` against 'processes', for `read_points` and `read_grid`: the same items, order, batches and pixels; an unknown kind is refused.
     scale  `native_scale`: each level, asked 0.04% off, gives back itself and
            its own downsample, which `level_of` maps to the same level; neither
            or both of mpp / ds is refused.
@@ -217,6 +218,39 @@ def run_grid(slide, level, workers) -> list:
     return failures
 
 
+# ── workers: threads read what processes read ───────────────────────────────
+
+def run_workers(slide, level, workers) -> list:
+    """`workers_kind='threads'` gives `read_points` and `read_grid` exactly what 'processes' gives: the same items, order, batches and pixels."""
+    failures = []
+    ds = float(slide.level_downsamples[level])
+    rw, rh = int(7 * TILE * ds), int(5 * TILE * ds)
+    _, _, region = next(_region(slide, ds, rw, rh))
+    (grid,) = region_grids([region], ds=ds, level=level, tile_size=TILE, overlap=True)
+    points = [(region.x + int(i * TILE * ds), region.y + int(j * TILE * ds)) for j in range(5) for i in range(7)]
+    spec = ReadSpec(TILE, TILE)
+    batches = {}
+    for kind in ('processes', 'threads'):
+        batches[kind] = [(img.numpy(), idx.numpy()) for img, idx in
+                         SlideReader(slide, workers=workers).read_points(points, spec, ds, level=level, batch=8, workers_kind=kind)]
+    same = (len(batches['threads']) == len(batches['processes']) == 5
+            and all(np.array_equal(a[0], b[0]) and np.array_equal(a[1], b[1]) for a, b in zip(batches['threads'], batches['processes'])))
+    _expect(failures, same, f'read_points: {len(points)} points in {len(batches["threads"])} batches, threads == processes (pixels, index, order)')
+    blocks = {}
+    for kind in ('processes', 'threads'):
+        blocks[kind] = [(b.region, b.row0, b.main.numpy(), b.offset.numpy()) for b in
+                        SlideReader(slide, workers=workers).read_grid([region], [grid], ds, tile=TILE, block_rows=2, level=level, workers_kind=kind)]
+    same = (len(blocks['threads']) == len(blocks['processes']) > 1
+            and all(a[0] == b[0] and a[1] == b[1] and np.array_equal(a[2], b[2]) and np.array_equal(a[3], b[3]) for a, b in zip(blocks['threads'], blocks['processes'])))
+    _expect(failures, same, f'read_grid: {len(blocks["threads"])} blocks, threads == processes (pixels, order)')
+    try:
+        SlideReader(slide, workers=workers, workers_kind='fibres')
+        _expect(failures, False, 'a workers_kind that is not registered is refused')
+    except ValueError:
+        _expect(failures, True, 'a workers_kind that is not registered is refused')
+    return failures
+
+
 # ── scale ────────────────────────────────────────────────────────────────────
 
 def run_scale(slide) -> list:
@@ -243,7 +277,7 @@ def run_scale(slide) -> list:
     return failures
 
 
-SECTIONS = ('read', 'grid', 'scale')
+SECTIONS = ('read', 'grid', 'workers', 'scale')
 
 
 def main() -> int:
@@ -263,6 +297,7 @@ def main() -> int:
         print(f'\n[{name}]', flush=True)
         failures += (run_read(slide, level) if name == 'read' else
                      run_scale(slide) if name == 'scale'
+                     else run_workers(slide, level, args.workers) if name == 'workers'
                      else run_grid(slide, level, args.workers))
     slide.close()
     print(f'\n{"PASS" if not failures else f"{len(failures)} FAILED"}')

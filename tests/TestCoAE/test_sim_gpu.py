@@ -730,6 +730,58 @@ def t_k_frame() -> str:
     return 'frames: identity = crop; framing, lens, all within the limits; no half-pixel error; deterministic'
 
 
+# ── the shared implementation (core/query_sim/device.py): smoke only -- it runs, shapes, a step that is off, the twin ─────────────────
+
+def t_l_stages_smoke() -> str:
+    from locascope.core.query_sim import device as D                                  # noqa: PLC0415
+    from locascope.core.query_sim.config import FOV_STAGES, SimStages                 # noqa: PLC0415
+    g: torch.Generator = torch.Generator().manual_seed(7)
+    base: torch.Tensor = torch.randint(0, 256, (3, 40, 56, 3), generator=g, dtype=torch.uint8).to(DEV)
+    shots: List[Any] = [D.SensorShot(0.9, 0.05, -0.03, 0.04, 2, 2, 0.3, 1.0, 3.0, 0.0, 11 + i, 0.03, 0.0) for i in range(3)]
+    off: SimStages = SimStages(framing=False, stage_shift=False, saturation=False, brightness_contrast=False, colour_temp=False, lens=False,
+                               defocus=False, chromatic=False, vignette=False, resolution_loss=False, noise=False)
+    assert torch.equal(D.simulate(base, shots, off), base), 'every step off: the image as it was'
+    names: List[str] = ['saturation', 'brightness_contrast', 'colour_temp', 'lens', 'defocus', 'chromatic', 'vignette', 'noise']
+    for name in names:
+        one: torch.Tensor = D.simulate(base, shots, replace(off, **{name: True}))
+        assert one.shape == base.shape and one.dtype == torch.uint8, name
+        assert not torch.equal(one, base), f'{name} is on and changed nothing'
+        rest: SimStages = replace(FOV_STAGES, **{name: False})
+        assert D.simulate(base, shots, rest).shape == base.shape, name
+    assert D.simulate(base, shots, FOV_STAGES, sensor=(48, 32)).shape == (3, 32, 48, 3), 'the crop to the sensor'
+    return 'every step off = the base; each step alone changes it; shape and dtype'
+
+
+def t_m_develop_smoke() -> str:
+    from locascope.core.query_sim import device as D                                  # noqa: PLC0415
+    from locascope.core.query_sim.config import COAE_STAGES, FOV_STAGES, twin_of      # noqa: PLC0415
+    from locascope.core.query_sim.FovSupply import FOV_RECIPES                        # noqa: PLC0415
+    from locascope.core.query_sim.pipeline import _sample_params                      # noqa: PLC0415
+    cfg: Any = FOV_RECIPES['bench'].gap
+    sensor: Tuple[int, int] = (64, 48)
+    rng: random.Random = random.Random(3)
+    raws: List[np.ndarray] = [np.random.default_rng(i).integers(0, 256, (150, 150, 3), dtype=np.uint8) for i in range(3)]
+    params: List[Dict[str, Any]] = [_sample_params(cfg, rng, 1.0) for _ in raws]
+    photos, twins = D.develop(raws, params, cfg, sensor, FOV_STAGES, DEV)
+    assert len(photos) == len(twins) == 3
+    for p, t in zip(photos, twins):
+        assert p.shape == t.shape == (48, 64, 3) and p.dtype == t.dtype == np.uint8
+    again, _ = D.develop(raws, params, cfg, sensor, FOV_STAGES, DEV)
+    assert all(np.array_equal(a, b) for a, b in zip(photos, again)), 'the same call twice'
+    # the twin is the same call with the photometric stages off: the gap with `photometric` False gives it as the photo
+    plain, _ = D.develop(raws, params, replace(cfg, photometric=False), sensor, FOV_STAGES, DEV)
+    assert all(np.array_equal(a, b) for a, b in zip(plain, twins)), 'twin = the photo with the photometric stages off'
+    assert not all(np.array_equal(a, b) for a, b in zip(photos, twins)), 'the photo is developed'
+    # framing and stage shift off, photometric off: the centre crop of the read
+    flat: Any = replace(FOV_STAGES, framing=False, stage_shift=False)
+    crop, _ = D.develop(raws, params, replace(cfg, photometric=False), sensor, flat, DEV)
+    for raw, c in zip(raws, crop):
+        y0, x0 = (150 - 48) // 2, (150 - 64) // 2
+        assert np.array_equal(c, raw[y0:y0 + 48, x0:x0 + 64]), 'no framing, no shift, no photometric: the crop'
+    assert twin_of(COAE_STAGES).framing and not twin_of(COAE_STAGES).noise
+    return 'photos and twins: shape, dtype, deterministic; twin = photometric off; framing off = the crop'
+
+
 _TESTS: List[Callable[[], str]] = [t for n, t in sorted(globals().items()) if n.startswith('t_')]
 
 

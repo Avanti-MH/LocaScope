@@ -40,12 +40,15 @@ import math
 import os
 import random
 import sys
-from typing import Dict, Optional, Tuple
+from concurrent.futures import Executor
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from locascope.core.query_sim.config import DomainGapConfig                   # noqa: E402
-from locascope.core.query_sim.pipeline import read_reach, simulate_with_gt      # noqa: E402
+from locascope.core.query_sim.config import DomainGapConfig, SimStages                   # noqa: E402
+from locascope.core.query_sim.device import develop                           # noqa: E402
+from locascope.core.query_sim.pipeline import _sample_params, read_reach, simulate_pair, simulate_with_gt      # noqa: E402
 from locascope.core.slides.ReadGeometry import FovGeometry, ReadSpec           # noqa: E402
 from locascope.core.slides.SafeSlide import SafeSlide                        # noqa: E402
 from locascope.core.slides.SlideReader import SlideReader                      # noqa: E402
@@ -98,6 +101,13 @@ def photo_rng(*key) -> random.Random:
     ClassifyingRoutingHead's eval render (`Datasets.render_row`) both draw through it."""
     text = '|'.join(str(k) for k in key)
     return random.Random(int(hashlib.sha256(text.encode()).hexdigest()[:16], 16))
+
+
+@dataclass
+class Exposure:
+    """What a camera's CPU half of one exposure makes: the oversized read and the drawn parameters of the domain gap."""
+    raw: np.ndarray
+    params: dict
 
 
 class Render:
@@ -237,9 +247,7 @@ class Render:
 
         `stack='R'` reads the ds 1 field and degrades it to this ds
         (`SlideReader.read`)."""
-        spec = render_spec(self.cfg, self.sensor, rotation)
-        raw = self.reader.read(x, y, spec, self.ds, stack=stack,
-                               level=self.read_level)
+        raw = self._read(x, y, rotation, stack)
         if raw is None:
             return None, None
         # The centre crop to the sensor happens inside `pipeline._apply_params`,
@@ -250,6 +258,46 @@ class Render:
                                 rotation=rotation,
                                 output_wh=(self.output_w, self.output_h),
                                 mpp=self.mpp)
+
+    def capture_pair(self, x: int, y: int, rotation: Optional[float] = None,
+                     rng: Optional[random.Random] = None, stack: str = 'F'
+                     ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[dict]]:
+        """`capture_with_gt` and, from the SAME read and the same drawn parameters, the twin: the photo developed again with
+        the photometric stage off (`pipeline.simulate_pair`). `(None, None, None)` off the slide."""
+        raw: Optional[np.ndarray] = self._read(x, y, rotation, stack)
+        if raw is None:
+            return None, None, None
+        return simulate_pair(raw, cfg=self.cfg, rng=rng or self._py_rng, rotation=rotation,
+                             output_wh=(self.output_w, self.output_h), mpp=self.mpp)
+
+    def expose(self, x: int, y: int, rng: Optional[random.Random] = None, stack: str = 'F') -> Optional[Exposure]:
+        """The CPU half of an exposure on the device: the oversized read at (x, y) and the parameters of the domain gap drawn from `rng`
+        (as `capture_with_gt` draws them, without a `rotation` override), no pixel developed. None off the slide. Safe on any thread."""
+        raw: Optional[np.ndarray] = self._read(x, y, None, stack)
+        if raw is None:
+            return None
+        return Exposure(raw=raw, params=_sample_params(self.cfg, rng or self._py_rng, self.mpp))
+
+    def develop_many(self, exposures: Sequence[Exposure], stages: SimStages, device: Any) -> List[Tuple[np.ndarray, np.ndarray, dict]]:
+        """`(photo, twin, params)` of each exposure, developed on `device` as `stages` says (`device.develop`: one batch, no codec, no CPU
+        fallback); the twin is the same crop with the photometric stages off. The exposures may come from any objective of this camera."""
+        photos, twins = develop([e.raw for e in exposures], [e.params for e in exposures], self.cfg, self.sensor, stages, device)
+        return [(p, t, e.params) for p, t, e in zip(photos, twins, exposures)]
+
+    def capture_many(self, positions: Sequence[Tuple[int, int, Optional[random.Random], str]], stages: SimStages, device: Any,
+                     pool: Optional[Executor] = None) -> List[Tuple[np.ndarray, np.ndarray, dict]]:
+        """`(photo, twin, params)` for each `(x, y, rng, stack)`: the reads and the draws on `pool`'s threads (this thread without one),
+        then one development on `device` (`develop_many`). A position off the slide is an error."""
+        mapper: Callable[..., Any] = pool.map if pool is not None else map
+        got: List[Optional[Exposure]] = list(mapper(lambda a: self.expose(a[0], a[1], a[2], a[3]), positions))
+        if any(e is None for e in got):
+            raise RuntimeError('capture_many: a read runs off the slide')
+        return self.develop_many([e for e in got if e is not None], stages, device)
+
+    def _read(self, x: int, y: int, rotation: Optional[float], stack: str) -> Optional[np.ndarray]:
+        """The oversized read of the exposure at (x, y), None off the slide."""
+        spec = render_spec(self.cfg, self.sensor, rotation)
+        return self.reader.read(x, y, spec, self.ds, stack=stack, level=self.read_level)
 
     # ── Where did this output pixel come from? ───────────────────────────────
 

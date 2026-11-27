@@ -42,9 +42,13 @@ per tile was ~270 tiles/s, blocks over 7 workers ~1,060) and phase.
 '''
 from __future__ import annotations
 
+import copy
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import torch
@@ -257,13 +261,57 @@ def _identity(item):
 READ_TIMEOUT_S = 600
 
 
+# ── how the items of a map-style dataset (a block, a point) are read: one strategy each, chosen by the reader's `workers_kind` ──────────────────────────────
+
+def _by_processes(dataset, workers: int, batch: Optional[int], collate) -> Iterator[Any]:
+    """The items in order, read by DataLoader worker processes (forked from this one; what a tile or a block crosses through is /dev/shm). `batch` None: item by item."""
+    loader = torch.utils.data.DataLoader(
+        dataset, batch_size=batch, shuffle=False, num_workers=workers, collate_fn=collate,
+        pin_memory=False, drop_last=False, timeout=READ_TIMEOUT_S if workers > 0 else 0)
+    yield from loader
+
+
+def _by_threads(dataset, workers: int, batch: Optional[int], collate) -> Iterator[Any]:
+    """The same items in the same order and batches, read by `workers` threads of this process: no fork, nothing through /dev/shm. A thread works on a shallow copy of
+    the dataset, so it opens its own slide handle on first use (a handle is not shared between threads, as it is not between processes). At most `batch + 2 * workers`
+    items are read ahead."""
+    n: int = max(1, int(workers))
+    mine: threading.local = threading.local()
+    merge = collate if collate is not None else torch.utils.data.default_collate
+
+    def item(i: int) -> Any:
+        own = getattr(mine, 'dataset', None)
+        if own is None:
+            own = mine.dataset = copy.copy(dataset)
+        return own[i]
+
+    total: int = len(dataset)
+    window: int = (batch or 1) + 2 * n
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        pending: Deque[Any] = deque()
+        nxt: int = 0
+        while nxt < total and len(pending) < window:
+            pending.append(pool.submit(item, nxt))
+            nxt += 1
+        while pending:
+            got: List[Any] = [pending.popleft().result(timeout=READ_TIMEOUT_S) for _ in range(min(batch or 1, len(pending)))]
+            while nxt < total and len(pending) < window:
+                pending.append(pool.submit(item, nxt))
+                nxt += 1
+            yield got[0] if batch is None else merge(got)
+
+
+#: the strategies by `workers_kind`: 'processes' = DataLoader workers (the default); 'threads' = a thread pool of this process
+WORKER_KINDS: Dict[str, Callable[..., Iterator[Any]]] = {'processes': _by_processes, 'threads': _by_threads}
+
+
 class GridRead:
     """What `read_grid` returns: iterate it for the blocks, in order (region,
     then block of rows); `len` (blocks), `n_tiles` and `one_read_per_region`
     are known before reading."""
 
-    def __init__(self, blocks: _Blocks, workers: int):
-        self._blocks, self.workers = blocks, int(workers)
+    def __init__(self, blocks: _Blocks, workers: int, kind: str = 'processes'):
+        self._blocks, self.workers, self.kind = blocks, int(workers), kind
 
     def __len__(self) -> int:
         return len(self._blocks.plan)
@@ -284,11 +332,7 @@ class GridRead:
         return n
 
     def __iter__(self) -> Iterator[GridBlock]:
-        loader = torch.utils.data.DataLoader(
-            self._blocks, batch_size=None, num_workers=self.workers,
-            collate_fn=_identity, pin_memory=False,
-            timeout=READ_TIMEOUT_S if self.workers > 0 else 0)
-        for blocks in loader:
+        for blocks in WORKER_KINDS[self.kind](self._blocks, self.workers, None, _identity):
             yield from blocks
 
 
@@ -328,9 +372,11 @@ class SlideReader:
     VERSION = 0
 
     def __init__(self, slide: Union[SafeSlide, str, Path], *,
-                 resize: str = 'lanczos', workers: int = 0):
+                 resize: str = 'lanczos', workers: int = 0,
+                 workers_kind: str = 'processes'):
         if resize not in RESIZE:
             raise ValueError(f'resize must be one of {RESIZE}, got {resize!r}')
+        self.workers_kind = self._kind(workers_kind)
         if isinstance(slide, (str, Path)):
             slide = SafeSlide(str(slide))
         if not hasattr(slide, 'read_region_rgb'):
@@ -448,23 +494,28 @@ class SlideReader:
             out.append(img)
         return out
 
+    def _kind(self, workers_kind: Optional[str]) -> str:
+        """`workers_kind`, or the reader's own when None; ValueError for a kind `WORKER_KINDS` does not have."""
+        kind: str = workers_kind if workers_kind is not None else getattr(self, 'workers_kind', 'processes')
+        if kind not in WORKER_KINDS:
+            raise ValueError(f'workers_kind must be one of {sorted(WORKER_KINDS)}, got {kind!r}')
+        return kind
+
     def read_points(self, points: Sequence[Tuple[int, int]], spec: ReadSpec,
                     ds: float, *, level: Optional[int] = None,
-                    batch: int = 64) -> Iterator[Tuple[torch.Tensor, torch.Tensor]]:
+                    batch: int = 64, workers_kind: Optional[str] = None
+                    ) -> Iterator[Tuple[torch.Tensor, torch.Tensor]]:
         """`read(x, y, spec, ds, level=level)` at every level-0 point, on the
-        reader's workers, in batches: `(uint8 [B, H, W, 3], index [B])`. The
+        reader's workers (`workers_kind`: 'processes' or 'threads', see
+        `WORKER_KINDS`; None: the reader's own), in batches:
+        `(uint8 [B, H, W, 3], index [B])`, the same for both kinds. The
         index is each tile's position in `points` -- place results by it, not
         by arrival. For scattered positions; a region's whole lattice is
         `read_grid`, which reads a block of rows per call instead of a tile."""
         if self.path is None:
             raise ValueError('read_points needs a slide opened from a path '
                              '(each worker reopens it)')
-        loader = torch.utils.data.DataLoader(
-            _Points(self.path, points, spec, ds, level, self.resize),
-            batch_size=batch, shuffle=False, num_workers=self.workers,
-            pin_memory=False, drop_last=False,
-            timeout=READ_TIMEOUT_S if self.workers > 0 else 0)
-        yield from loader
+        yield from WORKER_KINDS[self._kind(workers_kind)](_Points(self.path, points, spec, ds, level, self.resize), self.workers, batch, None)
 
     def _read(self, p: ReadPlan) -> np.ndarray:
         """THE read: `read_region_rgb` (a scanner hole is the background colour,
@@ -476,9 +527,10 @@ class SlideReader:
 
     def read_grid(self, regions: Sequence, grids: Sequence, ds: float, *,
                   tile: int, offset: bool = True, block_rows: int = 8,
-                  level: Optional[int] = None) -> GridRead:
+                  level: Optional[int] = None,
+                  workers_kind: Optional[str] = None) -> GridRead:
         """Every tile of the regions' `PatchGrid`s (`PatchingLib.region_grids`), in
-        blocks. A grid tile is `tile` LEVEL px, so `ds` must be its level's
+        blocks, on the reader's workers (`workers_kind`, as in `read_points`). A grid tile is `tile` LEVEL px, so `ds` must be its level's
         own: a grid at a ds the pyramid does not have would need a resample
         per tile, which is what a block read exists to avoid. `offset=False`
         reads the main lattice only."""
@@ -495,4 +547,4 @@ class SlideReader:
             raise ValueError('read_grid needs a slide opened from a path '
                              '(each worker reopens it)')
         return GridRead(_Blocks(self.path, regions, grids, ds, lv, tile,
-                                block_rows, offset), self.workers)
+                                block_rows, offset), self.workers, self._kind(workers_kind))

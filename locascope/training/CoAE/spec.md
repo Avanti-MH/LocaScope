@@ -268,7 +268,7 @@ job script `deploy/slurm/CoAE/CoaeTrain.sh` 一個 arm 一個 job，以環境變
 | `train.py` | 主程式（DDP，一個 GPU 一個 process；`--print-arm`） |
 | `final.py` | 選定 checkpoint 的一次性檢查：`probe` 子命令（多算 `head`、`fm_head`，寫 `probe.json`） |
 
-stage 2 的接法：`core/stage2_retrieval/ArmSpec.py`（arm 文法與 `COAE_PARTS`）、`RetrieverCoae.py`。
+stage 2 的接法：`core/stage2_retrieval/ArmSpec.py`（arm 文法與 `COAE_PARTS`）、`core/backbones/CoaeEncoder.py`、`CoaeUsages.py`。
 
 job script（`deploy/slurm/CoAE/`）：`CoaeTrain.sh`（一個 arm 一個 job）、`CoaeAudit.sh`（訓練前審核）、`CoaeProbeCheck.sh`（對既有 checkpoint 重量探針）、`CoaeRealCofig.sh`、`TestCoae.sh`（單元測試 `tests/TestCoAE/test_coae.py`、`test_coae_slide.py`，加小訓練）。
 

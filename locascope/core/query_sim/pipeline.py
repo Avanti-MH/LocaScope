@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import random
+from dataclasses import replace
 from typing import Optional, Tuple
 
 import numpy as np
@@ -311,3 +312,28 @@ def simulate_with_gt(
         params['angle_jitter'] = float(rotation) - rot_int
     out = _apply_params(arr, cfg, params, output_wh=output_wh)
     return out, params
+
+
+def simulate_pair(
+    img,
+    cfg:      DomainGapConfig,
+    rng:      Optional[random.Random]   = None,
+    rotation:  Optional[float]           = None,
+    output_wh: Optional[Tuple[int, int]]  = None,
+    mpp:       Optional[float]           = None,
+) -> Tuple[np.ndarray, np.ndarray, dict]:
+    """`(augmented_img, twin, params)`: ONE read, ONE parameter draw, developed twice -- as `cfg` says, and with the photometric
+    stage off (the twin: the same framing, no colour, lens, vignette, noise or codec). The twin is what `simulate_with_gt`
+    gives under `replace(cfg, photometric=False)` with the same `rng`, without the second read."""
+    if not isinstance(cfg, DomainGapConfig):
+        raise TypeError(f'simulate_pair takes a DomainGapConfig, got {type(cfg).__name__}')
+    rng = rng or random
+    arr: np.ndarray = _as_rgb_uint8(img)
+    params: dict = _sample_params(cfg, rng, mpp)
+    if rotation is not None:
+        rot_int: int = int(round(float(rotation)))
+        params['rot_deg']      = rot_int
+        params['angle_jitter'] = float(rotation) - rot_int
+    out: np.ndarray = _apply_params(arr, cfg, params, output_wh=output_wh)
+    twin: np.ndarray = _apply_params(arr, replace(cfg, photometric=False), params, output_wh=output_wh)
+    return out, twin, params

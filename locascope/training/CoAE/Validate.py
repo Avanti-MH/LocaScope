@@ -6,7 +6,7 @@
          feature directly and anchors'-mean-removed (`<name>-m`); the decoder's Co-figure of the anchor and the twins against the
          anchor's own; the effective rank of the anchors' cls'. `probe_features`, `probe_scores` are its two halves. The targets' own
          features (`direct`, `cofig-direct*`) are computed from each view's pixels, no network.
-  real   the chosen checkpoint as stage 2's tile feature goes through RealTest (`core/stage2_retrieval/RetrieverCoae.py`); here are
+  real   the chosen checkpoint as stage 2's tile feature goes through RealTest (`core/backbones/CoaeEncoder.py`); here are
          its tile encoder (`CoaeTileEncoder`: `unit_feature` of the parts of `tile_parts`, a usage of `ArmSpec.COAE_PARTS`) and the
          checkpoint's reader (`coae_of_checkpoint`). NOT called by the training flow (real photos only validate).
   cofig  `real_cofig`: the predicted Co-figure against the one computed from the real photo itself (`field_maps` on the FM's
@@ -406,6 +406,15 @@ def probe_cell_names(probe: Probe) -> List[str]:
     return [probe.cells[c] for c, n in zip(ids.tolist(), counts.tolist()) if n >= 2]
 
 
+def effective_rank(cls: torch.Tensor) -> float:
+    """The effective rank of cls' vectors [N, d]: made unit, the mean taken off, exp of the entropy of the normalised singular values (`probe_measures`'
+    `rank`)."""
+    u: torch.Tensor = TF.normalize(cls.float(), dim=1)
+    sv: torch.Tensor = torch.linalg.svdvals(u - u.mean(0))
+    pr: torch.Tensor = sv / sv.sum().clamp(min=1e-12)
+    return float(torch.exp(-(pr * torch.log(pr.clamp(min=1e-12))).sum()))
+
+
 @torch.no_grad()
 def probe_measures(net: CoaeNet, probe: Probe, cfg: CoaeConfig, scale: ChannelScale, device: torch.device) -> Dict[str, Any]:
     """{'features': {name: {kind: {...}}} for every `probe_names` name and name + CENTRED,
@@ -441,10 +450,7 @@ def probe_measures(net: CoaeNet, probe: Probe, cfg: CoaeConfig, scale: ChannelSc
             maps[kd] = {part: v['cos'] for part, v in agreement(point[:, j].float(), target, valid, scale, cfg.cofig).items()}
         if kd.startswith('twin:'):
             map_direct[kd] = {part: v['cos'] for part, v in agreement(probe.maps[:, j].float().to(device), target, valid, scale, cfg.cofig).items()}
-    u: torch.Tensor = TF.normalize(parts['cls'][:, 0].float(), dim=1)
-    sv: torch.Tensor = torch.linalg.svdvals(u - u.mean(0))
-    pr: torch.Tensor = sv / sv.sum().clamp(min=1e-12)
-    rank: float = float(torch.exp(-(pr * torch.log(pr.clamp(min=1e-12))).sum()))
+    rank: float = effective_rank(parts['cls'][:, 0])
     return {'features': features, 'anchors': anchors, 'map': maps, 'map_direct': map_direct,
             'by_cell': {name: probe_cell_scores([parts[kd] for kd in names[name]], probe.cell, probe.kinds) for name in CELL_FEATURES},
             'cell_names': probe_cell_names(probe),

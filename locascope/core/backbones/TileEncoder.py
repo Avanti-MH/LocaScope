@@ -41,7 +41,7 @@ import sys
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 
 import numpy as np                                          # noqa: E402
@@ -514,6 +514,25 @@ class TransformConfig(IdentifiedConfig):
         return apply
 
 
+#: The tile every encoder's own transform is made for (stage 1 routes on it, the bench's arms read it).
+DEFAULT_TILE: int = 256
+
+#: The patch size (px) of the ViT encoders that may read a tile at its own size (`TileEncoderConfig.transform_for_tile`), by registered name.
+#: An encoder not listed here reads the default tile only.
+TILE_PATCH_PX: Dict[str, int] = {'uni2': 14, 'gigapath': 16}
+
+
+@dataclass(frozen=True)
+class CellGeometry:
+    """How an encoder's cells lie on a level (made from a config, never stored: not identity). What the ENCODER says of its cells; how a search
+    lays the query and the regions on them (query stride, edge, move) is the search's own."""
+    kind: str                     # which source makes the cells: a key of slidewin's `CELL_SOURCES` ('tiles' | 'block-map')
+    cell_px: int                  # px of one cell at the level
+    tile_cells: int               # a tile is tile_cells x tile_cells cells
+    sheets: Tuple[int, ...]       # px offsets (both axes) of the map's sheets: 'tiles' (0, tile / 2) with the offset lattice, else (0,); 'block-map' (0,)
+    norm: str                     # how a tile and a window are normalised: a key of slidewin's `UNIT_NORMS`
+
+
 @dataclass(frozen=True)
 class TileEncoderConfig(IdentifiedConfig):
     """Base for every encoder config. Implementations add their own fields.
@@ -614,9 +633,49 @@ class TileEncoderConfig(IdentifiedConfig):
         import dataclasses as _dc
         return _dc.replace(self, model=_dc.replace(self.model, **over))
 
+    def transform_for_tile(self, tile_size: int) -> TransformConfig:
+        """The transform this encoder reads a tile of `tile_size` px with. The default tile: its own, unchanged. Another size: the tile at its
+        own size, not resized, its side cut at the centre to a whole number of patches (uni2, patch 14: 1024 -> 1022; gigapath, patch 16: 1024).
+        The transform is part of the encoder's identity, so a feature store of one tile size is never read as another's."""
+        if int(tile_size) == DEFAULT_TILE:
+            return self.transform
+        name: str = self.arm_name
+        if name not in TILE_PATCH_PX:
+            raise ValueError(f'{name or type(self).__name__} reads {DEFAULT_TILE} px tiles only; the encoders that read a tile at its own size '
+                             f'are {", ".join(sorted(TILE_PATCH_PX))}')
+        patch: int = TILE_PATCH_PX[name]
+        crop: int = int(tile_size) // patch * patch
+        if crop < patch:
+            raise ValueError(f'a tile of {tile_size} px is smaller than one {patch} px patch')
+        import dataclasses as _dc
+        return _dc.replace(self.transform, scale_size=int(tile_size), crop_size=crop)
+
+    def for_tile(self, tile_size: int) -> 'TileEncoderConfig':
+        """This config reading tiles of `tile_size` px: its transform from `transform_for_tile`, and its batch cut by the tokens a tile now has
+        (`batch_size * (256 / tile_size)^2`, at least 1) so a big tile does not run the card out of memory. The default tile: this config itself."""
+        if int(tile_size) == DEFAULT_TILE:
+            return self
+        import dataclasses as _dc
+        batch: int = max(1, self.batch_size * DEFAULT_TILE * DEFAULT_TILE // (int(tile_size) * int(tile_size)))
+        return _dc.replace(self, transform=self.transform_for_tile(tile_size), batch_size=batch)
+
     def build(self, device: torch.device, **kw) -> 'TileEncoder':
         raise NotImplementedError(
             f'{type(self).__name__} must implement build()')
+
+    def cell_geometry(self, tile_size: int, overlap: bool) -> CellGeometry:
+        """How this encoder's cells lie on a level: one vector a lattice tile, so the cell is the tile, two sheets (the main lattice and the one
+        offset by half a tile) with `overlap`, normalised by the plain dot product (the features are unit)."""
+        return CellGeometry('tiles', int(tile_size), 1, (0, int(tile_size) // 2) if overlap else (0,), 'dot')
+
+    @property
+    def arm_name(self) -> str:
+        """The encoder's name in an arm and in a stage's label: the name it is registered as (a learned encoder says its own)."""
+        return str(getattr(self, 'REGISTERED_AS', ''))
+
+    def checkpoints(self) -> Tuple[str, ...]:
+        """The files whose content is the encoder's beyond `model` (none for an FM). They are part of the trunk's key (`Retriever.trunk_id`)."""
+        return ()
 
 
 # ── the encoder ───────────────────────────────────────────────────────────────
@@ -636,6 +695,10 @@ class TileEncoder(IdentifiedBuild):
     _VARIABLE = ('dtype', 'batch_size', 'transform')
 
     cfg: TileEncoderConfig
+
+    def check_tile(self, tile_size: int) -> None:
+        """Raise when this encoder cannot read tiles of `tile_size` px. An FM reads whatever its transform makes of a tile; a learned
+        encoder trained on one tile size says it here (`CoaeEncoder`)."""
 
     # ── the network, and how a batch runs through it ─────────────────────────
 

@@ -1132,42 +1132,35 @@ def t_n2_no_codec() -> str:
     return 'ood-soft\'s shot is reproducible; bench\'s shot is simulate_with_gt\'s own draw'
 
 
-# ── CoAE as stage 2's tile feature (the real validation: core/stage2_retrieval/RetrieverCoae.py) ───────────────────────────────
+# ── CoAE as stage 2's tile encoder (the real validation: core/backbones/CoaeEncoder.py, read by the sliding window) ──────────────
 
 def t_stage2_arm() -> str:
-    from locascope.core.backbones.TileEncoder import encoder_config                               # noqa: PLC0415
     from locascope.core.stage2_retrieval import retriever_class                                    # noqa: PLC0415
     from locascope.core.stage2_retrieval.ArmSpec import (COAE_PARTS, ENCODER_FAMILIES, ArmSyntaxError, coae_encoder,   # noqa: PLC0415
                                                          coae_encoder_name, coae_weights, family_of, parse_arm, phase_configs)
-    from locascope.core.stage2_retrieval.RetrieverCoae import RetrieverCoaeConfig                  # noqa: PLC0415
     from locascope.core.stage2_retrieval.Naming import arm_label, config_label                    # noqa: PLC0415
     text: str = 'GigaCoAE+RP3:SlidingWindow::cls_latent_avg+mean'
     spec: Any = parse_arm(text)
     assert spec.text() == text, spec.text()
     cfgs: List[Any] = phase_configs(spec)
-    assert len(cfgs) == 1 and type(cfgs[0]).__name__ == 'RetrieverCoaeConfig', cfgs
-    assert cfgs[0].weights == coae_weights('RP3', 'gigapath') == 'CoaeTrain/large-mix-vref/weights/epoch2.pt', cfgs[0].weights
-    assert cfgs[0].feature == 'cls_latent_avg' and cfgs[0].score == 'mean' and cfgs[0].raw_topk == 1000 and cfgs[0].overlap is True
-    assert cfgs[0].encoder.REGISTERED_AS == 'gigapath' and cfgs[0].encoder.pooling == 'cls'
+    assert len(cfgs) == 1 and type(cfgs[0]).__name__ == 'RetrieverSlidingWinSimRotConfig', cfgs
+    assert cfgs[0].encoder.weights == coae_weights('RP3', 'gigapath') == 'CoaeTrain/large-mix-vref/weights/epoch2.pt', cfgs[0].encoder.weights
+    assert cfgs[0].encoder.pooling == 'cls_latent_avg' and cfgs[0].score == 'mean' and cfgs[0].raw_topk == 1000 and cfgs[0].overlap is True
+    assert cfgs[0].encoder.fm == 'gigapath' and (cfgs[0].move_px, cfgs[0].query_stride, cfgs[0].edge_px) == (0, 0, 0)
     assert not hasattr(cfgs[0], 'centre'), 'no centre file: every cosine is the plain one'
-    # the hash does not change with the grammar: the config is the one the old grammar built, field by field
-    old: RetrieverCoaeConfig = RetrieverCoaeConfig(
-        encoder=encoder_config('gigapath', pooling='cls').with_model(dtype='fp16'), tile_size=256, overlap=True, raw_topk=1000,
-        min_sep_tiles=1.0, weights='CoaeTrain/large-mix-vref/weights/epoch2.pt', feature='cls_latent_avg', score='mean')
-    assert cfgs[0].identity_id() == old.identity_id(), 'the new grammar must make the old config'
     variants: Dict[str, str] = {'GigaCoAE+RN3:SlidingWindow::fm_head+mean': 'CoaeTrain/large-mix-vref-nce/weights/epoch2.pt',
                                 'GigaCoAE+RP3.pool512.epochs12:SlidingWindow::fm_head+mean': 'CoaeTrain/large-mix-vref-cap512-epochs12/weights/epoch11.pt',
                                 'GigaCoAE+RP2.sims-bench+ad-chroma4:SlidingWindow::head+mean':
                                     'CoaeTrain/large-mix-vref-sims-bench+ad-chroma4/weights/epoch2.pt'}
     for v_text, v_weights in variants.items():
         v_spec: Any = parse_arm(v_text)
-        assert v_spec.text() == v_text and phase_configs(v_spec)[0].weights == v_weights, (v_text, phase_configs(v_spec)[0].weights)
+        assert v_spec.text() == v_text and phase_configs(v_spec)[0].encoder.weights == v_weights, (v_text, phase_configs(v_spec)[0].encoder.weights)
     label_a: str = 'slidewin-GigaCoAE-RP3-cls-latent-avg-mean'
     assert config_label(cfgs[0]) == label_a == arm_label(spec), config_label(cfgs[0])
     assert arm_label(parse_arm('GigaCoAE+RN3:SlidingWindow::fm_head+mean')) == 'slidewin-GigaCoAE-RN3-fm-head-mean'
     geo: Any = phase_configs(parse_arm('GigaCoAE+RP3:SlidingWindow::cls_latent_avg+geomean'))[0]
     assert config_label(geo).endswith('-geomean') and geo.identity_id() != cfgs[0].identity_id()
-    assert retriever_class(cfgs[0]).__name__ == 'RetrieverCoae'
+    assert retriever_class(cfgs[0]).__name__ == 'RetrieverSlidingWinSimRot', 'a CoAE encoder is read by the sliding window'
     assert coae_encoder('gigapath') is None and coae_encoder('GigaCoAE+RP3') == ('gigapath', 'RP3')
     assert coae_encoder('GigaCoAE+RP2.sims-bench+ad-chroma4') == ('gigapath', 'RP2.sims-bench+ad-chroma4')
     assert _raises(lambda: coae_encoder('GigaCoAE')), 'a CoAE encoder names its arm'
@@ -1201,13 +1194,16 @@ def t_stage2_arm() -> str:
         except ArmSyntaxError:
             continue
         raise AssertionError(f'{bad!r} is not an arm of the grammar')
-    after: str = 'GigaCoAE+RP3:SlidingWindow::fm_head+mean::gigapath:Dual::cls_avg+dual'
-    assert parse_arm(after).text() == after
+    for good in ('GigaCoAE+RP3:SlidingWindow::fm_head+mean', 'GigaCoAE+RP3:WinEmbed::fm_head', 'gigapath:PhaseTiles::raw+localphase'):
+        assert parse_arm(good).text() == good, good                                                # the encoder's text round-trips
+    for after in ('GigaCoAE+RP3:SlidingWindow::fm_head+mean::gigapath:WinEmbed::cls_avg',         # a retriever cannot follow a part
+                  'GigaCoAE+RP3:SlidingWindow::fm_head+mean::gigapath:Dual::cls_avg+dual'):         # Dual is deleted
+        assert _raises(lambda: parse_arm(after)), f'{after!r} is not an arm'
     ids: List[str] = [phase_configs(parse_arm(f'GigaCoAE+RP3:SlidingWindow::{op}+mean'))[0].identity_id() for op in ('place', 'latent', 'fm_cls_latent')]
     assert len(set(ids)) == 3, ids
     assert len(COAE_PARTS) == 18 and COAE_PARTS['fm'] == ('cls_fm',) and 'latent_dev' in COAE_PARTS
     assert COAE_PARTS['latent4_head'] == ('latent4', 'head') and COAE_PARTS['fm_latent4_head'] == ('cls_fm', 'latent4', 'head')
-    return f'{config_label(cfgs[0])}; {len(COAE_PARTS)} usages; same id as the old grammar; three usages, three ids'
+    return f'{config_label(cfgs[0])}; {len(COAE_PARTS)} usages; three usages, three ids'
 
 
 class _FakeNet:

@@ -33,16 +33,17 @@ import csv
 import os
 import sys
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from itertools import islice
-from typing import Callable, Dict, Iterator, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
 from locascope.core.cache.Cache import Entry                                          # noqa: E402
 from locascope.core.config.ConfigArgs import add_config_args, config_from_args         # noqa: E402
 from locascope.core.config.ConfigIdentity import record                                # noqa: E402
+from locascope.core.slides.DsLadder import RungPlan                                    # noqa: E402
 from locascope.core.slides.ReadGeometry import levels_up_to                            # noqa: E402
 from locascope.core.slides.SlideReader import SlideReader                              # noqa: E402
 from locascope.core.tiles.TissueMask import TissueMask                                # noqa: E402
@@ -50,8 +51,35 @@ from locascope.core.tiles.TileSampler import (SAMPLER_RECIPES, InheritConfig,   
                          OverlapConfig, PlanSpec,
                          RichnessConfig, SamplerConfig, TileSampler)
 
-from locascope.core.query_sim.camera import Render, photo_rng                               # noqa: E402
-from locascope.core.query_sim.config import DomainGapConfig                                 # noqa: E402
+from locascope.core.query_sim.camera import Exposure, Render, photo_rng                     # noqa: E402
+from locascope.core.query_sim.config import FOV_STAGES, DomainGapConfig, SimStages          # noqa: E402
+
+
+# ── how a training stream develops the photos of a visit ─────────────────────────────────────────────────────────────────
+
+#: a developer: `(supply, metas, stages, device, pool, twin)` -> `(photo, twin or None, params)` for each meta, in order. `pool` runs the reads
+#: (and, for 'cpu', the whole development) on its threads; `twin` False leaves the twin out.
+Developer = Callable[..., List[Tuple[np.ndarray, Optional[np.ndarray], dict]]]
+
+
+def develop_cpu(supply: FovSupply, metas: Sequence[Any], stages: SimStages, device: Any, pool: Executor, twin: bool
+                ) -> List[Tuple[np.ndarray, Optional[np.ndarray], dict]]:
+    """The gap's own development on the CPU, codec included (`FovSupply.photo` / `photo_pair`); `stages` and `device` are not read."""
+    if twin:
+        return [(img, tw, params) for img, tw, params in pool.map(supply.photo_pair, metas)]
+    return [(img, None, params) for img, params in pool.map(supply.photo, metas)]
+
+
+def develop_device(supply: FovSupply, metas: Sequence[Any], stages: SimStages, device: Any, pool: Executor, twin: bool
+                   ) -> List[Tuple[np.ndarray, Optional[np.ndarray], dict]]:
+    """The reads and draws on `pool`'s threads, the development of all of them at once on `device` (`device.develop`): `stages` says which
+    steps, there is no codec, and no fallback to the CPU. The twin is made with the photo, so `twin` False only drops it."""
+    exposures: List[Exposure] = list(pool.map(supply.expose, metas))
+    made = supply.microscope.develop_many(exposures, stages, device)
+    return [(img, tw if twin else None, params) for img, tw, params in made]
+
+
+DEVELOPERS: Dict[str, Developer] = {'cpu': develop_cpu, 'device': develop_device}
 
 
 # ── the recipes -- one name, one corpus of FoVs, wherever it is asked for ─────
@@ -70,8 +98,15 @@ class FovRecipe:
     sampler: SamplerConfig
     rungs: Union[str, Tuple[float, ...]]
     max_ds: Optional[float]
+    #: how a TRAINING stream (`training/WinEmbed/Visits.py`) develops the photos: `developer` a key of `DEVELOPERS`, and with 'device' the
+    #: steps `stages` switches (`device.py`, no codec). The benchmarks and every photo cache take their photos from `FovSupply.photo`
+    #: (the CPU, the gap's own codec), whatever these say.
+    stages: SimStages = FOV_STAGES
+    developer: str = 'device'
 
     def __post_init__(self):
+        if self.developer not in DEVELOPERS:
+            raise ValueError(f'developer {self.developer!r}: one of {sorted(DEVELOPERS)}')
         if isinstance(self.rungs, str) and self.rungs != 'native':
             raise ValueError(f"rungs is 'native' or a tuple of ds, got "
                              f"{self.rungs!r}")
@@ -144,7 +179,8 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
             inherit=InheritConfig(stack_kind='F', share=0.0, source_rung=None,
                                   on_incomplete='drop'),
             candidates='lattice', max_tries_per_tile=5, reserve_in_region=True),
-        rungs='native', max_ds=16.0),
+        rungs='native', max_ds=16.0,
+        stages=FOV_STAGES, developer='device'),
     # `bench` with the gap of the real microscope photos of ki67_with_photo as `locascope/cli/diagnostics/diag_domain_gap.py`
     # measured it (2026-10-26, 212 photos of 16 slides, against the scan's own crop of the same tissue): the background
     # 0.25 darker (p10..p90 0.21..0.35), the vignette nearly absent (corner / centre 0.98), as sharp as the scan (0.99), the
@@ -186,7 +222,8 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
             inherit=InheritConfig(stack_kind='F', share=0.0, source_rung=None,
                                   on_incomplete='drop'),
             candidates='lattice', max_tries_per_tile=5, reserve_in_region=True),
-        rungs='native', max_ds=16.0),
+        rungs='native', max_ds=16.0,
+        stages=FOV_STAGES, developer='device'),
     'plain': FovRecipe(
         sensor=(1440, 1024),
         gap=DomainGapConfig(
@@ -200,7 +237,8 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
             chromatic_shift=2, noise_sigma=3.0, jpeg_quality=85, jpeg=True,
             photometric=True, geometric=True),
         sampler=SAMPLER_RECIPES['lattice'],
-        rungs='native', max_ds=None),
+        rungs='native', max_ds=None,
+        stages=FOV_STAGES, developer='device'),
     'routing-query': FovRecipe(
         sensor=(256, 256),
         gap=DomainGapConfig(
@@ -214,7 +252,8 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
             chromatic_shift=2, noise_sigma=3.0, jpeg_quality=85, jpeg=True,
             photometric=True, geometric=True),
         sampler=SAMPLER_RECIPES['lattice'],
-        rungs=(1.0, 2.0, 4.0, 8.0, 16.0, 32.0), max_ds=None),
+        rungs=(1.0, 2.0, 4.0, 8.0, 16.0, 32.0), max_ds=None,
+        stages=FOV_STAGES, developer='device'),
     'routing-support-native': FovRecipe(
         sensor=(256, 256),
         gap=DomainGapConfig(
@@ -228,7 +267,8 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
             chromatic_shift=0, noise_sigma=0.0, jpeg_quality=100, jpeg=True,
             photometric=False, geometric=True),
         sampler=SAMPLER_RECIPES['reference-bank'],
-        rungs=(1.0, 2.0, 4.0, 8.0, 16.0, 32.0), max_ds=None),
+        rungs=(1.0, 2.0, 4.0, 8.0, 16.0, 32.0), max_ds=None,
+        stages=FOV_STAGES, developer='device'),
 }
 
 
@@ -245,6 +285,7 @@ def add_fov_args(ap, default: str = 'bench') -> None:
                          "recipe's own")
     add_config_args(ap, FOV_RECIPES[default].sampler, 'sampler')
     add_config_args(ap, FOV_RECIPES[default].gap, 'camera')
+    add_stage_args(ap)
 
 
 def fov_from_args(args) -> FovRecipe:
@@ -255,7 +296,17 @@ def fov_from_args(args) -> FovRecipe:
     return replace(
         recipe, sampler=config_from_args(args, recipe.sampler, 'sampler'),
         gap=config_from_args(args, recipe.gap, 'camera'),
-        max_ds=args.max_ds if args.max_ds is not None else recipe.max_ds)
+        max_ds=args.max_ds if args.max_ds is not None else recipe.max_ds,
+        stages=config_from_args(args, recipe.stages, 'stages'),
+        developer=getattr(args, 'fov_developer', None) or recipe.developer)
+
+
+def add_stage_args(ap) -> None:
+    """`--stages-<step>` for every step of `SimStages` and `--fov-developer`: the same flags in every tool that develops its FoVs on the
+    device. A flag given replaces that field of whichever recipe `--fov` names."""
+    ap.add_argument('--fov-developer', choices=sorted(DEVELOPERS), default=None,
+                    help="how a training stream develops its photos (FovSupply.DEVELOPERS); default the recipe's")
+    add_config_args(ap, FOV_STAGES, 'stages')
 
 
 class FovSupply:
@@ -281,6 +332,7 @@ class FovSupply:
         self.mask = mask
         self._sampler: Optional[TileSampler] = None
         self._render: Optional[Entry] = None
+        self._plans: Optional[List[RungPlan]] = None
         self.save_photos = False
 
     @classmethod
@@ -363,21 +415,68 @@ class FovSupply:
         `rotation` fixes the angle instead of drawing it
         (`Render.capture_with_gt`). The rng is the position's either way, so
         two rotations of one position share every other draw of the gap."""
-        cam = self.camera_for(meta.ds)
-        if meta.stack_kind == 'F' and cam.level != meta.level:
-            raise RuntimeError(f'{meta.slide} ds {meta.ds:g}: placed for level '
-                               f'{meta.level}, the objective reads level '
-                               f'{cam.level}')
+        cam = self._objective_for(meta)
         x0, y0 = meta.fov_rect[0], meta.fov_rect[1]
         image, params = cam.capture_with_gt(
             x0, y0, rotation=rotation, stack=meta.stack_kind,
             rng=photo_rng(self.sampler.cfg.seed, meta.x, meta.y, f'{meta.ds:g}', 0))
         if image is None:
-            # the sampler only offers positions whose reserve is on the slide;
-            # a read off it is a placement bug, not a FoV to skip
-            raise RuntimeError(f'{meta.slide} ds {meta.ds:g} ({x0}, {y0}): the '
-                               f'read runs off the slide')
+            raise self._off_slide(meta)
         return image, params
+
+    def photo_pair(self, meta, rotation: Optional[float] = None
+                   ) -> Tuple[np.ndarray, np.ndarray, dict]:
+        """`(image, twin, params)`: `photo`, and the same read developed again with no photometric gap (the twin: the
+        same framing and parameters, `Render.capture_pair`) -- the slide is read once."""
+        cam = self._objective_for(meta)
+        x0, y0 = meta.fov_rect[0], meta.fov_rect[1]
+        image, twin, params = cam.capture_pair(
+            x0, y0, rotation=rotation, stack=meta.stack_kind,
+            rng=photo_rng(self.sampler.cfg.seed, meta.x, meta.y, f'{meta.ds:g}', 0))
+        if image is None or twin is None or params is None:
+            raise self._off_slide(meta)
+        return image, twin, params
+
+    def expose(self, meta) -> Exposure:
+        """The CPU half of `photo` for the device: the oversized read of one position and the gap drawn from the position's own rng
+        (the same draw as `photo`'s), nothing developed. Safe on any thread."""
+        cam = self._objective_for(meta)
+        exposure = cam.expose(meta.fov_rect[0], meta.fov_rect[1], rng=photo_rng(self.sampler.cfg.seed, meta.x, meta.y, f'{meta.ds:g}', 0),
+                              stack=meta.stack_kind)
+        if exposure is None:
+            raise self._off_slide(meta)
+        return exposure
+
+    def _objective_for(self, meta) -> Render:
+        """The objective `meta` is photographed through; refuses a position placed for another level."""
+        cam = self.camera_for(meta.ds)
+        if meta.stack_kind == 'F' and cam.level != meta.level:
+            raise RuntimeError(f'{meta.slide} ds {meta.ds:g}: placed for level '
+                               f'{meta.level}, the objective reads level '
+                               f'{cam.level}')
+        return cam
+
+    @staticmethod
+    def _off_slide(meta) -> RuntimeError:
+        """The sampler only offers positions whose reserve is on the slide; a read off it is a placement bug, not a FoV to skip."""
+        return RuntimeError(f'{meta.slide} ds {meta.ds:g} ({meta.fov_rect[0]}, {meta.fov_rect[1]}): the '
+                            f'read runs off the slide')
+
+    def _plan_of(self, meta) -> RungPlan:
+        """The rung plan `meta` was placed by (`plan.plans_for` of this slide, made once)."""
+        if self._plans is None:
+            self._plans = self.plan.plans_for(self.microscope.wsi)
+        for p in self._plans:
+            if p.rung_ds == meta.ds and p.level == meta.level and p.stack_kind == meta.stack_kind:
+                return p
+        raise KeyError(f'{meta.slide}: no rung of the plan has ds {meta.ds:g}, level {meta.level}, stack {meta.stack_kind}')
+
+    def shifted(self, meta: Any, dx: int, dy: int) -> Optional[Any]:
+        """`meta` moved by (dx, dy) level-0 px, or None when its reserve no longer lies where the sampler allows a position (the scanned
+        rectangle, and one region when `reserve_in_region`): the rule of `TileSampler._reserve_fits`. The photo, the twin and the geometry
+        of the moved position come from its x and y like any other (`photo`, `geometry`)."""
+        moved = replace(meta, x=int(meta.x) + int(dx), y=int(meta.y) + int(dy))
+        return moved if self.sampler.fits(moved.x, moved.y, self._plan_of(meta)) else None
 
     def __iter__(self) -> Iterator[Tuple[object, np.ndarray, dict]]:
         for _, meta, image, params in self.shots():

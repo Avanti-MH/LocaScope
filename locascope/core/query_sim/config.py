@@ -8,7 +8,7 @@ NOT the sensor and NOT the magnification. Both are the camera's
 downsample, so the same gap can be put on any sensor at any objective.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Tuple
 
 from locascope.core.config.ConfigIdentity import IdentifiedConfig, register
@@ -95,3 +95,39 @@ class DomainGapConfig(IdentifiedConfig):
             p = getattr(self, name)
             if not 0.0 <= p <= 1.0:
                 raise ValueError(f'{name}={p}: must be a probability in [0, 1]')
+
+
+@dataclass(frozen=True)
+class SimStages:
+    """Which steps of the simulated photo's development (`device.py`) are made: one bool for each. A stage that is off leaves the image
+    as it was. The framing is the scene stage (rotation and scale), the stage shift is the whole-pixel jitter of the stage; the rest are
+    the sensor stage, in `_apply_params`'s order. `lens_after_colour` says where the lens distortion goes: True, after the colour
+    steps, as `pipeline._apply_params` does (the FoV's order); False, inside the framing, as CoAE's `frames` does.
+    `resolution_loss` and the correlated noise are the lab's (CoAE) own; the FoV's recipe has them off."""
+    framing:             bool = True
+    stage_shift:         bool = True
+    saturation:          bool = True
+    brightness_contrast: bool = True
+    colour_temp:         bool = True
+    lens:                bool = True
+    defocus:             bool = True
+    chromatic:           bool = True
+    vignette:            bool = True
+    resolution_loss:     bool = False
+    noise:               bool = True
+    lens_after_colour:   bool = True
+
+
+#: what CoAE makes today (`GpuSims.simulate` + `GpuSims.frames`): no stage shift (its simulators move no pixel), the lens inside the framing.
+COAE_STAGES: SimStages = SimStages(stage_shift=False, resolution_loss=True, lens_after_colour=False)
+
+#: what the FoV's recipes (`bench`, `bench-real`) use: every step of `_apply_params`, the lens after the colour, no resolution loss. There is
+#: no codec stage on the device, so none to switch.
+FOV_STAGES: SimStages = SimStages()
+
+
+def twin_of(stages: SimStages) -> SimStages:
+    """The twin's stages: the photometric steps off (colour, lens, defocus, chromatic shift, vignette, resolution loss, noise); the framing
+    and the stage shift stay, so the twin stands where the photo stands."""
+    return replace(stages, saturation=False, brightness_contrast=False, colour_temp=False, lens=False, defocus=False, chromatic=False,
+                   vignette=False, resolution_loss=False, noise=False)
