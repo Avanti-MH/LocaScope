@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=PlotLocaScope         # Job name -> log/<name> and result/<name>/
-#SBATCH --partition=dev                  # no GPU work: reads the cache and the slides
+#SBATCH --partition=8gpus                  # no GPU work: reads the cache and the slides
 #SBATCH --time=02:00:00
 #SBATCH --account=MST114560              # Account
 #SBATCH --nodes=1                        # Number of nodes

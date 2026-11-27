@@ -46,6 +46,10 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 #     LIMIT              first N photos of each slide (a smoke run); 0 = all
 #     SLIDES             slide indices to run, space separated; when set, the
 #                        group table is ignored (one slide, or a smoke run)
+#     PHOTO_LIST         a tsv (columns slide, index; --photo-list): only those
+#                        photos, and a slide not on it is skipped (a screening
+#                        run). Part of the photo set id, so the subset has its
+#                        own photos=<id> cache. Empty = every photo.
 #
 #   which stages (<method>:<recipe>)
 #     STAGE1  STAGE2  STAGE3      any other recipe field is a --stageN-<field>
@@ -73,57 +77,7 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # A smoke run:            LIMIT=3 SLIDES=4 sbatch --array=0 deploy/slurm/RealTest.sh
 # Bad nodes:              sbatch --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn006 ...
 
-# which photos
-LIMIT="${LIMIT:-0}"
-SLIDES="${SLIDES:-}"
-
-# The 16 slides of ki67_with_photo in 8 groups by photo count: the big slides
-# alone (the biggest, S1151088 = index 15, takes about 3 h), so the whole job
-# fits one submission (QOSMaxSubmitJobPerUserLimit). Not 8 workers on one 8-GPU
-# node: that ran about 9x slower (2026-11-07).
-GROUPS_=("15" "0" "14" "5" "3" "2" "1 9 11 13" "4 6 7 8 10 12")
-
-# which stages
-STAGE1="${STAGE1:-knn:gigapath}"
-STAGE2="${STAGE2:-slidewin:gigapath}"
-STAGE3="${STAGE3:-sift:default}"
-SEG="${SEG:-hest}"
-
-# stage 2
-STAGE2_K="${STAGE2_K:-}"
-STAGE2_BATCH="${STAGE2_BATCH:-1024}"
-
-# stage 3
-STAGE3_TOPK="${STAGE3_TOPK:-100}"
-
-EXTRA="${EXTRA:-}"
-
-TASK="${SLURM_ARRAY_TASK_ID:-0}"
-G="${SLIDES:-${GROUPS_[$TASK]}}"
-STAGE2_K_ARG=""
-[ -n "$STAGE2_K" ] && STAGE2_K_ARG="--stage2-raw-topk $STAGE2_K"
-
-echo "======== real photos  task=$TASK  slides: $G  limit=$LIMIT ========"
-echo "stages $STAGE1 | $STAGE2 | $STAGE3   seg $SEG"
-echo "stage 2: k=${STAGE2_K:-recipe}  batch=$STAGE2_BATCH   stage 3: topk=$STAGE3_TOPK"
-
-status=0
-for s in $G; do
-  echo ""; echo "======== slide index $s ========"
-  python -m locascope.cli.locate_photo \
-    --slide-index "$s" \
-    --stage1 "$STAGE1" --stage2 "$STAGE2" --stage3 "$STAGE3" \
-    --seg "$SEG" --limit "$LIMIT" \
-    $STAGE2_K_ARG --batch-size "$STAGE2_BATCH" \
-    --stage3-topk "$STAGE3_TOPK" \
-    $EXTRA
-  rc=$?
-  echo "======== slide index $s: exit $rc ========"
-  [[ $rc -ne 0 && $status -eq 0 ]] && status=$rc
-done
-
-echo ""
-echo "======== done -> result/cache/${SLURM_JOB_NAME:-LocatePhoto}/ ========"
-echo "to plot it: REAL=1 STAGE3_TOPK=$STAGE3_TOPK STAGE2_K=${STAGE2_K} sbatch deploy/slurm/PlotLocaScope.sh"
-if [ $status -eq 0 ]; then echo "======== ALL DONE ========"; else echo "======== FAILED (exit $status) ========"; fi
-exit $status
+# The knobs, their defaults and the loop over the slides live in _realtest.sh (shared with RealTestMulti.sh).
+source deploy/slurm/_realtest.sh
+realtest_task "${SLURM_ARRAY_TASK_ID:-0}"
+exit $?

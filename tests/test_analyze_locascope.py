@@ -48,6 +48,7 @@ import pandas as pd                                              # noqa: E402
 from locascope.cli.metrics import analyze_locascope as al                                   # noqa: E402
 from locascope.cli.bench.BenchCommon import Answer, Answers                          # noqa: E402
 from locascope.cli.metrics import analyze_stage1_metrics as s1                              # noqa: E402
+from locascope.cli.metrics import LocalizationAccuracy as la                                 # noqa: E402
 
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 
@@ -337,6 +338,95 @@ def t_s1_d_a_test_set_finds_the_thresholds_its_val_set_wrote() -> str:
     for no in (['@legacy-val'], ['bracs/test'], ['@legacy-test', 'bracs/test'], []):
         assert s1.val_set_of(no) is None, no
     return f'{test[0]} -> {written}; a set that is not all -test has none'
+
+
+def _ref(H: Optional[np.ndarray] = None, wh: Tuple[int, int] = (400, 300)) -> la.Reference:
+    """A reference of a 400 x 300 photo at ds 2, kappa 0.5 (so 1 level-0 px = 0.5 level px = 1 photo px)."""
+    return la.Reference('S', 1, np.eye(3) if H is None else H, wh, 2.0, 0.5, 'sift:ncc-stop-magsac-ecc', 0.9)
+
+
+def _shift(dx: float, dy: float) -> np.ndarray:
+    return np.array([[1.0, 0.0, dx], [0.0, 1.0, dy], [0.0, 0.0, 1.0]])
+
+
+    """All 0 -> 1, all inf -> 0, half 0 half inf -> 0.5, errors 0 and 5 at t=10 -> 0.875 (SuperGlue integrates the staircase with the trapezoid rule)."""
+    """All 0 -> 1, all inf -> 0, half 0 half inf -> 0.5, and errors 0 and 5 at t=10: the second recalls from 5 to 10 -> 0.5 + 0.25."""
+    assert la.pose_auc(np.zeros(3), (3.0, 5.0, 10.0)) == {3.0: 1.0, 5.0: 1.0, 10.0: 1.0}
+    assert la.pose_auc(np.full(3, np.inf), (5.0,))[5.0] == 0.0
+    assert abs(la.pose_auc(np.array([0.0, np.inf]), (5.0,))[5.0] - 0.5) < 1e-12
+    got: float = la.pose_auc(np.array([0.0, 5.0]), (10.0,))[10.0]
+    assert abs(got - 0.875) < 1e-12, got
+    return 'all 0 -> 1; all inf -> 0; half inf -> 0.5; [0, 5]@10 -> 0.875'
+
+
+def t_la_b_corner_error_and_rtre_of_a_shift() -> str:
+    """A shifted H is off by the shift at every corner, in level-0 / level / photo px; the identity has rTRE 0; no H is inf."""
+    ref: la.Reference = _ref()
+    assert abs(la.corner_error_l0(_shift(3.0, 4.0), ref) - 5.0) < 1e-9
+    assert abs(la.corner_error_level_px(_shift(3.0, 4.0), ref) - 2.5) < 1e-9
+    assert abs(la.corner_error_photo_px(_shift(3.0, 4.0), ref) - 5.0) < 1e-9
+    assert la.rtre(np.eye(3), ref) == 0.0
+    diag: float = 500.0                                          # 400 x 300 -> 500
+    assert abs(la.rtre(_shift(5.0, 0.0), ref) - 5.0 / diag) < 1e-9
+    assert la.corner_error_l0(None, ref) == np.inf and la.rtre(np.full((3, 3), np.nan), ref) == np.inf
+    return 'shift (3, 4) -> 5; rtre(identity) 0; None / nan -> inf'
+
+
+def t_la_c_wilson_and_slide_bootstrap() -> str:
+    lo, hi = la.wilson_interval(5, 10)
+    assert abs(lo - 0.2366) < 1e-3 and abs(hi - 0.7634) < 1e-3, (lo, hi)
+    assert all(np.isnan(v) for v in la.wilson_interval(0, 0))
+    slides: np.ndarray = np.array(['a'] * 4 + ['b'] * 4)
+    vals: np.ndarray = np.array([0.0] * 4 + [1.0] * 4)
+    blo, bhi = la.slide_bootstrap(slides, vals, lambda v: float(np.mean(v)), draws=200)
+    assert blo == 0.0 and bhi == 1.0, (blo, bhi)
+    assert all(np.isnan(v) for v in la.slide_bootstrap(slides[:4], vals[:4], lambda v: float(np.mean(v))))
+    return 'wilson(5, 10) = (0.237, 0.763); two slides resample to (0, 1); one slide -> nan'
+
+
+def t_la_d_centre_table_inf_for_no_answer_and_one_a_place() -> str:
+    """Three confirmed photos, two of them one place (dedupe keeps the first); one answer 10 level-0 px off, one missing (inf, stays counted)."""
+    ck: Dict[str, pd.DataFrame] = {'S': pd.DataFrame({'index': [1, 2, 3], 'x0': [1000.0, 1010.0, 5000.0], 'y0': [1000.0, 1010.0, 5000.0]})}
+    ans: pd.DataFrame = pd.DataFrame({
+        'slide': ['S', 'S', 'S'], 'index': [1, 2, 3], 'x0': [1010.0, 1010.0, np.nan], 'y0': [1000.0, 1010.0, np.nan],
+        'ds': [2.0] * 3, 'kappa': [0.5] * 3, 'w': [400] * 3, 'h': [300] * 3, 'ncc': [0.8, 0.9, np.nan]})
+    t: pd.DataFrame = la.centre_table(ans, ck, radius_l0=100.0)
+    assert list(t['index']) == [1, 3], t
+    assert abs(t['ce_level_px'][0] - 5.0) < 1e-9 and abs(t['ce_photo_px'][0] - 10.0) < 1e-9
+    assert abs(t['center_rtre'][0] - 10.0 / 500.0) < 1e-9
+    assert t['ce_l0'][1] == np.inf
+    s: Dict[str, float] = la.summarise('centre', t)
+    assert s["n"] == 2.0 and s["answered"] == 0.5
+    assert s["f0.01_rate"] == 0.0 and s["f0.05_rate"] == 0.5
+    assert s["px8_rate"] == 0.5
+    assert abs(s["px8_auc"] - 0.34375) < 1e-9, s["px8_auc"]
+    return 'one place once; no answer = inf and counted; rates and AUC by hand'
+
+
+def t_la_e_ncc_precision_recall_and_confident_wrong() -> str:
+    ncc: np.ndarray = np.array([0.9, 0.7, 0.65, 0.4, np.nan])
+    right: np.ndarray = np.array([True, True, False, True, False])
+    pr: Dict[float, Tuple[float, float]] = la.ncc_precision_recall(ncc, right, (0.6, 0.8))
+    assert abs(pr[0.6][0] - 2.0 / 3.0) < 1e-12 and abs(pr[0.6][1] - 2.0 / 3.0) < 1e-12, pr
+    assert pr[0.8][0] == 1.0 and abs(pr[0.8][1] - 1.0 / 3.0) < 1e-12, pr
+    assert abs(la.confident_wrong_rate(ncc, right) - 1.0 / 3.0) < 1e-12
+    assert np.isnan(la.confident_wrong_rate(ncc, right, 0.95))
+    s: Dict[str, float] = la.summarise('ncc', pd.DataFrame({'ncc': ncc, 'right': right}))
+    assert s['n'] == 5.0 and abs(s['precision@0.6'] - 2.0 / 3.0) < 1e-12
+    return 'precision / recall / sure-but-wrong at 0.6 and 0.8 by hand'
+
+
+def t_la_f_corner_summary_and_references() -> str:
+    t: pd.DataFrame = pd.DataFrame({'slide': ['a', 'a', 'b', 'b'], 'corner_err': [0.0, 4.0, np.inf, 0.0], 'rtre': [0.0, 0.01, np.inf, 0.0]})
+    s: Dict[str, float] = la.summarise('corner', t)
+    assert s['n'] == 4.0 and s['robustness'] == 0.75 and s['rtre_median'] == 0.0, s
+    assert abs(s['rtre_mean'] - 0.01 / 3.0) < 1e-12
+    h: Dict[str, List[float]] = {f'h{i}{j}': [float(i == j)] for i in range(3) for j in range(3)}
+    rows: pd.DataFrame = pd.DataFrame(dict(slide=['S'], index=[7], w=[400], h=[300], ds_ref=[2.0], kappa=[0.5], ncc=[0.9], source=['x'], **h))
+    refs: List[la.Reference] = la.references_from(rows)
+    assert refs[0].index == 7 and np.array_equal(refs[0].H_l0, np.eye(3)) and refs[0].photo_wh == (400, 300)
+    assert set(la.FAMILIES) == {'centre', 'corner', 'ncc'}
+    return 'robustness, rTRE median / mean, references.csv rows -> Reference, three families registered'
 
 
 _TESTS =[t for n, t in sorted(globals().items(), key=lambda kv: kv[0])

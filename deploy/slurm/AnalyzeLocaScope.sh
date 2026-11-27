@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=AnalyzeLocaScope       # -> log/%x, result/%x/
-#SBATCH --partition=dev                   # reads csv files, no model
+#SBATCH --partition=8gpus                   # reads csv files, no model
 #SBATCH --time=01:00:00
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes
