@@ -131,8 +131,10 @@ class LocalizerSiftConfig(PointLocalizerConfig):
     BASELINE = {'min_inliers': 10, 'padding': 2, 'ratio': 0.75,
                 'ransac_px': 5.0, 'topk': 10,
                 'stop': False, 'confidence_type': 'ratio', 'min_confidence': 0.0,
-                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none'}
+                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none', 'coarsen': 1}
     VERSION = 0
+    #: ExpStage3Scope: sift holds at a x4 scale gap (98 %)
+    MAX_COARSEN: ClassVar[int] = 4
 
 
 #: Named localizers, every field written out (test_config_identity's recipe
@@ -142,12 +144,12 @@ SIFT_RECIPES: Dict[str, LocalizerSiftConfig] = {
                                    ransac_px=5.0, topk=100,
                                    stop=False, confidence_type='ratio',
                                    min_confidence=0.0, estimator='ransac',
-                                   warp='homography', refine='none', workers=12),   # 8 -> 12 (2026-11-18): ExpStage3 CACHE CHECK PASS, 4800 candidates bit-equal
+                                   warp='homography', refine='none', coarsen=1, workers=12, schedule='flat'),   # 8 -> 12 (2026-11-18): ExpStage3 CACHE CHECK PASS, 4800 candidates bit-equal
     'ncc-stop': LocalizerSiftConfig(min_inliers=10, padding=2, ratio=0.75,
                                     ransac_px=5.0, topk=100,
                                     stop=True, confidence_type='ncc',
                                     min_confidence=0.6, estimator='ransac',
-                                    warp='homography', refine='none', workers=12),
+                                    warp='homography', refine='none', coarsen=1, workers=12, schedule='flat'),
     # `ncc-stop` with MAGSAC++ instead of RANSAC and ECC on every accepted fit (a prior choice, not measured; see the ExpStage3 reports).
     # The estimator x warp combinations are ransac and magsac x homography and affine, ransac x similarity; named
     # `ncc-stop-<estimator>-<warp>-<refine>`, the baseline values left out. Listed: magsac-ecc, and the three that take it apart (replay only,
@@ -156,22 +158,22 @@ SIFT_RECIPES: Dict[str, LocalizerSiftConfig] = {
                                                ransac_px=5.0, topk=100,
                                                stop=True, confidence_type='ncc',
                                                min_confidence=0.6, estimator='magsac',
-                                               warp='homography', refine='ecc', workers=12),
+                                               warp='homography', refine='ecc', coarsen=1, workers=12, schedule='flat'),
     'ncc-stop-magsac': LocalizerSiftConfig(min_inliers=10, padding=2, ratio=0.75,
                                            ransac_px=5.0, topk=100,
                                            stop=True, confidence_type='ncc',
                                            min_confidence=0.6, estimator='magsac',
-                                           warp='homography', refine='none', workers=12),
+                                           warp='homography', refine='none', coarsen=1, workers=12, schedule='flat'),
     'ncc-stop-magsac-affine': LocalizerSiftConfig(min_inliers=10, padding=2, ratio=0.75,
                                                   ransac_px=5.0, topk=100,
                                                   stop=True, confidence_type='ncc',
                                                   min_confidence=0.6, estimator='magsac',
-                                                  warp='affine', refine='none', workers=12),
+                                                  warp='affine', refine='none', coarsen=1, workers=12, schedule='flat'),
     'ncc-stop-similarity': LocalizerSiftConfig(min_inliers=10, padding=2, ratio=0.75,
                                                ransac_px=5.0, topk=100,
                                                stop=True, confidence_type='ncc',
                                                min_confidence=0.6, estimator='ransac',
-                                               warp='similarity', refine='none', workers=12),
+                                               warp='similarity', refine='none', coarsen=1, workers=12, schedule='flat'),
 }
 
 

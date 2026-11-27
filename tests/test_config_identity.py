@@ -258,9 +258,8 @@ def t_environment_names_the_libraries():
 def _factories():
     from locascope.core.backbones.GigaPath import GigaPathEncoderConfig
     from locascope.core.backbones.HestSeg import HestSegConfig
-    from locascope.core.stage2_retrieval.RerankerScorers import RerankerDualConfig
-    from locascope.core.stage2_retrieval.RetrieverCoae import CoaeTilesConfig
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig
+    from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig
     return {
         'TissueMaskConfig': lambda c: c(seg=HestSegConfig()),
         'KnnEstMppConfig': lambda c: c(encoder='gigapath'),
@@ -273,25 +272,11 @@ def _factories():
             tile_size=256, weights='/nonexistent.pt'),
         # the stage-2 retrievers (Retriever.py): an encoder, and a checkpoint for the learned ones
         'RetrieverSlidingWinSimRotConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RetrieverBagOfTilesConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RetrieverTileVoteConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RetrieverClusterBowConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
         'RetrieverWinEmbedConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt'),
-        'RetrieverCoaeConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt', feature='place'),
-        'CoaeTilesConfig': lambda c: c(weights='/nonexistent.pt', feature='latent'),
-        'CoaeMapConfig': lambda c: c(encoder=GigaPathEncoderConfig(), tiles=CoaeTilesConfig(weights='/nonexistent.pt', feature='latent')),
-        'RerankerDualConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RerankerCslsConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RerankerCorrConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RerankerShiftConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RerankerTokenMatchConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RerankerXEncConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
-        'RerankerTileGTConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt'),
-        'RerankerCorrNetConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt'),
-        'RerankerStackConfig': lambda c: c(weights='/nonexistent.pt'),
-        'MultiPhasesConfig': lambda c: c(phases=(
-            RetrieverSlidingWinSimRotConfig(encoder=GigaPathEncoderConfig()),
-            RerankerDualConfig(encoder=GigaPathEncoderConfig()))),
+        # a CoAE checkpoint as a tile encoder: the FM it reads and the run's last-epoch file (a name the run grammar knows; the file need not exist)
+        'CoaeEncoderConfig': lambda c: c(fm='gigapath', weights='CoaeTrain/large-mix-vref-nce/weights/epoch2.pt', pooling='latent-map'),
+        # one phase: a retriever eats stage 1's estimate and no retriever can follow another phase (no method reorders a list now)
+        'MultiPhasesConfig': lambda c: c(phases=(RetrieverSlidingWinSimRotConfig(encoder=GigaPathEncoderConfig()),)),
         # stop=True: `min_confidence` is identity only then (the test starts from a config where every identity field counts)
         'PointLocalizerConfig': lambda c: c(stop=True),
         'LocalizerSiftConfig': lambda c: c(stop=True),
@@ -311,11 +296,10 @@ _MODULES = ('locascope.core.backbones.TileEncoder', 'locascope.core.backbones.Gi
             'locascope.core.stage1_estimation.PrototypeEstMpp',
             'locascope.core.stage1_estimation.estimate_mpp_classic',
             'locascope.core.stage2_retrieval.Retriever', 'locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot',
-            'locascope.core.stage2_retrieval.RetrieverBagOfTiles', 'locascope.core.stage2_retrieval.RetrieverTileVote',
-            'locascope.core.stage2_retrieval.RetrieverClusterBow', 'locascope.core.stage2_retrieval.RetrieverWinEmbed',
-            'locascope.core.stage2_retrieval.RetrieverCoae',
-            'locascope.core.stage2_retrieval.RerankerScorers', 'locascope.core.stage2_retrieval.RerankerEncode',
-            'locascope.core.stage2_retrieval.RerankerNeural', 'locascope.core.stage2_retrieval.MultiPhases',
+            'locascope.core.stage2_retrieval.RetrieverWinEmbed',
+            'locascope.core.backbones.CoaeEncoder',
+            'locascope.core.stage2_retrieval.RerankerScorers', 'locascope.core.stage2_retrieval.MultiPhases',
+            'locascope.core.stage2_retrieval.RetrieverMergeBoxes',
             'locascope.core.stage3_localization.PointMatching', 'locascope.core.stage3_localization.PointFit',
             'locascope.core.stage3_localization.PointLocalizer', 'locascope.core.stage3_localization.LocalizerSift',
             'locascope.core.stage3_localization.LocalizerLoftr',
@@ -402,10 +386,10 @@ _ALTERNATIVES = {
     'candidates': ('random',),
     # the second phase's vocabularies
     'mode': ('quad', 'rank'), 'backend': ('hnsw', 'ivf'),
-    # the stage-2 retrievers' vocabularies: the column a reranker orders by, the column a graph reads,
-    # the window score
-    'order_by': ('cos_main', 'contrast', 'rot_margin', 'tilegt_rot'), 'on': ('first',),
+    # the stage-2 retrievers' vocabularies: the window score
     'score': ('geomean', 'min'),
+    # the merge's neighbour rule and size cap (a cap is 0 or >= 1)
+    'adjacent_to': ('box',), 'cap_sides': (4.0,),
     # stage 3's confidence: the key of PointFit.CONFIDENCE
     'confidence_type': ('ncc',),
     # stage 3's estimator, warp and refinement: the keys of ESTIMATORS, WARPS, REFINERS
@@ -580,20 +564,21 @@ _RECIPE_MODULES = {
         'locascope.core.tiles.TileSampler',
         'locascope.core.query_sim.FovSupply',
         'locascope.training.SuperPathPoint.common.Corpora',
+        'locascope.training.HestFt.Config',
         'locascope.core.stage1_estimation.KnnEstMpp',
         'locascope.core.stage1_estimation.ClassifierEstMpp',
         'locascope.core.stage1_estimation.PrototypeEstMpp',
         'locascope.core.stage1_estimation.estimate_mpp_classic',
         'locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot',
-        'locascope.core.stage2_retrieval.RetrieverBagOfTiles',
-        'locascope.core.stage2_retrieval.RetrieverTileVote',
         'locascope.core.stage2_retrieval.RetrieverPhaseTiles',
-        'locascope.core.stage2_retrieval.RetrieverClusterBow',
         'locascope.core.stage2_retrieval.RetrieverWinEmbed',
         'locascope.core.stage2_retrieval.MultiPhases',
+        'locascope.core.stage2_retrieval.RetrieverMergeBoxes',
         'locascope.core.stage3_localization.LocalizerSift',
         'locascope.core.stage3_localization.LocalizerLoftr',
         'locascope.core.stage3_localization.LocalizerAlikedLightGlue',
+        'locascope.core.stage3_localization.LocalizerCascadeList',
+        'locascope.baselines.FullScan',
     )
 }
 
@@ -891,6 +876,10 @@ def t_recipes_equal_the_configs_they_replace():
                  # tissue, the canvas and the flat glass not encoded; batch 128): frozen here as it now is
                  'uni2_pca': TissueMaskConfig(seg=dataclasses.replace(Uni2PcaSegConfig(), fit_tissue_frac=0.5, unscanned_margin=0,
                                                                       skip_blank_sd=2.0, batch_tiles=128))}
+    # added 2026-11-23: HEST with the fine-tuned weights (training/HestFt v2); only model.weights differs from hest
+    hest: TissueMaskConfig = old_masks['hest']
+    old_masks['hest_ft'] = dataclasses.replace(hest, seg=dataclasses.replace(hest.seg, model=dataclasses.replace(
+        hest.seg.model, weights='/work/u26130998/model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt')))
     assert set(MASK_RECIPES) == set(old_masks)
     for k, old in old_masks.items():
         same(f'mask {k}', MASK_RECIPES[k], old)
@@ -1239,6 +1228,12 @@ _LEARNED_PINS: Dict[str, Dict[int, str]] = {
 }
 
 
+def _point_methods() -> list:
+    """The stage 3 methods that are one `PointLocalizer` with the `ncc-stop` recipe (`cascade-list` is two of them, with its own recipes)."""
+    from locascope.core import stage3_localization as S3
+    return [m for m in S3.METHODS if m != 'cascade-list']
+
+
 def t_stage3_ids() -> str:
     """sift's ids are the ones its caches are filed under; a method's own fields are its config, the method is
     its Stage.id: loftr and aliked-lightglue share sift:ncc-stop's identity_id, never its Stage.id."""
@@ -1266,10 +1261,114 @@ def t_stage3_ids() -> str:
         c = cfg_of(f'{m}:ncc-stop')
         assert c.identity_parts() == stopping.identity_parts(), c.identity_parts()
         assert c.identity_id() == '36faeb34844589dd', c.identity_id()
-    ids = {Stage(3, *S3.recipe(f'{m}:ncc-stop'), {}).id for m in S3.METHODS}
+    ids = {Stage(3, *S3.recipe(f'{m}:ncc-stop'), {}).id for m in _point_methods()}
     assert ids == {'sift-ncc-stop-36faeb34844589dd', 'loftr-ncc-stop-36faeb34844589dd',
                    'aliked-lightglue-ncc-stop-36faeb34844589dd'}, ids
     return 'ok'
+
+
+def t_stage3_coarsen_prefix() -> str:
+    """`x<N>:` in front of a stage 3 text sets `coarsen` N (a new id, a label of its own), no prefix is x1 and its ids are the ones
+    already filed; `schedule` is not identity; x1:, x3: and an unknown method are refused."""
+    from locascope.core import stage3_localization as S3
+    from locascope.cli.bench.BenchCommon import Stage
+    base_method, base_name, base, _ = S3.recipe('sift:ncc-stop-magsac')
+    assert base.coarsen == 1 and base_method == 'sift', (base.coarsen, base_method)
+    assert 'coarsen=1' not in ''.join(base.identity_parts()) and not any(p.startswith('coarsen') for p in base.identity_parts())
+    ids = {}
+    for n in (2, 4):                                       # x8 is above sift's limit (`t_stage3_coarsen_is_limited_by_the_matcher`)
+        method, name, cfg, cls = S3.recipe(f'x{n}:sift:ncc-stop-magsac')
+        assert (method, name, cfg.coarsen) == (f'x{n}-sift', 'ncc-stop-magsac', n), (method, name, cfg.coarsen)
+        assert f'coarsen={n}' in cfg.identity_parts(), cfg.identity_parts()
+        assert dataclasses.replace(cfg, coarsen=1) == base, 'the prefix changes nothing but coarsen'
+        stage = Stage(3, method, name, cfg, cls, {})
+        assert stage.id.startswith(f'x{n}-sift-ncc-stop-magsac-'), stage.id
+        ids[n] = cfg.identity_id()
+    assert len(set(ids.values()) | {base.identity_id()}) == 3, (ids, base.identity_id())
+    for m in ('sift', 'aliked-lightglue'):                 # every method takes the prefix up to its own limit (loftr: x1 only)
+        assert S3.recipe(f'x2:{m}:ncc-stop')[2].coarsen == 2
+    assert dataclasses.replace(base, schedule='flat').identity_id() == base.identity_id()
+    assert dataclasses.replace(base, schedule='flat').identity_parts() == base.identity_parts()
+    rejects(lambda: S3.recipe('x1:sift:ncc-stop-magsac'), 'x1')
+    rejects(lambda: S3.recipe('x3:sift:ncc-stop-magsac'), 'coarsen')
+    rejects(lambda: S3.recipe('x2:nomethod:ncc-stop'), 'nomethod')
+    rejects(lambda: dataclasses.replace(base, schedule='sprint'), 'schedule')
+    return 'ok'
+
+
+def t_stage3_coarsen_is_limited_by_the_matcher() -> str:
+    """`MAX_COARSEN` (sift 4, aliked-lightglue 2, loftr 1) is checked when the config is built, so a run above it never starts; it is a class
+    constant, not a field, so no id moves."""
+    from locascope.core import stage3_localization as S3
+    limits = {'sift': 4, 'aliked-lightglue': 2, 'loftr': 1}
+    for m, limit in limits.items():
+        cls = S3.recipe(f'{m}:ncc-stop')[3].CONFIG
+        assert cls.MAX_COARSEN == limit and 'MAX_COARSEN' not in {f.name for f in dataclasses.fields(cls)}, (m, cls.MAX_COARSEN)
+        for n in (1, 2, 4, 8):
+            text = f'x{n}:{m}:ncc-stop' if n > 1 else f'{m}:ncc-stop'
+            if n <= limit:
+                assert S3.recipe(text)[2].coarsen == n, text
+            else:
+                rejects(lambda: S3.recipe(text), f'limit x{limit}')
+    assert S3.recipe('x4:sift:ncc-stop-magsac')[2].coarsen == 4 and S3.recipe('x2:aliked-lightglue:ncc-stop')[2].coarsen == 2
+    rejects(lambda: S3.recipe('x8:sift:ncc-stop-magsac'), 'LocalizerSiftConfig')       # the error names the matcher and its limit
+    rejects(lambda: S3.recipe('x4:aliked-lightglue:ncc-stop'), 'LocalizerAlikedLightGlueConfig')
+    rejects(lambda: S3.recipe('x2:loftr:ncc-stop'), 'LocalizerLoftrConfig')
+    return 'sift <= x4, aliked-lightglue <= x2, loftr x1'
+
+
+def t_stage3_cascade_list() -> str:
+    """`cascade-list:<recipe>`: three recipes, three ids; each pass IS the arm's Merge recipe and the arm's stage 3 (`x<N>:sift:ncc-stop-magsac`); the
+    prefix, a `topk` that is not the passes' `topk_in`, a pass that does not stop and a pass above its matcher's limit are refused;
+    `localizer_class` finds each method's localizer; an inner field is part of the id."""
+    from locascope.core import stage3_localization as S3
+    from locascope.core.stage2_retrieval.RetrieverMergeBoxes import MERGE_RECIPES
+    from locascope.core.stage3_localization.LocalizerAlikedLightGlue import LocalizerAlikedLightGlue
+    from locascope.core.stage3_localization.LocalizerLoftr import LocalizerLoftr
+    from locascope.core.stage3_localization.LocalizerSift import SIFT_RECIPES, LocalizerSift
+    from locascope.core.stage3_localization.LocalizerCascadeList import CASCADE_LIST_RECIPES, LocalizerCascadeList, CascadePass
+    assert len(CASCADE_LIST_RECIPES) == 3, list(CASCADE_LIST_RECIPES)
+    ids = {k: v.identity_id() for k, v in CASCADE_LIST_RECIPES.items()}
+    assert len(set(ids.values())) == 3, ids
+    for k, v in CASCADE_LIST_RECIPES.items():
+        assert S3.recipe(f'cascade-list:{k}') == ('cascade-list', k, v, LocalizerCascadeList), k
+    cfg = CASCADE_LIST_RECIPES['nms-x4-seed-x2-sift-ncc-stop-magsac']
+    assert cfg.first.localizer == S3.recipe('x4:sift:ncc-stop-magsac')[2]
+    assert cfg.second.localizer == S3.recipe('x2:sift:ncc-stop-magsac')[2]
+    assert cfg.first.merge == MERGE_RECIPES['nms'] and cfg.second.merge == MERGE_RECIPES['seed']
+    rejects(lambda: S3.recipe('x2:cascade-list:nms-x4-seed-x2-sift-ncc-stop-magsac'), 'coarsen')
+    rejects(lambda: dataclasses.replace(cfg, topk=100), 'STAGE3_TOPK')
+    rejects(lambda: CascadePass(merge=MERGE_RECIPES['seed'], localizer=SIFT_RECIPES['default']), 'stop')
+    rejects(lambda: S3.recipe('x8:sift:ncc-stop-magsac'), 'LocalizerSiftConfig')
+    assert S3.localizer_class(SIFT_RECIPES['default']) is LocalizerSift
+    assert S3.localizer_class(S3.recipe('loftr:ncc-stop')[2]) is LocalizerLoftr
+    assert S3.localizer_class(S3.recipe('aliked-lightglue:ncc-stop')[2]) is LocalizerAlikedLightGlue
+    assert S3.localizer_class(cfg) is LocalizerCascadeList
+    rejects(lambda: S3.localizer_class(MERGE_RECIPES['seed']), 'no stage 3 method')
+    inner = dataclasses.replace(cfg.first.localizer, min_inliers=11)
+    moved = dataclasses.replace(cfg, first=dataclasses.replace(cfg.first, localizer=inner))
+    assert moved.identity_id() != cfg.identity_id()
+    return str(ids)
+
+
+def t_merge_recipes_are_three_different_entries() -> str:
+    """`merge:<recipe>`: the three recipes of `MERGE_RECIPES` have three ids; the retriever is the one the registry says; the class is identity
+    (`RetrieverConfig`), so no other method's id is this one's; a field that makes no sense is refused."""
+    from locascope.core import stage2_retrieval as S2
+    from locascope.core.stage2_retrieval.RetrieverMergeBoxes import MERGE_RECIPES, RetrieverMergeBoxes, RetrieverMergeBoxesConfig
+    assert set(MERGE_RECIPES) == {'seed', 'nms', 'g1c4'}
+    ids = {k: v.identity_id() for k, v in MERGE_RECIPES.items()}
+    assert len(set(ids.values())) == 3, ids
+    assert S2.retriever_class(MERGE_RECIPES['seed']) is RetrieverMergeBoxes
+    for k in MERGE_RECIPES:
+        method, name, cfg, cls = S2.recipe(f'merge:{k}')
+        assert (method, name, cfg, cls) == ('merge', k, MERGE_RECIPES[k], RetrieverMergeBoxes), (method, name)
+    assert RetrieverMergeBoxesConfig.VERSION == 0
+    rejects(lambda: dataclasses.replace(MERGE_RECIPES['seed'], adjacent_to='all'), 'adjacent_to')
+    rejects(lambda: dataclasses.replace(MERGE_RECIPES['g1c4'], cap_sides=0.5), 'cap_sides')
+    rejects(lambda: dataclasses.replace(MERGE_RECIPES['seed'], topk_in=0), 'topk_in')
+    rejects(lambda: dataclasses.replace(MERGE_RECIPES['seed'], gap_tiles=-1.0), 'gap_tiles')
+    return str(ids)
 
 
 def t_stage3_fit_vocabulary_is_checked() -> str:
@@ -1277,7 +1376,7 @@ def t_stage3_fit_vocabulary_is_checked() -> str:
     unknown names are refused; `ratio` is sift's alone."""
     from locascope.core import stage3_localization as S3
     from locascope.core.stage3_localization.PointFit import ESTIMATORS, REFINERS, WARPS
-    for m in S3.METHODS:
+    for m in _point_methods():
         _, _, base, cls = S3.recipe(f'{m}:ncc-stop')
         make = cls.CONFIG
         for warp, kind in WARPS.items():
@@ -1289,7 +1388,7 @@ def t_stage3_fit_vocabulary_is_checked() -> str:
         rejects(lambda: make(refine='lm'), 'refine')
         if m != 'sift':
             rejects(lambda: dataclasses.replace(base, ratio=0.8), 'ratio')
-    assert set(S3.METHODS) == {'sift', 'loftr', 'aliked-lightglue'}
+    assert set(S3.METHODS) == {'sift', 'loftr', 'aliked-lightglue', 'cascade-list'}
     assert set(ESTIMATORS) == {'ransac', 'magsac'} and set(REFINERS) == {'none', 'ecc'}
     return 'ok'
 
@@ -1298,7 +1397,7 @@ def t_stage3_learned_pins_follow_the_version() -> str:
     """A learned method's PINS / WEIGHTS changed under the same VERSION fails (bump it: the old cache goes stale)."""
     from locascope.core import stage3_localization as S3
     out = []
-    for m in S3.METHODS:
+    for m in _point_methods():
         cls = S3.recipe(f'{m}:ncc-stop')[3]
         held = {**cls.MATCHER.PINS, **cls.MATCHER.WEIGHTS}
         if not held:
@@ -1350,6 +1449,10 @@ def main() -> int:
     check('config-flag parsers refuse abbrev', t_config_flag_parsers_refuse_abbreviations)
     check('moved recipes are the same configs', t_recipes_equal_the_configs_they_replace)
     check('stage 3 ids: sift kept, methods by Stage.id', t_stage3_ids)
+    check('stage 3 x<N>: prefix sets coarsen; no prefix keeps ids', t_stage3_coarsen_prefix)
+    check('stage 3 coarsen is limited by the matcher', t_stage3_coarsen_is_limited_by_the_matcher)
+    check('stage 3 cascade-list: recipes, passes, refusals', t_stage3_cascade_list)
+    check('stage 2 merge: three recipes, three ids', t_merge_recipes_are_three_different_entries)
     check('stage 3 estimator / warp / refine are checked', t_stage3_fit_vocabulary_is_checked)
     check('stage 3 learned pins follow VERSION', t_stage3_learned_pins_follow_the_version)
     check('no codec: a new id, no old one moves', t_gap_without_codec_is_a_new_id_and_moves_no_old_one)

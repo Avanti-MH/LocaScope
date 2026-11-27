@@ -24,6 +24,9 @@ from locascope.core.stage3_localization.StageInterface import (LocalizationResul
 
 R = TypeVar('R')
 
+#: the factors `PointLocalizerConfig.coarsen` takes: tile_size (256) is a multiple of each, so a crop's pixel size stays whole
+COARSENS: Tuple[int, ...] = (1, 2, 4, 8)
+
 
 @dataclass(frozen=True)
 class PairVerdict:
@@ -94,44 +97,201 @@ def verify_pairs(cfg: 'PointLocalizerConfig', frame: FitFrame, src: np.ndarray, 
     return PairVerdict(H, keep, inliers, n_matches, success, refined, confidence)
 
 
+# ── the timing of one candidate's check ───────────────────────────────────────
+
+@dataclass(frozen=True)
+class CheckRecord:
+    '''What one candidate's check cost, for the output table (observed, never
+    identity): `check_s` its wall time alone, `read_px` the pixels of the crop
+    as read (at the read level), `match_px_q` / `match_px_c` the pixels the
+    matcher saw of the photo and of the crop, `coarsen` the factor, and the
+    steps' seconds -- read the crop, the crop's features, the match, the robust
+    fit, the refinement, the confidence -- 0 where a step did not run. The
+    steps overlap `check_s` only partly: the rest is waiting and glue. With
+    `workers` above 1 the checks of a photo overlap in time, so their `check_s`
+    add up to more than the photo's `t_s`.'''
+    check_s: float
+    read_px: int
+    match_px_q: int
+    match_px_c: int
+    coarsen: int
+    read_s: float
+    feat_s: float
+    match_s: float
+    fit_s: float
+    refine_s: float
+    conf_s: float
+
+    def row(self) -> Dict[str, Union[int, float]]:
+        '''The columns the output table gets at its end.'''
+        return dict(check_s=round(self.check_s, 4), read_px=self.read_px,
+                    match_px_q=self.match_px_q, match_px_c=self.match_px_c, coarsen=self.coarsen,
+                    read_s=round(self.read_s, 4), feat_s=round(self.feat_s, 4),
+                    match_s=round(self.match_s, 4), fit_s=round(self.fit_s, 4),
+                    refine_s=round(self.refine_s, 4), conf_s=round(self.conf_s, 4))
+
+
+class CheckTimer:
+    '''The one owner of a candidate's check timing: started with the candidate
+    (`PointLocalizer._reset`), stopped where its result is made. The steps'
+    seconds come from the localizer's `timing` dict (read, crop_sift, match,
+    ransac, refine, confidence), which the matchers write their own steps into;
+    a matcher that shows the matching a different size than the photo and the
+    crop it was given (LoFTR scales both) says so with `px_q` and `px_c`.'''
+
+    def __init__(self) -> None:
+        self.t0: float = time.perf_counter()
+
+    def stop(self, steps: Dict[str, float], device: Optional[torch.device], coarsen: int,
+             photo: np.ndarray, crop: np.ndarray) -> CheckRecord:
+        '''The record, the clock read after the GPU work of this check is done.'''
+        if device is not None and device.type == 'cuda':
+            torch.cuda.synchronize(device)
+        check_s: float = time.perf_counter() - self.t0
+        return CheckRecord(
+            check_s=check_s, read_px=int(crop.shape[0]) * int(crop.shape[1]),
+            match_px_q=int(steps.get('px_q', int(photo.shape[0]) * int(photo.shape[1]))),
+            match_px_c=int(steps.get('px_c', int(crop.shape[0]) * int(crop.shape[1]))),
+            coarsen=coarsen, read_s=steps.get('read', 0.0), feat_s=steps.get('crop_sift', 0.0),
+            match_s=steps.get('match', 0.0), fit_s=steps.get('ransac', 0.0),
+            refine_s=steps.get('refine', 0.0), conf_s=steps.get('confidence', 0.0))
+
+
 # ── the order candidates are verified in ──────────────────────────────────────
 
-def verify_in_rank_order(n: int, workers: int, verify: Callable[[int], R],
-                         stops: Optional[Callable[[R], bool]]) -> List[R]:
-    '''Ranks 0..n-1 handed out in order to `workers` threads. r* is the
-    smallest rank whose result `stops` says yes to. Once r* is known no rank
-    above it is handed out; the ones already running finish and their results
-    are dropped. Returns the results of ranks 0..r* by rank (0..n-1 where there
-    is no r* or `stops` is None). What comes back depends on the ranks alone,
-    not on `workers` or on which finished first.'''
-    lock: threading.Lock = threading.Lock()
+@dataclass(frozen=True)
+class Wave:
+    '''One wave of a schedule: how many ranks it hands out (None = all that
+    are left) and how many of them run at once (None = `workers`).'''
+    ranks: Optional[int]
+    width: Optional[int]
+
+
+@dataclass(frozen=True)
+class Schedule:
+    '''How the ranks are handed out, in waves: a wave starts when every rank of
+    the waves before it is done. The last wave takes all that are left.'''
+    waves: Tuple[Wave, ...]
+
+    def __post_init__(self) -> None:
+        if not self.waves or self.waves[-1].ranks is not None:
+            raise ValueError('a schedule has at least one wave and its last takes all the ranks that are left')
+        for wave in self.waves:
+            if (wave.ranks is not None and wave.ranks < 1) or (wave.width is not None and wave.width < 1):
+                raise ValueError(f'a wave hands out and runs at least one rank, got {wave}')
+
+
+#: `flat`: every rank, `workers` at once. `ramp`: rank 0 alone, ranks 1..3 three
+#: at once, then all: stage 2 ranks the candidates, so the first is the one
+#: most likely to be r* and the rest need not start before it is known. The 1
+#: and 3 were fixed beforehand, not picked on real photos.
+SCHEDULES: Dict[str, Schedule] = {
+    'flat': Schedule((Wave(None, None),)),
+    'ramp': Schedule((Wave(1, 1), Wave(3, 3), Wave(None, None))),
+}
+
+
+def wave_bounds(schedule: Schedule, n: int, workers: int) -> List[Tuple[int, int]]:
+    '''The schedule for `n` ranks and `workers` threads as (end rank exclusive,
+    width) per wave; the last end is `n`.'''
+    out: List[Tuple[int, int]] = []
+    end: int = 0
+    for wave in schedule.waves:
+        end = n if wave.ranks is None else min(n, end + wave.ranks)
+        width: int = workers if wave.width is None else min(wave.width, workers)
+        out.append((end, max(1, width)))
+    return out
+
+
+def _never() -> bool:
+    return False
+
+
+def verify_in_rank_order(n: int, workers: int,
+                         verify: Callable[[int, Callable[[], bool]], R],
+                         stops: Optional[Callable[[R], bool]],
+                         schedule: Schedule = SCHEDULES['flat']) -> List[R]:
+    '''Ranks 0..n-1 handed out in order to `workers` threads, in the waves of
+    `schedule`. r* is the smallest rank whose result `stops` says yes to. Once
+    r* is known no rank above it is handed out. Returns the results of ranks
+    0..r* by rank (0..n-1 where there is no r* or `stops` is None), as soon as
+    they are all in: the ranks above r* still running are not waited for. What
+    comes back depends on the ranks alone, not on `workers`, on the schedule or
+    on which finished first.
+
+    `verify(k, dropped)`: `dropped()` is True once rank k is known to be above
+    r*, its result is thrown away, and `verify` may return at once with any
+    value (None). It never turns back to False, so such a value is never in
+    what is returned. A rank that raises is an error of the call only if it is
+    at or below r*.'''
+    cond: threading.Condition = threading.Condition()
     nxt: int = 0
     r_star: Optional[int] = None
+    in_flight: int = 0
+    wave: int = 0
     done: Dict[int, R] = {}
+    errors: Dict[int, BaseException] = {}
+    bounds: List[Tuple[int, int]] = wave_bounds(schedule, n, workers)
+
+    def last() -> int:
+        return n - 1 if r_star is None else r_star
+
+    def finished(k: int) -> bool:
+        return k in done or k in errors
+
+    def complete() -> bool:
+        return all(finished(k) for k in range(last() + 1))
+
+    def can_take() -> bool:                     # inside `cond`
+        nonlocal wave
+        while wave < len(bounds) - 1 and all(finished(k) for k in range(bounds[wave][0])):
+            wave += 1
+        end, width = bounds[wave]
+        return nxt < end and in_flight < width
 
     def work() -> None:
-        nonlocal nxt, r_star
+        nonlocal nxt, r_star, in_flight
         while True:
-            with lock:
+            with cond:
+                while True:
+                    if nxt >= n or (r_star is not None and nxt > r_star):
+                        return
+                    if can_take():
+                        break
+                    cond.wait()
                 k: int = nxt
-                if k >= n or (r_star is not None and k > r_star):
-                    return
                 nxt += 1
-            r: R = verify(k)                    # outside the lock
-            with lock:
-                done[k] = r
-                if stops is not None and stops(r) and (r_star is None or k < r_star):
-                    r_star = k
+                in_flight += 1
+            r: Optional[R] = None
+            err: Optional[BaseException] = None
+            try:
+                r = verify(k, lambda k=k: r_star is not None and k > r_star)    # outside the lock
+            except BaseException as e:
+                err = e
+            with cond:
+                in_flight -= 1
+                if err is not None:
+                    errors[k] = err
+                else:
+                    done[k] = r
+                    if stops is not None and (r_star is None or k < r_star) and stops(r):
+                        r_star = k
+                cond.notify_all()
 
     w: int = min(workers, n)
     if w <= 1:
         work()
     else:
-        with ThreadPoolExecutor(max_workers=w) as pool:
-            for fut in [pool.submit(work) for _ in range(w)]:
-                fut.result()
-    last: int = n - 1 if r_star is None else r_star
-    return [done[k] for k in range(last + 1)]
+        pool: ThreadPoolExecutor = ThreadPoolExecutor(max_workers=w)
+        for _ in range(w):
+            pool.submit(work)
+        with cond:
+            cond.wait_for(complete)
+        pool.shutdown(wait=False)               # the dropped ranks give up at their next step boundary
+    bad: List[int] = [k for k in sorted(errors) if k <= last()]
+    if bad:
+        raise errors[bad[0]]
+    return [done[k] for k in range(last() + 1)]
 
 
 # ── config ────────────────────────────────────────────────────────────────────
@@ -166,7 +326,12 @@ class PointLocalizerConfig(IdentifiedConfig):
     (sift's `ratio`) is on its subclass. Every method's config shares this
     zero point, so two methods with the same fields have the same identity_id;
     their `Stage.id` (`<method>-<recipe>-<hex>`) and their records' `versions`
-    tell them apart.'''
+    tell them apart.
+
+    `coarsen` is the resolution the fit is made at: the candidate set's ds times
+    `coarsen` (the photo is not shrunk; `PointLocalizer.fit_scale`). `schedule`
+    is how the ranks are handed out (`SCHEDULES`); like `workers` it changes no
+    result.'''
     min_inliers: int = 10
     padding:     int = 2
     ransac_px:   float = 5.0
@@ -177,15 +342,20 @@ class PointLocalizerConfig(IdentifiedConfig):
     estimator:   str = 'ransac'
     warp:        str = 'homography'
     refine:      str = 'none'
+    coarsen:     int = 1
     workers:     int = 8
+    schedule:    str = 'flat'    # flat beat ramp on found and on unfound photos (848901: 2.44 vs 2.57 s, 10.84 vs 12.85 s)
 
     BASELINE = {'min_inliers': 10, 'padding': 2,
                 'ransac_px': 5.0, 'topk': 10,
                 'stop': False, 'confidence_type': 'ratio', 'min_confidence': 0.0,
-                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none'}
-    NOT_IDENTITY = ('workers',)
+                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none', 'coarsen': 1}
+    NOT_IDENTITY = ('workers', 'schedule')
     #: The crop, the fit and the confidence (ConfigIdentity rule 3); a method's own matcher is versioned by its subclass.
     VERSION = 0
+    #: The largest `coarsen` the method's matcher is run at (a subclass sets its own): the photo is not shrunk, so the scale gap
+    #: between photo and crop grows with it. Not a field, so not identity.
+    MAX_COARSEN: ClassVar[int] = 4
 
     def __post_init__(self) -> None:
         if self.confidence_type not in CONFIDENCE:
@@ -197,6 +367,13 @@ class PointLocalizerConfig(IdentifiedConfig):
             raise ValueError(f'no warp {self.warp!r}; they are {", ".join(WARPS)}')
         if self.refine not in REFINERS:
             raise ValueError(f'no refine {self.refine!r}; they are {", ".join(REFINERS)}')
+        if self.coarsen not in COARSENS:
+            raise ValueError(f'coarsen {self.coarsen!r} is not one of {", ".join(map(str, COARSENS))}')
+        if self.coarsen > type(self).MAX_COARSEN:
+            raise ValueError(f'{type(self).__name__}: coarsen {self.coarsen} is above this matcher\'s limit x{type(self).MAX_COARSEN} '
+                             f'(the photo is not shrunk, so the scale gap grows with it)')
+        if self.schedule not in SCHEDULES:
+            raise ValueError(f'no schedule {self.schedule!r}; they are {", ".join(SCHEDULES)}')
         if self.estimator not in WARPS[self.warp].estimators:
             legal: str = '; '.join(f'{w}: {", ".join(t.estimators)}' for w, t in WARPS.items())
             raise ValueError(f'estimator {self.estimator!r} does not fit warp {self.warp!r}; the legal ones are {legal}')
@@ -249,10 +426,16 @@ class PointLocalizationResult(LocalizationResult):
     crop_l0: Optional[Tuple[float, float, float, float]] = None
     pairs: Optional[np.ndarray] = field(default=None, repr=False)
     refined: bool = False
+    check: Optional[CheckRecord] = field(default=None, repr=False, compare=False)
 
     @property
     def localized(self) -> bool:
         return self.success
+
+    def check_row(self) -> Dict[str, Union[int, float]]:
+        '''What this candidate's check cost (`CheckRecord.row`): the columns the
+        output table appends after `row()`'s.'''
+        return {} if self.check is None else self.check.row()
 
     def row(self) -> Dict[str, Optional[Union[int, float, bool, str]]]:
         '''This result as one table row: the candidate it verified, where the
@@ -375,6 +558,7 @@ class PointLocalizer:
         self.cs = cs
         self.rank = rank
         self.timing: Dict[str, float] = {}           # TEMPORARY (stage 3 timing split)
+        self.timer: CheckTimer = CheckTimer()
         self.candidate: Optional[Candidate] = cs[rank] if cs is not None else None
         self.wsi_crop: Optional[np.ndarray] = None
         #: level-0 integer the crop's read started at: wsi_crop[0, 0]
@@ -386,13 +570,17 @@ class PointLocalizer:
         self.dst: Optional[np.ndarray] = None
         self.cost: Optional[np.ndarray] = None
         self.result: Optional[PointLocalizationResult] = None
+        #: whether this candidate's result is already known to be thrown away (`verify_in_rank_order`)
+        self.dropped: Callable[[], bool] = _never
 
     def localize_one(self, query: Union[np.ndarray, QueryPatchContainer],
                      cs: CandidateSet, rank: int = 0) -> PointLocalizationResult:
         '''Candidate `rank` of `cs` alone, for a caller that steps through the
         stage (the figures, test_locascope_stages).'''
         self.prepare(query, cs, rank)
-        return self.estimate_homography()
+        result: Optional[PointLocalizationResult] = self.estimate_homography()
+        assert result is not None                    # only a `dropped` that says yes gives None; here it is `_never`
+        return result
 
     def localize(self, query: Union[np.ndarray, QueryPatchContainer],
                  cs: CandidateSet, topk: int) -> LocalizationResultSet:
@@ -414,10 +602,11 @@ class PointLocalizer:
             feats.get(0)             # a matcher that does not turn the photo: its features once, up front
         kids: List['PointLocalizer'] = []            # TEMPORARY (stage 3 timing split)
 
-        def one(rank: int) -> PointLocalizationResult:
+        def one(rank: int, dropped: Callable[[], bool]) -> Optional[PointLocalizationResult]:
             loc: PointLocalizer = type(self)(self.cfg, self.device, self.matcher).build(self.reader)
             loc._reset(cut, cs, rank)
             loc.features = feats
+            loc.dropped = dropped
             kids.append(loc)                         # TEMPORARY (stage 3 timing split)
             return loc.estimate_homography()
 
@@ -427,13 +616,15 @@ class PointLocalizer:
             (lambda r: self.cfg.stops_at(r.success, r.confidence))
             if self.cfg.stop else None)         # nan >= x is False: nan is never r*
         results: List[PointLocalizationResult] = verify_in_rank_order(
-            n, self.cfg.workers, one, stops)
-        # TEMPORARY (stage 3 timing split): the candidates' steps added up
+            n, self.cfg.workers, one, stops, SCHEDULES[self.cfg.schedule])
+        # TEMPORARY (stage 3 timing split): the candidates' steps added up (the
+        # ranks above r* still running are not in it; the copies are taken
+        # because they go on writing)
         total: Dict[str, float] = {
             'wall': time.perf_counter() - t_wall, 'query_sift': feats.seconds,
             'candidates': float(len(kids)), 'query_kps': float(feats.n_keypoints())}
-        for kid in kids:
-            for key, seconds in kid.timing.items():
+        for kid in list(kids):
+            for key, seconds in list(kid.timing.items()):
                 total[key] = total.get(key, 0.0) + seconds
         self.last_timing = total
         return LocalizationResultSet(results=tuple(results))
@@ -452,8 +643,18 @@ class PointLocalizer:
 
     def frame(self) -> FitFrame:
         '''Where this candidate's fit lives (what the confidence and the refiner read).'''
-        return FitFrame(self.reader, self.query.img, self.cs.ds, self.cs.level,
+        ds_fit, level_fit = self.fit_scale()
+        return FitFrame(self.reader, self.query.img, ds_fit, level_fit,
                         self.crop_origin_l0, self.wsi_crop.shape[:2])
+
+    def fit_scale(self) -> Tuple[float, int]:
+        '''The frame (ds, level) the fit lives in, the one owner of it: the
+        candidate set's ds times `cfg.coarsen`, and the pyramid level that reads
+        it. With coarsen 1 it is the set's own (ds, level).'''
+        if self.cfg.coarsen == 1:
+            return float(self.cs.ds), int(self.cs.level)
+        ds: float = float(self.cs.ds) * self.cfg.coarsen
+        return ds, int(self.reader.level_of(ds))
 
     # ── Stage 1 ──────────────────────────────────────────────────────────────
 
@@ -466,9 +667,10 @@ class PointLocalizer:
 
         # The window's top-left, level px from the region's own origin
         local_x, local_y = cs.window_local(c)
-        # Window covers the query rounded up to whole tiles
-        win_w = int(np.ceil(self.query.width  / ts)) * ts
-        win_h = int(np.ceil(self.query.height / ts)) * ts
+        # What the candidate covers: an ordinary window is the query rounded up to whole tiles, a box its own size
+        rows, cols = c.read_tiles(self.query.width, self.query.height, ts)
+        win_w: int = cols * ts
+        win_h: int = rows * ts
 
         x0 = max(0, local_x - pad * ts)
         y0 = max(0, local_y - pad * ts)
@@ -486,9 +688,13 @@ class PointLocalizer:
         # the set's ds: a native read, no resampling. The integer it starts at
         # is what is booked -- not a level-n position, which would truncate.
         self.crop_origin_l0 = grid.local_to_l0(x0, y0)
+        # The same level-0 rectangle at the fit's ds: its pixel size is the
+        # set's divided by `coarsen` (whole: the sides are multiples of the tile).
+        ds_fit, level_fit = self.fit_scale()
+        c_fit: int = self.cfg.coarsen
         t_read: float = time.perf_counter()          # TEMPORARY (stage 3 timing split)
         crop = self.reader.read(self.crop_origin_l0[0], self.crop_origin_l0[1],
-                                ReadSpec(x1 - x0, y1 - y0), cs.ds, level=cs.level)
+                                ReadSpec((x1 - x0) // c_fit, (y1 - y0) // c_fit), ds_fit, level=level_fit)
         _timed(self.timing, 'read', t_read)          # TEMPORARY (stage 3 timing split)
         if crop is None:
             raise ValueError(f'crop at level-0 {self.crop_origin_l0} size '
@@ -517,19 +723,29 @@ class PointLocalizer:
 
     # ── Stage 3 ──────────────────────────────────────────────────────────────
 
-    def estimate_homography(self) -> PointLocalizationResult:
+    def estimate_homography(self) -> Optional[PointLocalizationResult]:
         '''The robust fit of the pairs, refined as the config says -> the
-        query's top-left and centre at level-0.'''
+        query's top-left and centre at level-0. None where `dropped` says the
+        result is thrown away: asked before each costly step (the read, the
+        matching, the fit), the candidate stops at the first yes.'''
+        if self.dropped():
+            return None
         if self.src is None:
+            if self.wsi_crop is None:
+                self.read_wsi_crop()
+            if self.dropped():
+                return None
             self.detect_and_match()
+        if self.dropped():
+            return None
 
         cs, c = self.cs, self.candidate
         n_matches = len(self.src)
 
-        # Fallback: the candidate window's own place. The query footprint is
-        # the ROTATED query's, so width/height swap at 90/270.
+        # Fallback: the candidate's own place. For a window the query footprint
+        # is the ROTATED query's (width/height swap at 90/270); a box is its span.
         h_q, w_q = self.query.img.shape[:2]
-        w_eff, h_eff = (h_q, w_q) if c.rotation in (90, 270) else (w_q, h_q)
+        w_eff, h_eff = c.fallback_px(w_q, h_q, cs.grids[c.region_index].tile_size)
         x0, y0 = (float(v) for v in cs.origin_l0(c))
         cx0, cy0 = x0 + w_eff / 2.0 * cs.ds, y0 + h_eff / 2.0 * cs.ds
 
@@ -543,7 +759,7 @@ class PointLocalizer:
             x0, y0 = frame.to_l0(*mapped[0])
             cx0, cy0 = frame.to_l0(*mapped[1])
 
-        ds = cs.ds
+        ds = frame.ds                    # the fit's frame (`fit_scale`); the fallback above is the set's window
         ox, oy = self.crop_origin_l0
         pairs = np.zeros((n_matches, 6), dtype=np.float64)
         if n_matches:
@@ -553,11 +769,13 @@ class PointLocalizer:
             pairs[:, 4] = self.cost
             pairs[:, 5] = v.keep
         crop_h, crop_w = self.wsi_crop.shape[:2]
+        check: CheckRecord = self.timer.stop(self.timing, self.device, self.cfg.coarsen,
+                                             self.query.img, self.wsi_crop)
         self.result = PointLocalizationResult(
             x0=float(x0), y0=float(y0), center_x0=float(cx0), center_y0=float(cy0),
             confidence=v.confidence,
             H=v.H, inlier_count=v.inliers, match_count=v.n_matches, success=v.success,
-            rank=self.rank, candidate=c, ds=ds, level=cs.level,
+            rank=self.rank, candidate=c, ds=ds, level=frame.level,
             crop_l0=(float(ox), float(oy), crop_w * ds, crop_h * ds),
-            pairs=pairs, refined=v.refined)
+            pairs=pairs, refined=v.refined, check=check)
         return self.result

@@ -9,6 +9,9 @@ bench's do for synthetic FoVs (locascope/cli/bench/bench_locascope.py).
     --slide-index N     only the Nth slide of ki67_with_photo (a Slurm array task)
     --slides NAME ...   only these
     --limit N           only the first N photos of each slide (a smoke run)
+    --photo-list TSV    only the photos (columns slide, index) on the list, and only
+                        the slides on it (a screening run); its indices are part of
+                        the `photos=<id>`, so a subset never mixes with the full set
 
 SLIDES: every slide of ki67_with_photo -- all of them are real cases, there is
 no val / test split here. A slide's photos are the folder `entry.related
@@ -97,11 +100,45 @@ def photo_files(folder: str) -> List[Tuple[int, Path]]:
     return list(enumerate(files))
 
 
-def photo_set_id(files: Sequence[Tuple[int, Path]]) -> str:
+def read_photo_list(path: str) -> Dict[str, List[int]]:
+    """`slide -> photo indices` of a photo list: a tsv whose header has the columns
+    `slide` and `index` (any others are ignored). An empty path is no list: `{}`."""
+    picked: Dict[str, List[int]] = {}
+    if not path:
+        return picked
+    lines: List[str] = Path(path).read_text().splitlines()
+    header: List[str] = lines[0].split('\t')
+    col_slide: int = header.index('slide')
+    col_index: int = header.index('index')
+    line: str
+    for line in lines[1:]:
+        if not line.strip():
+            continue
+        cells: List[str] = line.split('\t')
+        picked.setdefault(cells[col_slide], []).append(int(cells[col_index]))
+    return picked
+
+
+def select_photos(every: Sequence[Tuple[int, Path]],
+                  picked: Optional[Sequence[int]]) -> List[Tuple[int, Path]]:
+    """The photos of `every` whose index is in `picked`, in `every`'s order.
+    `picked` None = no list = all of them."""
+    if picked is None:
+        return list(every)
+    wanted: set = set(picked)
+    return [(index, p) for index, p in every if index in wanted]
+
+
+def photo_set_id(files: Sequence[Tuple[int, Path]],
+                 picked: Optional[Sequence[int]] = None) -> str:
     """One id for a folder of photos: each file as `name:bytes`, sorted by name,
     hashed. A photo added, removed, renamed or resized is another set; the
-    folder moved to another path is the same."""
+    folder moved to another path is the same. `picked` (a photo list's indices
+    for the slide) is part of the id: a subset is its own set, and with no list
+    (None) the id is the whole folder's, unchanged."""
     parts: List[str] = sorted(f'{p.name}:{p.stat().st_size}' for _, p in files)
+    if picked is not None:
+        parts.append('picked:' + ','.join(str(i) for i in sorted(set(picked))))
     return short_id(parts)
 
 
@@ -142,18 +179,26 @@ def answer_row(rs: LocalizationResultSet) -> Dict[str, Any]:
 
 def run_slide(name: str, args: argparse.Namespace,
               stages: Tuple[Stage, Stage, Stage], masks: MaskMaker,
-              mask_cfg: Any, own: str, run_clock: RunClock) -> None:
+              mask_cfg: Any, own: str, run_clock: RunClock,
+              photo_list: Dict[str, List[int]]) -> None:
+    picked: Optional[List[int]] = None
+    if photo_list:
+        if name not in photo_list:
+            print(f'== {name}: not in the photo list -- skipped', flush=True)
+            return
+        picked = photo_list[name]
     entry = locate(name, dataset=DATASET)
     folder: Optional[str] = entry.related.get('photos')
     if not folder or not Path(folder).is_dir():
         print(f'== {name}: no photos folder -- skipped', flush=True)
         return
     every: List[Tuple[int, Path]] = photo_files(folder)
-    files: List[Tuple[int, Path]] = every[:args.limit] if args.limit else every
+    chosen: List[Tuple[int, Path]] = select_photos(every, picked)
+    files: List[Tuple[int, Path]] = chosen[:args.limit] if args.limit else chosen
     path: str = str(entry.path)
     base: Cache.Address = Cache.Address(
         own, slide=Cache.wsi_stem_of(path), seg=mask_cfg.seg_id(),
-        region=mask_cfg.region_id(), photos=photo_set_id(every))
+        region=mask_cfg.region_id(), photos=photo_set_id(every, picked))
     print(f'== {name}   {len(files)} of {len(every)} photos   {folder}', flush=True)
 
     def photos() -> Iterator[Shot]:
@@ -214,6 +259,10 @@ def main() -> int:
     ap.add_argument('--limit', type=int, default=0,
                     help='only the first N photos of each slide (a smoke run); '
                          'recorded in the entries, so a full run does not hit them')
+    ap.add_argument('--photo-list', default='',
+                    help='a tsv with columns `slide` and `index`: only those photos, '
+                         'and only the slides on it (a screening run); part of the '
+                         "photo set id, so a subset has its own cache. Empty = all")
     ap.add_argument('--batch-size', type=int, default=None,
                     help="stage 2 encoder's batch (not identity)")
     ap.add_argument('--multi-gpu', action='store_true')
@@ -248,8 +297,12 @@ def main() -> int:
     t_start: float = time.time()
     run_clock: RunClock = RunClock()
     name: str
+    photo_list: Dict[str, List[int]] = read_photo_list(args.photo_list)
+    if photo_list:
+        print(f'photo list : {args.photo_list}   {len(photo_list)} slides, '
+              f'{sum(len(v) for v in photo_list.values())} photos', flush=True)
     for name in names:
-        run_slide(name, args, stages, masks, mask_cfg, own, run_clock)
+        run_slide(name, args, stages, masks, mask_cfg, own, run_clock, photo_list)
     if run_clock.slides:
         print('\n' + run_clock.report(['stage1']), flush=True)
     print(f'\nTotal wall time: {fmt_time(time.time() - t_start)}', flush=True)

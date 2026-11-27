@@ -28,7 +28,7 @@ class AlikedFeatures:
 
 class AlikedLightGlueMatcher:
     '''ALIKED keypoints and descriptors, matched by LightGlue; the package
-    defaults (ALIKED aliked-n16, max_num_keypoints -1, detection_threshold 0.2,
+    defaults (ALIKED aliked-n16, max_num_keypoints -1 (the package then keeps at most 20000, lightglue/aliked.py n_limit_max), detection_threshold 0.2,
     nms_radius 2; LightGlue filter_threshold 0.1, depth_confidence 0.95,
     width_confidence 0.99), the images at their own resolution (extract(..., resize=None): lightglue's ALIKED would otherwise resize to 1024). The model is
     loaded once and shared; every inference runs under one lock (the GPU is
@@ -67,17 +67,30 @@ class AlikedLightGlueMatcher:
             pts: np.ndarray = feats['keypoints'][0].detach().cpu().numpy()
         return AlikedFeatures(feats, unrotate_points(pts, (photo.shape[0], photo.shape[1]), rotation))
 
+    def _sync(self) -> None:
+        '''Wait for the GPU, so that a timed span ends when its work does.'''
+        if self.device.type == 'cuda':
+            torch.cuda.synchronize(self.device)
+
     def match(self, qf: AlikedFeatures, crop: np.ndarray,
               timing: Optional[Dict[str, float]] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         empty: Tuple[np.ndarray, np.ndarray, np.ndarray] = (
             np.zeros((0, 2), np.float32), np.zeros((0, 2), np.float32), np.zeros(0, np.float64))
         with self.lock, torch.no_grad():
+            if timing is not None:
+                self._sync()
             t_ext: float = time.perf_counter()       # TEMPORARY (stage 3 timing split)
             feats1: Dict[str, Any] = self.extractor.extract(self._image(crop), resize=None)
             n_crop: int = int(feats1['keypoints'].shape[1])
             if timing is not None:
+                self._sync()
                 _timed(timing, 'crop_sift', t_ext)   # TEMPORARY (stage 3 timing split)
                 timing['crop_kps'] = timing.get('crop_kps', 0.0) + n_crop  # TEMPORARY
+                # the pixels the extractor saw: both images at their own resolution (`CheckTimer`)
+                size_c: Any = feats1['image_size'][0]
+                size_q: Any = qf.feats['image_size'][0]
+                timing['px_c'] = float(size_c[0]) * float(size_c[1])
+                timing['px_q'] = float(size_q[0]) * float(size_q[1])
             if n_crop == 0 or len(qf) == 0:
                 return empty
             t_match: float = time.perf_counter()     # TEMPORARY (stage 3 timing split)
@@ -86,6 +99,7 @@ class AlikedLightGlueMatcher:
             scores: np.ndarray = out['scores'][0].detach().cpu().numpy()
             dst_all: np.ndarray = feats1['keypoints'][0].detach().cpu().numpy()
             if timing is not None:
+                self._sync()
                 _timed(timing, 'match', t_match)     # TEMPORARY (stage 3 timing split)
         if len(matches) == 0:
             return empty
@@ -103,9 +117,11 @@ class LocalizerAlikedLightGlueConfig(PointLocalizerConfig):
     BASELINE = {'min_inliers': 10, 'padding': 2,
                 'ransac_px': 5.0, 'topk': 10,
                 'stop': False, 'confidence_type': 'ratio', 'min_confidence': 0.0,
-                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none'}
+                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none', 'coarsen': 1}
     #: AlikedLightGlueMatcher's PINS and WEIGHTS: bump with them (a package version, a weight file, fine-tuned weights)
     VERSION = 1
+    #: ALIKED + LightGlue is run at x2 at most (user decision 2026-11-24)
+    MAX_COARSEN: ClassVar[int] = 2
 
 
 #: Named localizers, every field written out (test_config_identity's recipe
@@ -116,7 +132,7 @@ ALIKED_LIGHTGLUE_RECIPES: Dict[str, LocalizerAlikedLightGlueConfig] = {
                                                ransac_px=5.0, topk=100,
                                                stop=True, confidence_type='ncc',
                                                min_confidence=0.6, estimator='ransac',
-                                               warp='homography', refine='none', workers=12),
+                                               warp='homography', refine='none', coarsen=1, workers=12, schedule='flat'),
 }
 
 

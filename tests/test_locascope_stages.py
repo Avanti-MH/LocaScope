@@ -14,6 +14,7 @@ same kind of encoder, and re-wrote most of the same argparse flags.
     python tests/test_locascope_stages.py --only ecc
     python tests/test_locascope_stages.py --only rot
     python tests/test_locascope_stages.py --only learned
+    python tests/test_locascope_stages.py --only fullscan
 
 `--only rot` is `unrotate_points` against `np.rot90` (CPU, no model); `--only learned`
 is the learned matchers (`aliked-lightglue`, `loftr`) finding a known similarity on a
@@ -23,7 +24,8 @@ descriptors (what `test_sift_matcher.py` was, merged in): no slide, no model, a
 few seconds, CPU or GPU. A run that includes stage 3 does it first (`[3b]`).
 `--only stop` is stage 3's verification order (`verify_in_rank_order`) and its
 answer (`LocalizationResultSet.best`) on made-up results; a run that includes
-stage 3 does it too (`[3c]`).
+stage 3 does it too (`[3c]`); `[3d]` is the fit at coarsen 1 / 2 / 4 on the real candidate; `[3e]` is a `BoxCandidate`
+around it read at coarsen 1 and 2.
 
 `--stages` is a CONTIGUOUS run: `1`, `1,2`, `1,2,3`, `2,3` are the only legal
 values -- never a bare `3` (stage 3 needs stage 2's retrieval result to
@@ -57,10 +59,11 @@ import os
 import random
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import replace
 from types import SimpleNamespace
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -85,14 +88,20 @@ from locascope.core.stage1_estimation.KnnEstMpp import KnnEstMpp, KnnEstMppConfi
 from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (            # noqa: E402
     RetrieverSlidingWinSimRot, RetrieverSlidingWinSimRotConfig, _sim_tensors)
 from locascope.core.stage2_retrieval.Context import rotate_query                          # noqa: E402
+from locascope.core.stage2_retrieval.RetrieverMergeBoxes import (MERGE_RECIPES, RetrieverMergeBoxes, merged_candidates,  # noqa: E402
+                                                                snapped)
+from locascope.core.stage2_retrieval.Retriever import RetrievalOutput                      # noqa: E402
+from locascope.core.stage2_retrieval.StageInterface import BoxCandidate, CandidateSet     # noqa: E402
 from locascope.core import stage3_localization                                            # noqa: E402
 from locascope.core.stage3_localization.PointFit import ESTIMATORS, WARPS, fit_homography  # noqa: E402
-from locascope.core.stage3_localization.PointLocalizer import verify_in_rank_order        # noqa: E402
+from locascope.core.stage3_localization.PointLocalizer import SCHEDULES, verify_in_rank_order  # noqa: E402
 from locascope.core.stage3_localization.PointMatching import unrotate_points              # noqa: E402
 from locascope.core.stage3_localization.LocalizerSift import (SIFT_RECIPES, LocalizerSift,  # noqa: E402
                                                               knn_ratio_matches)
 from locascope.core.stage3_localization.FitView import ecc_refine, grey_ncc          # noqa: E402
 from locascope.core.stage3_localization.StageInterface import LocalizationResultSet  # noqa: E402
+from locascope.core.stage3_localization.LocalizerCascadeList import (CASCADE_LIST_RECIPES, LocalizerCascadeList,  # noqa: E402
+                                                                     LocalizerCascadeListConfig, CascadePass)
 
 
 # ── --stages ─────────────────────────────────────────────────────────────────
@@ -423,26 +432,116 @@ def stop_checks() -> bool:
             results.append((name, False))
             print(f'  FAIL  {name}: {exc}')
 
-    def slow_verify(k: int) -> int:
+    def slow_verify(k: int, dropped: Callable[[], bool]) -> int:
         time.sleep(random.uniform(0.0, 0.01))
         return k
 
+    schedules: List[str] = list(SCHEDULES)
+
     def same_prefix_whatever_the_workers() -> None:
         want: List[int] = list(range(7))                             # r* = 6 : the first k >= 6
-        for workers in (1, 4, 12):
-            got: List[int] = verify_in_rank_order(40, workers, slow_verify, lambda r: r >= 6)
-            assert got == want, f'workers {workers}: {got}'
+        for schedule in schedules:
+            for workers in (1, 4, 12):
+                got: List[int] = verify_in_rank_order(40, workers, slow_verify, lambda r: r >= 6, SCHEDULES[schedule])
+                assert got == want, f'{schedule} workers {workers}: {got}'
 
     def no_stops_gives_all() -> None:
-        assert verify_in_rank_order(20, 4, slow_verify, None) == list(range(20))
+        for schedule in schedules:
+            for workers in (1, 4, 12):
+                assert verify_in_rank_order(20, workers, slow_verify, None, SCHEDULES[schedule]) == list(range(20)), (schedule, workers)
 
     def no_rank_passes_gives_all() -> None:
-        assert verify_in_rank_order(20, 4, slow_verify, lambda r: False) == list(range(20))
+        for schedule in schedules:
+            for workers in (1, 4, 12):
+                assert verify_in_rank_order(20, workers, slow_verify, lambda r: False, SCHEDULES[schedule]) == list(range(20)), (schedule, workers)
 
     def rank_zero_gives_one() -> None:
-        for workers in (1, 4):
-            got: List[int] = verify_in_rank_order(20, workers, slow_verify, lambda r: True)
-            assert got == [0], f'workers {workers}: {got}'
+        for schedule in schedules:
+            for workers in (1, 4, 12):
+                got: List[int] = verify_in_rank_order(20, workers, slow_verify, lambda r: True, SCHEDULES[schedule])
+                assert got == [0], f'{schedule} workers {workers}: {got}'
+
+    def ramp_runs_rank_zero_alone() -> None:
+        lock: threading.Lock = threading.Lock()
+        running: List[int] = [0]
+        seen: dict = {}
+
+        def verify(k: int, dropped: Callable[[], bool]) -> int:
+            with lock:
+                running[0] += 1
+                seen[k] = running[0]
+            time.sleep(0.02)
+            with lock:
+                running[0] -= 1
+            return k
+
+        verify_in_rank_order(12, 12, verify, None, SCHEDULES['ramp'])
+        assert seen[0] == 1, f'rank 0 saw {seen[0]} running'
+        assert all(seen[k] <= 3 for k in (1, 2, 3)), f'ranks 1..3 saw {[seen[k] for k in (1, 2, 3)]}'
+
+    def returns_before_dropped_finish() -> None:
+        started: List[threading.Event] = [threading.Event() for _ in range(4)]
+        finished: List[threading.Event] = [threading.Event() for _ in range(4)]
+        release: threading.Event = threading.Event()
+        saw: dict = {}
+
+        def verify(k: int, dropped: Callable[[], bool]) -> int:
+            started[k].set()
+            if k == 0:
+                assert all(e.wait(5.0) for e in started[1:]), 'ranks 1..3 never started'     # r* is set only once they are running
+                return 0
+            for _ in range(5000):                                    # until the scheduler has marked this rank (a poll of a flag, not a race)
+                if dropped():
+                    break
+                time.sleep(0.001)
+            saw[k] = dropped()
+            release.wait(5.0)                                        # held until the call has returned: it must not wait for this rank
+            finished[k].set()
+            return k
+
+        t0: float = time.perf_counter()
+        try:
+            got: List[int] = verify_in_rank_order(4, 4, verify, lambda r: True, SCHEDULES['flat'])
+            took: float = time.perf_counter() - t0
+            assert got == [0], got
+            assert took < 2.0, f'{took:.2f} s: it waited for the dropped ranks'
+            assert not any(e.is_set() for e in finished[1:]), 'the dropped ranks were over before the call returned: nothing was tested'
+        finally:
+            release.set()
+        assert all(e.wait(5.0) for e in finished[1:]), 'the dropped ranks did not give up'
+        assert saw == {1: True, 2: True, 3: True}, saw
+
+    def dropped_rank_error_is_ignored() -> None:
+        def verify(k: int, dropped: Callable[[], bool]) -> int:
+            if k == 2:
+                time.sleep(0.05)
+                raise RuntimeError('rank 2')
+            return k
+        for schedule in schedules:
+            got: List[int] = verify_in_rank_order(6, 4, verify, lambda r: r == 0, SCHEDULES[schedule])
+            assert got == [0], (schedule, got)
+
+    def needed_rank_error_raises() -> None:
+        def verify(k: int, dropped: Callable[[], bool]) -> int:
+            if k == 1:
+                raise RuntimeError('rank 1')
+            return k
+        for schedule in schedules:
+            try:
+                verify_in_rank_order(8, 4, verify, lambda r: r == 3, SCHEDULES[schedule])
+            except RuntimeError as exc:
+                assert str(exc) == 'rank 1', exc
+            else:
+                raise AssertionError(f'{schedule}: no error raised')
+
+    def no_placeholder_returned() -> None:
+        def verify(k: int, dropped: Callable[[], bool]) -> Optional[int]:
+            time.sleep(random.uniform(0.0, 0.005))
+            return None if dropped() else k
+        for _ in range(200):
+            got: List[Optional[int]] = verify_in_rank_order(10, 6, verify, lambda r: r is not None and r >= 3,
+                                                            SCHEDULES[random.choice(schedules)])
+            assert got == [0, 1, 2, 3], got
 
     def best_of(conf: List[float], localized: List[bool]) -> int:
         made: List[SimpleNamespace] = [SimpleNamespace(confidence=c, rank=i, localized=loc)
@@ -463,6 +562,11 @@ def stop_checks() -> bool:
     check('stops None: every rank', no_stops_gives_all)
     check('no rank passes: every rank', no_rank_passes_gives_all)
     check('r* = 0: one result', rank_zero_gives_one)
+    check('ramp: rank 0 alone, ranks 1..3 at most three at once', ramp_runs_rank_zero_alone)
+    check('returns before the dropped ranks finish; they see dropped()', returns_before_dropped_finish)
+    check('a dropped rank\'s error is ignored', dropped_rank_error_is_ignored)
+    check('a needed rank\'s error is raised', needed_rank_error_raises)
+    check('no placeholder in what is returned (200 runs)', no_placeholder_returned)
     check('best: nan last, a localized nan before an unlocalized one, ties by rank', best_cases)
 
     failed: List[str] = [n for n, ok in results if not ok]
@@ -634,6 +738,147 @@ def rot_checks() -> bool:
     return not failed
 
 
+def fullscan_checks() -> bool:
+    """FullScan's window layouts (`FullScanWindows.layout`) on a made-up slide of three separate pieces of tissue (one under a window, one over, one under a
+    tile): the ids (`tissue-bbox` is the id the cache already holds), `regions` puts a window on every region and none between them, `tissue-bbox` does
+    put some between. No real slide and no model."""
+    from locascope.baselines.FullScan import FULLSCAN_RECIPES, WINDOW_LAYOUTS, FullScanWindows, Windows   # noqa: PLC0415
+    from locascope.core.tiles.TissueMask import SlideMask, TissueRegion                                    # noqa: PLC0415
+    results: List[Tuple[str, bool]] = []
+
+    def check(name: str, fn: Callable[[], None]) -> None:
+        try:
+            fn()
+            results.append((name, True))
+            print(f'  ok    {name}')
+        except Exception as exc:                                     # noqa: BLE001
+            results.append((name, False))
+            print(f'  FAIL  {name}: {exc}')
+
+    seg_id: str = 'hest-caadecfe1e1afe67'
+    region_id: str = '4f53cda18c2baa0c'
+    slide_wh: Tuple[int, int] = (40960, 40960)
+    mask_ds: int = 64
+    pieces: List[Tuple[int, int, int, int]] = [(2048, 2048, 12288, 10240), (20480, 22528, 19520, 16472), (30000, 2048, 1000, 1000)]   # x, y, w, h level-0
+    raster: np.ndarray = np.zeros((slide_wh[1] // mask_ds, slide_wh[0] // mask_ds), dtype=bool)
+    for x, y, w, h in pieces:
+        raster[y // mask_ds:-(-(y + h) // mask_ds), x // mask_ds:-(-(x + w) // mask_ds)] = True
+    slide_mask: SlideMask = SlideMask(mask=raster, origin=(0, 0), span=slide_wh, mask_ds=float(mask_ds))
+    regions: List[TissueRegion] = [TissueRegion(x, y, w, h, i) for i, (x, y, w, h) in enumerate(pieces)]
+    tissue: Any = SimpleNamespace(patchable=lambda side: SimpleNamespace(tissue_regions=regions))
+
+    def made(recipe: str, layout: str) -> Tuple[FullScanWindows, Windows]:
+        cfg: FullScanWindows = replace(FULLSCAN_RECIPES[recipe], layout=layout)
+        return cfg, cfg.windows(slide_mask, tissue, slide_wh, 0, float(cfg.shrink))
+
+    def ids() -> None:
+        assert replace(FULLSCAN_RECIPES['ds8'], layout='tissue-bbox').id(seg_id, region_id) == 'fullscan-16384px-ds8-085f2ba0f29a3172'
+        assert replace(FULLSCAN_RECIPES['ds4'], layout='tissue-bbox').id(seg_id, region_id) == 'fullscan-8192px-ds4-917d058c485f7d00'
+        for recipe in ('ds8', 'ds4'):
+            new: str = FULLSCAN_RECIPES[recipe].id(seg_id, region_id)
+            old: str = replace(FULLSCAN_RECIPES[recipe], layout='tissue-bbox').id(seg_id, region_id)
+            assert new != old and new.startswith('fullscan-regions-'), (new, old)
+        assert set(WINDOW_LAYOUTS) == {'tissue-bbox', 'regions'}
+
+    def regions_cover() -> None:
+        for recipe in ('ds8', 'ds4'):
+            cfg, win = made(recipe, 'regions')
+            assert win.n_regions == 3 and win.n_own_windows == 1, (win.n_regions, win.n_own_windows)
+            small: Any = win.cs.grids[2]                                    # the region under one tile: one window, the region itself
+            assert small.tile_size < cfg.tile_size and abs(small.width * cfg.shrink - 1000) < cfg.shrink, (small.tile_size, small.width)
+            assert [(c.row, c.col) for c in win.cs.candidates if c.region_index == 2] == [(0, 0)]
+            seen: set = {c.region_index for c in win.cs.candidates}
+            assert seen == {0, 1, 2}, f'{recipe}: windows on regions {seen}'
+            side: int = cfg.window_px
+            for c in win.cs.candidates:
+                ox, oy = win.cs.origin_l0(c)
+                r: TissueRegion = regions[c.region_index]
+                assert r.x <= ox < r.x + max(r.w, side) and r.y <= oy < r.y + max(r.h, side), (recipe, c.region_index, ox, oy)
+
+    def flush_last_window() -> None:
+        cfg, win = made('ds8', 'regions')
+        cols: List[int] = sorted({c.col for c in win.cs.candidates if c.region_index == 1})
+        grid: Any = win.cs.grids[1]
+        assert cols == [0, grid.grid_cols - cfg.cell_tiles], (cols, grid.grid_cols)      # the last window ends on the last whole tile
+        assert {c.col for c in win.cs.candidates if c.region_index == 0} == {0}          # a region under a window is one window
+
+    def bbox_has_windows_between() -> None:
+        cfg, win = made('ds8', 'tissue-bbox')
+        assert win.n_regions == 1
+        n_between: int = 0
+        for c in win.cs.candidates:
+            ox, oy = win.cs.origin_l0(c)
+            if not any(r.x <= ox < r.x + r.w and r.y <= oy < r.y + r.h for r in regions):
+                n_between += 1
+        assert n_between > 0, 'every window of tissue-bbox is on a region: the made-up slide tests nothing'
+        _, again = made('ds8', 'regions')
+        assert len(win.cs) != len(again.cs)
+
+    def overlap_ids() -> None:
+        # the parts strings of the overlap-0 recipes as they were before `overlap` existed: the ids of the entries already written hang on them
+        assert FULLSCAN_RECIPES['ds8'].parts() == ['condition="full-scan-windows"', 'window_px=16384', 'shrink=8', 'tile_size=256', 'overlap=false',
+                                                   'raw_topk=1000', 'min_tissue_cells=1', 'layout="regions"']
+        assert FULLSCAN_RECIPES['ds4'].parts() == ['condition="full-scan-windows"', 'window_px=8192', 'shrink=4', 'tile_size=256', 'overlap=false',
+                                                   'raw_topk=1000', 'min_tissue_cells=1', 'layout="regions"']
+        assert FULLSCAN_RECIPES['ds8'].name == 'fullscan-regions-16384px-ds8' and FULLSCAN_RECIPES['ds4'].name == 'fullscan-regions-8192px-ds4'
+        for base, ov in (('ds8', 'ds8-ov50'), ('ds4', 'ds4-ov50')):
+            assert FULLSCAN_RECIPES[ov] == replace(FULLSCAN_RECIPES[base], overlap=0.5)
+            parts: List[str] = FULLSCAN_RECIPES[ov].parts()
+            assert 'overlap=0.5' in parts and 'overlap=false' not in parts, parts
+            assert FULLSCAN_RECIPES[ov].id(seg_id, region_id) != FULLSCAN_RECIPES[base].id(seg_id, region_id)
+        assert FULLSCAN_RECIPES['ds8-ov50'].id(seg_id, region_id).startswith('fullscan-regions-ov50-16384px-ds8-')
+        assert FULLSCAN_RECIPES['ds4-ov50'].name == 'fullscan-regions-ov50-8192px-ds4'
+
+    def overlap_invalid() -> None:
+        bad: List[Dict[str, Any]] = [dict(overlap=0.25), dict(overlap=1.0), dict(overlap=-0.5), dict(window_px=2048, shrink=8, overlap=0.5)]   # last: one tile, no half
+        for kw in bad:
+            try:
+                replace(FULLSCAN_RECIPES['ds8'], **kw)
+            except ValueError:
+                continue
+            raise AssertionError(f'{kw} did not raise')
+
+    def overlap_windows() -> None:
+        n: int = 3
+        cfg: FullScanWindows = FULLSCAN_RECIPES['ds4-ov50']
+        side: int = cfg.window_px
+        half: int = side // 2
+        x0: int = 4096
+        box: Tuple[int, int, int, int] = (x0, x0, n * side, n * side)                  # x, y, w, h: a box of n x n windows
+        small: np.ndarray = np.zeros((slide_wh[1] // mask_ds, slide_wh[0] // mask_ds), dtype=bool)
+        small[box[1] // mask_ds:(box[1] + box[3]) // mask_ds, box[0] // mask_ds:(box[0] + box[2]) // mask_ds] = True
+        sm: SlideMask = SlideMask(mask=small, origin=(0, 0), span=slide_wh, mask_ds=float(mask_ds))
+        one: Any = SimpleNamespace(patchable=lambda s: SimpleNamespace(tissue_regions=[TissueRegion(*box, 0)]))
+        win: Windows = cfg.windows(sm, one, slide_wh, 0, float(cfg.shrink))
+        origins: List[Tuple[float, float]] = [win.cs.origin_l0(c) for c in win.cs.candidates]
+        xs: List[float] = sorted({o[0] for o in origins})
+        ys: List[float] = sorted({o[1] for o in origins})
+        assert len(win.cs) == (2 * n - 1) ** 2, len(win.cs)
+        assert xs == [x0 + k * half for k in range(2 * n - 1)] and ys == xs, (xs, ys)    # starts half a window apart along both axes
+        assert len(set(origins)) == len(origins)
+        edge: int = half                                                               # away from the box edge: a margin of one stride
+        step: int = 1024
+        for px in range(x0 + edge, x0 + n * side - edge, step):
+            for py in range(x0 + edge, x0 + n * side - edge, step):
+                k: int = sum(ox <= px < ox + side and oy <= py < oy + side for ox, oy in origins)
+                assert k >= 2, (px, py, k)
+
+    print('FullScan window layouts')
+    check('ids: tissue-bbox keeps the cached ids, regions are new', ids)
+    check('overlap 0: ids and parts as before; overlap 0.5: its own ids', overlap_ids)
+    check('overlap: only 0 and 0.5, a whole-tile step', overlap_invalid)
+    check('overlap 0.5: starts half a window apart, (2n-1)^2 windows, covered twice', overlap_windows)
+    check('regions: a window on every region, none outside', regions_cover)
+    check('regions: a region under a window is one; the last window is flush', flush_last_window)
+    check('tissue-bbox: windows between the regions', bbox_has_windows_between)
+
+    failed: List[str] = [n for n, ok in results if not ok]
+    print(f'{len(results) - len(failed)}/{len(results)} passed')
+    if failed:
+        print('failed: ' + ', '.join(failed))
+    return not failed
+
+
 def learned_checks() -> bool:
     """The learned methods' matchers (`aliked-lightglue`, `loftr`, built by `stage3_localization.recipe`, which runs
     `check_installed`) on a made-up texture: a 1200 x 1200 smooth noise
@@ -726,6 +971,163 @@ def check_stage3_matcher(wsi, query_qc, cs, args, device, gpu_result) -> bool:
     return ok and same
 
 
+def check_stage3_coarsen(wsi, query_qc, cs, args, device, base_result) -> bool:
+    """The fit made at `coarsen` 1, 2 and 4 times the candidate's ds (the photo not shrunk) on this very candidate: all three succeed, the centres of x2 and
+    x4 are within 8 level-0 px of x1's, the result's ds is `cs.ds * coarsen`, the crop's level-0 box is the same size (to the rounding of a crop's pixel
+    size), and coarsen 1 is the stage as it was: its row is `base_result`'s, column for column."""
+    ok: bool = True
+    results: dict = {}
+    for c in (1, 2, 4):
+        localizer = LocalizerSift(replace(SIFT_RECIPES['default'], min_inliers=args.min_inliers, padding=args.padding, coarsen=c), device).build(wsi)
+        results[c] = localizer.localize_one(query_qc, cs)
+        r = results[c]
+        print(f'  x{c}  success={r.success}  matches={r.match_count}  inliers={r.inlier_count}  centre=({r.center_x0:.2f}, {r.center_y0:.2f})  '
+              f'ds={r.ds:g}  crop={r.crop_l0[2]:.0f}x{r.crop_l0[3]:.0f}')
+        good: bool = bool(r.success) and abs(float(r.ds) - float(cs.ds) * c) < 1e-9
+        for k in (2, 4):
+            if c == k:
+                good = good and math.hypot(r.center_x0 - results[1].center_x0, r.center_y0 - results[1].center_y0) <= 8.0
+        good = good and abs(r.crop_l0[2] - results[1].crop_l0[2]) <= c * float(cs.ds) and abs(r.crop_l0[3] - results[1].crop_l0[3]) <= c * float(cs.ds)
+        print(f'  [{"ok" if good else "FAIL"}] coarsen {c}')
+        ok &= good
+    same: bool = repr(results[1].row()) == repr(base_result.row())
+    print(f'  [{"ok" if same else "FAIL"}] coarsen 1 is the row the stage gave without it')
+    return ok and same
+
+
+def check_stage3_box(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
+    """A `BoxCandidate` holding the best window (a window's length on each side, as far as its region allows) read by stage 3 as a window is, at coarsen 1
+    and 2 (`sift:ncc-stop-magsac`): both succeed, the centres are within 8 level-0 px of the window's own answer, and the crop's level-0 box is the box
+    plus the padding on each side, clipped to the region."""
+    best = cs.best
+    grid = cs.grids[best.region_index]
+    tile: int = int(grid.tile_size)
+    rows, cols = cs.window_tiles(best, query_qc)
+    lx, ly = cs.window_local(best)
+    snap: Tuple[int, int, int, int] = snapped((lx - cols * tile, ly - rows * tile, lx + 2 * cols * tile, ly + 2 * rows * tile), tile,
+                                              (int(grid.grid_rows), int(grid.grid_cols)))
+    box: BoxCandidate = BoxCandidate(best.region_index, 'main', snap[0], snap[1], best.rotation, best.score,
+                                     span=(snap[2] - snap[0], snap[3] - snap[1]), members=3, rotations=(best.rotation,))
+    box_cs: CandidateSet = replace(cs, candidates=(box,))
+    bx, by = box_cs.window_local(box)
+    pad: int = int(args.padding) * tile
+    want_w: float = (min(int(grid.width), bx + box.span[1] * tile + pad) - max(0, bx - pad)) * float(cs.ds)
+    want_h: float = (min(int(grid.height), by + box.span[0] * tile + pad) - max(0, by - pad)) * float(cs.ds)
+    print(f'  window {rows}x{cols} tiles, box {box.span[0]}x{box.span[1]} tiles, crop expected {want_w:.0f}x{want_h:.0f} level-0 px')
+    ok: bool = box.span[0] >= rows and box.span[1] >= cols
+    recipe = replace(SIFT_RECIPES['ncc-stop-magsac'], padding=args.padding)
+    window_result = LocalizerSift(recipe, device).build(wsi).localize_one(query_qc, replace(cs, candidates=(best,)))
+    for c in (1, 2):
+        r = LocalizerSift(replace(recipe, coarsen=c), device).build(wsi).localize_one(query_qc, box_cs)
+        good: bool = (bool(r.success) and math.hypot(r.center_x0 - window_result.center_x0, r.center_y0 - window_result.center_y0) <= 8.0
+                      and abs(r.crop_l0[2] - want_w) <= c * float(cs.ds) and abs(r.crop_l0[3] - want_h) <= c * float(cs.ds))
+        print(f'  x{c}  success={r.success}  centre=({r.center_x0:.2f}, {r.center_y0:.2f})  crop={r.crop_l0[2]:.0f}x{r.crop_l0[3]:.0f}')
+        print(f'  [{"ok" if good else "FAIL"}] a box read at coarsen {c}')
+        ok &= good
+    return ok
+
+
+def check_stage3_cascade_list(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
+    """`cascade-list:nms-x4-seed-x2-sift-ncc-stop-magsac` (`LocalizerCascadeList`) against the single-pass arms it is made of. (a) `merged_candidates` is what
+    `RetrieverMergeBoxes.run_candidates` makes, for the three Merge recipes. (b) The run is pass 1's checks (`LocalizerSift` at x4 on the `nms` list, 100
+    boxes) and, only when pass 1 found nothing, pass 2's (x2, the `seed` list): same candidates, centres and confidences; `rank` runs from 0 without a gap,
+    `pass_rank` restarts at 1 in pass 2. (c) With pass 1 forced not to find (`min_confidence=2.0`) both passes' rows are there. (d) Every row has `list_pass`,
+    `list_name`, `pass_rank`, `merge_s`, `pass_s` and the box columns; `merge_s` is above 0 and within `pass_s`; `pair_rows` carry the run's rank."""
+    ok: bool = True
+    for k, mcfg in MERGE_RECIPES.items():
+        by_function: CandidateSet = merged_candidates(cs, query_qc, mcfg)
+        by_phase: CandidateSet = RetrieverMergeBoxes(mcfg, device).run_candidates(RetrievalOutput(candidates=cs), query_qc).candidates
+        same: bool = by_function.candidates == by_phase.candidates and len(by_function) > 0
+        print(f'  [{"ok" if same else "FAIL"}] merged_candidates == run_candidates ({k}: {len(by_function)} boxes of {len(cs)} windows)')
+        ok &= same
+
+    base: LocalizerCascadeListConfig = CASCADE_LIST_RECIPES['nms-x4-seed-x2-sift-ncc-stop-magsac']
+
+    def tuned(p: CascadePass) -> CascadePass:
+        return replace(p, localizer=replace(p.localizer, min_inliers=args.min_inliers, padding=args.padding))
+
+    def run(cfg: LocalizerCascadeListConfig) -> List[Any]:
+        return list(LocalizerCascadeList(cfg, device).build(wsi).localize(query_qc, cs, cfg.topk))
+
+    def single(p: CascadePass) -> List[Any]:
+        boxes: CandidateSet = merged_candidates(cs, query_qc, p.merge)
+        return list(LocalizerSift(p.localizer, device).build(wsi).localize(query_qc, boxes, int(p.localizer.topk)))
+
+    def alike(r: Any, e: Any) -> bool:
+        both_nan: bool = math.isnan(r.confidence) and math.isnan(e.confidence)
+        return (r.candidate == e.candidate and r.center_x0 == e.center_x0 and r.center_y0 == e.center_y0
+                and (both_nan or r.confidence == e.confidence))
+
+    def matches(got: List[Any], expected: List[Any], first_pass: int) -> bool:
+        return (len(got) == len(expected) and all(alike(g.inner, e) and g.list_pass == first_pass for g, e in zip(got, expected)))
+
+    cfg: LocalizerCascadeListConfig = replace(base, first=tuned(base.first), second=tuned(base.second))
+    got: List[Any] = run(cfg)
+    exp1: List[Any] = single(cfg.first)
+    n1: int = sum(1 for r in got if r.list_pass == 1)
+    found1: bool = any(cfg.first.localizer.stops_at(r.localized, r.confidence) for r in exp1)
+    ok_1: bool = matches(got[:n1], exp1, 1)
+    ok_2: bool = True
+    if found1:
+        ok_2 = len(got) == n1
+    else:
+        exp2: List[Any] = single(cfg.second)
+        ok_2 = matches(got[n1:], exp2, 2) and all(g.inner.rank + 1 == g.row()['pass_rank'] for g in got[n1:])
+        ok_2 &= bool(got[n1:]) and got[n1].row()['pass_rank'] == 1
+    ranks_ok: bool = [r.rank for r in got] == list(range(len(got)))
+    print(f'  pass 1 {"found" if found1 else "did not find"}: {n1} checks of pass 1, {len(got) - n1} of pass 2')
+    print(f'  [{"ok" if ok_1 and ok_2 else "FAIL"}] the rows are the single-pass arms\' rows')
+    print(f'  [{"ok" if ranks_ok else "FAIL"}] rank runs from 0 without a gap')
+    ok &= ok_1 and ok_2 and ranks_ok
+
+    forced: LocalizerCascadeListConfig = replace(cfg, first=replace(cfg.first, localizer=replace(cfg.first.localizer, min_confidence=2.0)))
+    both: List[Any] = run(forced)
+    m1: int = sum(1 for r in both if r.list_pass == 1)
+    exp_a: List[Any] = single(forced.first)
+    exp_b: List[Any] = single(forced.second)
+    forced_ok: bool = (m1 == len(exp_a) and matches(both[:m1], exp_a, 1) and len(both) >= m1
+                       and all(g.list_pass == 2 for g in both[m1:]) and len(both) - m1 == len(exp_b)
+                       and all(alike(g.inner, e) for g, e in zip(both[m1:], exp_b)) and [r.rank for r in both] == list(range(len(both)))
+                       and (not exp_b or both[m1].row()['pass_rank'] == 1))
+    print(f'  forced: {m1} checks of pass 1, {len(both) - m1} of pass 2')
+    print(f'  [{"ok" if forced_ok else "FAIL"}] with pass 1 forced not to find, pass 2 follows it and its rows are the single arm\'s')
+    ok &= forced_ok
+
+    want: Tuple[str, ...] = ('list_pass', 'list_name', 'pass_rank', 'merge_s', 'pass_s', 'span_rows', 'span_cols', 'members', 'rotations')
+    cols_ok: bool = bool(both) and all(all(c in r.row() for c in want) for r in both)
+    time_ok: bool = bool(both) and all(0.0 < r.merge_s <= r.pass_s for r in both)
+    pairs_ok: bool = all(all(p['rank'] == r.rank + 1 for p in r.pair_rows()) for r in both)
+    print(f'  [{"ok" if cols_ok else "FAIL"}] the row has the cascade-list and box columns')
+    print(f'  [{"ok" if time_ok else "FAIL"}] merge_s is above 0 and within pass_s')
+    print(f'  [{"ok" if pairs_ok else "FAIL"}] pair_rows carry the run\'s rank')
+    return ok and cols_ok and time_ok and pairs_ok
+
+
+def check_stage3_check_cost(wsi, query_qc, cs: CandidateSet, args, device) -> bool:
+    """What each candidate's check cost (`CheckRecord`): the first 3 candidates, one worker, so the checks run one after the other. Every result carries
+    the columns `BenchCommon.run_stage3` appends after `t_s` (check_s, read_px, match_px_q, match_px_c, coarsen, read_s, feat_s, match_s, fit_s, refine_s,
+    conf_s), check_s is above 0, the pixel counts are above 0, coarsen is the recipe's, and the checks' check_s add up to no more than the wall time of the
+    call (plus 50 ms of slack)."""
+    want: List[str] = ['check_s', 'read_px', 'match_px_q', 'match_px_c', 'coarsen',
+                       'read_s', 'feat_s', 'match_s', 'fit_s', 'refine_s', 'conf_s']
+    recipe = replace(SIFT_RECIPES['default'], min_inliers=args.min_inliers, padding=args.padding, workers=1, coarsen=2)
+    localizer = LocalizerSift(recipe, device).build(wsi)
+    t0: float = time.perf_counter()
+    results = localizer.localize(query_qc, cs, 3)
+    wall: float = time.perf_counter() - t0
+    rows: List[Dict[str, Any]] = [r.check_row() for r in results]
+    total: float = sum(float(r['check_s']) for r in rows)
+    has_columns: bool = bool(rows) and all(list(r) == want for r in rows)
+    positive: bool = bool(rows) and all(r['check_s'] > 0 and r['read_px'] > 0 and r['match_px_q'] > 0 and r['match_px_c'] > 0 and r['coarsen'] == 2
+                                        for r in rows)
+    within: bool = total <= wall + 0.05
+    print(f'  {len(rows)} checks  sum(check_s)={total:.3f}s  wall={wall:.3f}s  first row: {rows[0] if rows else None}')
+    print(f'  [{"ok" if has_columns else "FAIL"}] the columns, in order, on every result')
+    print(f'  [{"ok" if positive else "FAIL"}] check_s and the pixel counts are above 0, coarsen is 2')
+    print(f'  [{"ok" if within else "FAIL"}] sum of check_s is at most the wall time')
+    return has_columns and positive and within
+
+
 def dist_um(x, y, args, base_mpp) -> float:
     return math.sqrt((x - args.x) ** 2 + (y - args.y) ** 2) * base_mpp
 
@@ -734,13 +1136,14 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--stages', type=parse_stages, default=(1, 2, 3))
-    ap.add_argument('--only', choices=['matcher', 'stop', 'fit', 'ecc', 'rot', 'learned'], default=None,
+    ap.add_argument('--only', choices=['matcher', 'stop', 'fit', 'ecc', 'rot', 'learned', 'fullscan'], default=None,
                     help='run one slide-free check and stop: `matcher`, stage 3\'s ratio matcher against '
                          'OpenCV\'s on made-up descriptors; `stop`, its verification order and its answer '
                          'on made-up results; `fit`, its estimator x warp fits on made-up pairs; '
                          '`ecc`, its ECC refinement on a made-up texture; '
                          '`rot`, unrotate_points against np.rot90; `learned`, the ALIKED + LightGlue and '
-                         'LoFTR matchers on a known similarity (CUDA and weights)')
+                         'LoFTR matchers on a known similarity (CUDA and weights); '
+                         '`fullscan`, FullScan\'s window layouts on a made-up slide')
     # The slide comes from a virtual dataset whose masks are already cached, and
     # the query from a TileSampler draw on it -- the way Stage1MppBench picks
     # both -- so the test segments nothing and its ground truth is a placed FoV.
@@ -786,7 +1189,7 @@ def main() -> int:
 
     if args.only is not None:
         only_checks: dict = {'matcher': matcher_checks, 'stop': stop_checks, 'fit': fit_checks, 'ecc': ecc_checks,
-                             'rot': rot_checks, 'learned': learned_checks}
+                             'rot': rot_checks, 'learned': learned_checks, 'fullscan': fullscan_checks}
         passed: bool = only_checks[args.only]()
         print('PASS' if passed else 'FAIL')
         return 0 if passed else 1
@@ -872,6 +1275,22 @@ def main() -> int:
         t0 = time.perf_counter()
         ok &= stop_checks()
         timings['3c. stop check'] = time.perf_counter() - t0
+        print('\n[3d] the fit at coarsen 1 / 2 / 4...')
+        t0 = time.perf_counter()
+        ok &= check_stage3_coarsen(wsi, query_qc, retrieval_result, args, device, sift_result)
+        timings['3d. coarsen check'] = time.perf_counter() - t0
+        print('\n[3e] a box candidate read as a window...')
+        t0 = time.perf_counter()
+        ok &= check_stage3_box(wsi, query_qc, retrieval_result, args, device)
+        timings['3e. box check'] = time.perf_counter() - t0
+        print('\n[3f] what each candidate\'s check cost...')
+        t0 = time.perf_counter()
+        ok &= check_stage3_check_cost(wsi, query_qc, retrieval_result, args, device)
+        timings['3f. check cost'] = time.perf_counter() - t0
+        print('\n[3g] cascade-list: two lists, two passes...')
+        t0 = time.perf_counter()
+        ok &= check_stage3_cascade_list(wsi, query_qc, retrieval_result, args, device)
+        timings['3g. cascade-list'] = time.perf_counter() - t0
         if sift_result.success:
             sift_err = dist_um(sift_result.x0, sift_result.y0, args, base_mpp)
             improvement = ret_err - sift_err

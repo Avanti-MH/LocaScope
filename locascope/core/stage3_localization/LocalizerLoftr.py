@@ -16,8 +16,7 @@ from locascope.core.stage3_localization.PointMatching import (WEIGHTS_DIR, _time
                                                               unrotate_points)
 
 
-#: LoFTR outdoor's training resolution (MegaDepth, long side 840) and its coarse stride (1/8: an input side is a multiple of 8).
-LOFTR_SIDE: int = 840
+#: LoFTR's coarse stride (1/8: an input side is a multiple of 8).
 LOFTR_STRIDE: int = 8
 
 
@@ -39,10 +38,11 @@ class LoftrMatcher:
     '''LoFTR (kornia, outdoor weights, kornia's default config: coarse threshold
     0.2, border_rm 2, dual-softmax), detector-free semi-dense matching. The
     photo and the crop are scaled by one ratio, so that the crop's long side is
-    at most `LOFTR_SIDE` (stage 2's level makes the photo's pixels about the
-    level's, which keeps the two at their relative scale), each side rounded
-    down to a multiple of `LOFTR_STRIDE`; the points are brought back to the
-    original resolution (pixel centres at integers). fp32, no AMP. The model is
+    at most `side` (the config's; stage 2's level makes the photo's pixels about
+    the level's, which keeps the two at their relative scale; a `side` no crop
+    reaches means no scaling but the rounding), each side rounded down to a
+    multiple of `LOFTR_STRIDE` (a resize by at most 7 px a side); the points are brought back to the original resolution
+    (pixel centres at integers). fp32, no AMP. The model is
     shared, every inference runs under one lock. The photo is turned by the
     candidate's rotation first, its points turned back.'''
 
@@ -54,11 +54,12 @@ class LoftrMatcher:
 
     @classmethod
     def from_config(cls, cfg: 'LocalizerLoftrConfig', device: Optional[torch.device]) -> 'LoftrMatcher':
-        return cls(device)
+        return cls(device, cfg.side)
 
-    def __init__(self, device: Optional[torch.device]):
+    def __init__(self, device: Optional[torch.device], side: int):
         from kornia.feature import LoFTR             # noqa: PLC0415  lazy: only this matcher needs the package
         self.device: torch.device = device if device is not None else torch.device('cpu')
+        self.side: int = side
         self.model = LoFTR(pretrained='outdoor').eval().to(self.device)
         self.lock: threading.Lock = threading.Lock()
 
@@ -82,7 +83,7 @@ class LoftrMatcher:
     def match(self, qf: LoftrFeatures, crop: np.ndarray,
               timing: Optional[Dict[str, float]] = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         g1: np.ndarray = cv2.cvtColor(np.ascontiguousarray(crop), cv2.COLOR_RGB2GRAY)
-        f: float = min(1.0, LOFTR_SIDE / max(g1.shape))
+        f: float = min(1.0, self.side / max(g1.shape))
         t0: torch.Tensor
         t1: torch.Tensor
         sx0: float
@@ -91,6 +92,10 @@ class LoftrMatcher:
         sy1: float
         t0, (sx0, sy0) = self._prep(qf.grey, f)
         t1, (sx1, sy1) = self._prep(g1, f)
+        if timing is not None:
+            # the pixels LoFTR saw are the scaled images' (`CheckTimer`)
+            timing['px_q'] = float(t0.shape[2] * t0.shape[3])
+            timing['px_c'] = float(t1.shape[2] * t1.shape[3])
         t_match: float = time.perf_counter()         # TEMPORARY (stage 3 timing split)
         with self.lock, torch.no_grad():
             out: Dict[str, torch.Tensor] = self.model({'image0': t0, 'image1': t1})
@@ -113,24 +118,42 @@ class LoftrMatcher:
 @register('localizer_loftr')
 @dataclass(frozen=True)
 class LocalizerLoftrConfig(PointLocalizerConfig):
-    '''`loftr`: LoFTR outdoor through kornia (LoftrMatcher); no fields of its own.'''
-    BASELINE = {'min_inliers': 10, 'padding': 2,
+    '''`loftr`: LoFTR outdoor through kornia (LoftrMatcher). `side`: the crop's
+    long side is at most this many pixels (the photo is scaled with it); 840 is
+    the outdoor weights' training resolution (MegaDepth). A `side` no crop
+    reaches (1_000_000) is no scaling at all.'''
+    side: int = 840
+
+    BASELINE = {'min_inliers': 10, 'padding': 2, 'side': 840,
                 'ransac_px': 5.0, 'topk': 10,
                 'stop': False, 'confidence_type': 'ratio', 'min_confidence': 0.0,
-                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none'}
+                'estimator': 'ransac', 'warp': 'homography', 'refine': 'none', 'coarsen': 1}
     #: LoftrMatcher's PINS and WEIGHTS: bump with them (a package version, a weight file, fine-tuned weights)
     VERSION = 1
+    #: LoFTR is run at its native scale only (user decision 2026-11-24)
+    MAX_COARSEN: ClassVar[int] = 1
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.side < LOFTR_STRIDE:
+            raise ValueError(f'side {self.side} is below the coarse stride {LOFTR_STRIDE}')
 
 
 #: Named localizers, every field written out (test_config_identity's recipe
 #: lint); `--stage3 loftr:<name>`.
 LOFTR_RECIPES: Dict[str, LocalizerLoftrConfig] = {
     # `ncc-stop` with LoFTR (outdoor, kornia defaults; photo and crop scaled together to a long side of 840 for the crop) finding the pairs.
-    'ncc-stop': LocalizerLoftrConfig(min_inliers=10, padding=2,
+    'ncc-stop': LocalizerLoftrConfig(min_inliers=10, padding=2, side=840,
                                      ransac_px=5.0, topk=100,
                                      stop=True, confidence_type='ncc',
                                      min_confidence=0.6, estimator='ransac',
-                                     warp='homography', refine='none', workers=12),
+                                     warp='homography', refine='none', coarsen=1, workers=12, schedule='flat'),
+    # `ncc-stop` without scaling (the 1:1 and fixed-size evaluations): no crop's long side reaches this `side`.
+    'ncc-stop-full': LocalizerLoftrConfig(min_inliers=10, padding=2, side=1_000_000,
+                                          ransac_px=5.0, topk=100,
+                                          stop=True, confidence_type='ncc',
+                                          min_confidence=0.6, estimator='ransac',
+                                          warp='homography', refine='none', coarsen=1, workers=12, schedule='flat'),
 }
 
 

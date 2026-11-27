@@ -37,8 +37,20 @@ legacy 跟 baseline 最容易混——判準是「它曾不曾是跟 canonical �
 | `LocalizerSift.py` | 方法 `sift`：`SiftMatcher`、`knn_ratio_matches`、`LocalizerSiftConfig`（多一個 `ratio`）、`SIFT_RECIPES`、`LocalizerSift` |
 | `LocalizerLoftr.py` | 方法 `loftr`：`LoftrMatcher`、`LocalizerLoftrConfig`、`LOFTR_RECIPES`、`LocalizerLoftr` |
 | `LocalizerAlikedLightGlue.py` | 方法 `aliked-lightglue`：`AlikedLightGlueMatcher`、`LocalizerAlikedLightGlueConfig`、`ALIKED_LIGHTGLUE_RECIPES`、`LocalizerAlikedLightGlue` |
+| `LocalizerCascadeList.py` | 方法 `cascade-list`（級聯確認；不是點方法，見下）：`CascadePass`、`LocalizerCascadeListConfig`、`CASCADE_LIST_RECIPES`、`CascadeListResult`、`LocalizerCascadeList` |
 | `StageInterface.py`、`FitView.py` | 共有介面（見下）；擬合結果的視圖與 ncc |
-| `__init__.py` | `METHODS`：`sift`、`loftr`、`aliked-lightglue`；`recipe(spec)` |
+| `__init__.py` | `METHODS`：`sift`、`loftr`、`aliked-lightglue`、`cascade-list`；`recipe(spec)`；`localizer_class(cfg)` |
+
+#### `cascade-list` — 級聯確認：兩張候選名單、兩段檢查
+
+`--stage3 cascade-list:<recipe>`。stage 2 交來一張原始的窗名單（後面不接 Merge）；`cascade-list` 用兩個 Merge recipe 各合併一次
+（`RetrieverMergeBoxes.merged_candidates`，合併的唯一擁有者），第一段名單 A 交給內層 localizer a，有結果達到內層的停止條件就結束；
+沒找到才跑第二段名單 B 與內層 localizer b。回傳的 `LocalizationResultSet` 第一段在前、第二段在後，`rank` 是合起來的順序。
+recipe 名字 `<名單A>-x<a>-<名單B>-x<b>-<內層方法>-<內層 recipe>`，例 `nms-x4-seed-x2-sift-ncc-stop-magsac`；每段的解析度是內層設定的
+`coarsen`，檢查的框數是內層的 `topk`（100）。`x<N>:cascade-list:...` 不接受（沒有自己的 coarsen）。`STAGE3_TOPK` 必須等於兩段
+`merge.topk_in` 的較大者（300），否則建構時報錯。每個 output 列多 `list_pass`、`list_name`、`pass_rank`、`merge_s`（該段做名單的秒數）、
+`pass_s`（該段整段秒數，含合併）與框的欄位；照片的 `t_s` 是兩段加合併的總和。`merge_s` 由 `timed_merge` 量，stage 2 的 `Merge` phase 用同一個
+函式量自己的合併（輸出的 `merge_s` extra）。
 
 #### `PointLocalizer` — canonical
 
@@ -109,11 +121,11 @@ stage 3 的方法在 `stage3_localization/__init__.py` 的 `METHODS` 註冊（`s
 | `sift:ncc-stop-magsac` | `phasetiles:localphase` | 1805 | 0 | 0 | 204 | 0 | 3.96／13.65 | `recheck_sift-ncc-stop-magsac-c02a0e7d26b0d998/every`（813348，52 分） |
 | `sift:ncc-stop-magsac` | `slidewin:uni2-avg` | 1690 | 0 | 1 | 319 | 1 | 4.11／13.80 | 同上 |
 | `loftr:ncc-stop` | `phasetiles:localphase` | 1805 | 8 | 0 | 204 | 2 | — | `recheck_loftr-ncc-stop-36faeb34844589dd/every`（805787） |
-| `loftr:ncc-stop` | `Uni2CoAE+RN3:PhaseTiles::latent`* | 1771 | 4 | 0 | 238 | 2 | — | 同上 |
+| `loftr:ncc-stop` | `Uni2CoAE+RN3:SlidingWindow::latent-map-move96+mean`* | 1771 | 4 | 0 | 238 | 2 | — | 同上 |
 | `aliked-lightglue:ncc-stop` | `phasetiles:localphase` | 1805 | 7 | 0 | 204 | 2 | — | `recheck_aliked-lightglue-ncc-stop-36faeb34844589dd/every`（805788） |
-| `aliked-lightglue:ncc-stop` | `Uni2CoAE+RN3:PhaseTiles::latent`* | 1771 | 3 | 0 | 238 | 2 | — | 同上 |
+| `aliked-lightglue:ncc-stop` | `Uni2CoAE+RN3:SlidingWindow::latent-map-move96+mean`* | 1771 | 3 | 0 | 238 | 2 | — | 同上 |
 
-\* 這個 stage 2 的舊答案是 `sift:ncc-stop`（它的快取只有這一個），其他列的舊答案是 `sift:default`。
+\* 這個 stage 2 的舊答案是 `sift:ncc-stop`（它的快取只有這一個），其他列的舊答案是 `sift:default`。  這個 stage 2 在 2026-11-22 前叫 `Uni2CoAE+RN3:PhaseTiles::latent`，快取已改名。
 
 **樣本**（`phasetiles:localphase`，300 張舊找到 + 30 張舊沒找到，含 22 張低 ncc 清單；單 GPU）
 
