@@ -19,7 +19,7 @@ from locascope.training.Card.CardConfig import CardConfig, RealPhotoConfig, need
 from locascope.training.Card.Contract import TILE
 from locascope.training.Card.PhotoGeometry import facing, geometry_variants, photo_grid, raw_turn, turn_variants
 from locascope.training.Card.Read import grey_np, open_slide
-from locascope.training.GloRet.RealPhotos import photo_paths
+from locascope.cli.locate_photo import photo_files
 
 
 def stage3_entries(job: str, s1: str, s2: str) -> List[Tuple[Address, Path]]:
@@ -138,7 +138,7 @@ def slide_photo_tiles(stage3: Path, name: str, rng: np.random.Generator, only: O
     """The query tiles of one slide: its photos in a random order (`rng`: one permutation, skipped or not), each tile of the photo's grid that the
     sample list holds. `only`: photo -> the tiles to make (None: every tile of its grid); photos not in it are skipped."""
     entry: Any = locate(name, dataset=cfg.dataset)
-    files: Dict[int, Path] = photo_paths(entry.related['photos'])
+    files: Dict[int, Path] = dict(photo_files(entry.related['photos']))
     pick: pd.DataFrame = chosen_checklist(stage3, name, cfg.checklists, cfg.same_px)
     reader: Any = open_slide(name, cfg.dataset)
     out: List[PhotoTile] = []
