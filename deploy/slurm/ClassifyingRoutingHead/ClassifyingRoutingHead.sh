@@ -338,8 +338,10 @@ elif [ "$PARALLEL" = "1" ]; then
     # each queue's share of the cpus, one left for its main process (CpuBudget)
     NUM_WORKERS_Q="${NUM_WORKERS_Q:-$(( (CPUS - NQ) / NQ > 0 ? (CPUS - NQ) / NQ : 1 ))}"
     pids=(); i=0
+    QPIECES=""
     for e in $QUEUES; do
         LOGQ="/work/u26130998/log/${SLURM_JOB_NAME:-ClassifyingRoutingHead}.$e"
+        QPIECES+=" $LOGQ"
         mkdir -p "$OUT/$e"
         CUDA_VISIBLE_DEVICES=$i run_queue "$e" "$OUT/$e" \
             --num-workers "$NUM_WORKERS_Q" --cpu-processes "$NQ" --device cuda:0 > "$LOGQ" 2>&1 &
@@ -355,8 +357,9 @@ elif [ "$PARALLEL" = "1" ]; then
         [ $rc -ne 0 ] && failed=1
         i=$((i + 1))
     done
+    merge_pieces "$(job_log)" "$QPIECES" || true    # the queues' logs into this log, then removed (_logs.sh)
     if [ $failed -ne 0 ]; then
-        echo "at least one queue failed (see log/${SLURM_JOB_NAME:-ClassifyingRoutingHead}.<encoder>) -- not merging, not scoring test"
+        echo "at least one queue failed (see the queue logs above) -- not merging, not scoring test"
         exit 1
     fi
     merge_queues

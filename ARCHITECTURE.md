@@ -295,10 +295,8 @@ stage 2 的特徵經 `stage2_retrieval/Context.py` 用 `read_grid`，stage 3 用
 ├─ locascope/core/pipeline                    stage 2 經 Context.py 用 SlideReader.read_grid，stage 3 用 SlideReader.read
 │   ├─ stage 1  mpp 估計        KnnEstMpp / ClassifierEstMpp / PrototypeEstMpp / classic
 │   ├─ stage 2  檢索            Retriever（stage2_retrieval/Retriever.py）：第一階段
-│   │                            RetrieverSlidingWinSimRot / BagOfTiles / TileVote / ClusterBow / WinEmbed，
-│   │                            以及學出來的 GloRet / LogLoRet（RetrieverGloRet.py、locascope/core/networks/GloRet.py，
-│   │                            訓練在 training/GloRet/，arm 名 `GloRet-<ContextEn>-<GlobalEn>`，設計見 stage2_retrieval/proposal.md），
-│   │                            reranker（RerankerScorers / Encode / Neural）接在後面，MultiPhases 串接
+│   │                            RetrieverSlidingWinSimRot / WinEmbed / PhaseTiles（神經網路 head 共用的輸入在 RetrieverNeuralHead.py），
+│   │                            MultiPhases 串接（reranker 的共用做法是 RerankerScorers.ColumnRanker，目前沒有方法用它）
 │   │                            retrieve(上游, query) → RetrievalOutput(.candidates = CandidateSet)
 │   └─ stage 3  定位            PointLocalizer（sift／loftr／aliked-lightglue）；SuperPathPoint (未實作)
 │   每個 stage 方法在自己的 config 指定 encoder、head、pooling；不同 stage 可以用不同 encoder

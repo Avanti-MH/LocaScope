@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=DiagReadExp            # -> log/DiagReadExp/%x, result/DiagReadExp/%x/
-#SBATCH --partition=dev                   # diagnostics go to dev
+#SBATCH --partition=8gpus                   # diagnostics go to dev
 #SBATCH --time=01:00:00                   # two slides, each level-0 grid read REPEATS times
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes

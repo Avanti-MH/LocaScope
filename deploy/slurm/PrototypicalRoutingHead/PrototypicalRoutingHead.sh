@@ -356,7 +356,8 @@ else
     done
     WARM_RC=0
     for pid in "${wpids[@]}"; do wait "$pid" || WARM_RC=1; done
-    [ "$WARM_RC" -ne 0 ] && { echo "cache warm-up failed: see $LOG.w*"; exit 1; }
+    merge_pieces "$LOG" "$LOG.w[0-9]*" || true    # the warm-up shards' logs into this log, then removed (_logs.sh)
+    [ "$WARM_RC" -ne 0 ] && { echo "cache warm-up failed: see the shard logs above"; exit 1; }
     RUN_I=0
     rm -rf "$FAIL_DIR"; mkdir -p "$FAIL_DIR"
     pids=()
@@ -372,6 +373,7 @@ else
         echo "queue $i/$PARALLEL: pid $! on card $i, log $LOG.p$i"
     done
     for pid in "${pids[@]}"; do wait "$pid"; done
+    merge_pieces "$LOG" "$LOG.p[0-9]*" || true    # the queues' logs into this log, then removed (_logs.sh)
     for f in "$FAIL_DIR"/p*; do
         [ -s "$f" ] && while IFS= read -r line; do FAILED+=("$line"); done < "$f"
     done

@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=ShowCameraEffects      # -> log/%x, result/%x/
-#SBATCH --partition=dev                   # a few seconds of image operations
+#SBATCH --partition=8gpus                   # a few seconds of image operations
 #SBATCH --time=00:20:00
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes

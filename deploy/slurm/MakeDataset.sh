@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=MakeDataset                     # Job name (the cache is AccessDatasets' own, not this name)
-#SBATCH --partition=dev                            # Partition
+#SBATCH --partition=8gpus                            # Partition
 #SBATCH --time=01:00:00                            # the catalog: one header per slide, ~620 slides
 #SBATCH --account=MST114560                        # Account
 #SBATCH --nodes=1                                  # Number of nodes

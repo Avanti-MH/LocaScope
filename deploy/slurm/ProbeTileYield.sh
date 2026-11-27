@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=ProbeTileYield         # -> log/%x, result/%x/
-#SBATCH --partition=dev               # Partition
+#SBATCH --partition=8gpus               # Partition
 #SBATCH --time=02:00:00                   # mask arithmetic; the encoder is built once on the CPU
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes

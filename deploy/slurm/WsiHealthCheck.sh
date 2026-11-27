@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=WsiHealthCheck         # Job name
-#SBATCH --partition=dev               # Partition
+#SBATCH --partition=8gpus               # Partition
 #SBATCH --time=02:00:00                   # Runtime (hh:mm:ss)
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes
