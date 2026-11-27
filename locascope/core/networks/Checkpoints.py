@@ -354,13 +354,13 @@ def save_rerank_checkpoint(path, *, model, arch: str, pooling: str, encoder: str
                            epoch: int, val: Dict, run_args: Dict,
                            extra: Optional[Dict[str, Any]] = None,
                            optimizer_state: Optional[Dict[str, Any]] = None) -> Path:
-    '''One second-phase network (`RerankHeads`): its weights, which registry
-    name built it (`RerankChoices.RERANK_CHOICES`) and with which
+    '''One second-phase network (`WinEmbedNet`): its weights, which registry
+    name built it (`WinEmbedChoices.RERANK_CHOICES`) and with which
     hyper-parameters, and what features it reads (`pooling` of `encoder`).
     `extra` holds what a user of the file needs besides the network: the
     columns a stacker was trained on, the window shapes an embedder was cut for.
     The encoder is frozen throughout, so there is no trunk to save.'''
-    from locascope.core.networks.RerankChoices import hparams_of                            # noqa: PLC0415
+    from locascope.core.networks.WinEmbedChoices import hparams_of                            # noqa: PLC0415
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(dict(arch=arch, hparams=hparams_of(model), state=model.state_dict(),
@@ -373,7 +373,7 @@ def save_rerank_checkpoint(path, *, model, arch: str, pooling: str, encoder: str
 def build_rerank_from_checkpoint(path, device):
     '''`(model, ckpt)`: the network `save_rerank_checkpoint` saved, rebuilt from
     its registry name and hyper-parameters, loaded and in eval mode on `device`.'''
-    from locascope.core.networks.RerankChoices import build_rerank                          # noqa: PLC0415
+    from locascope.core.networks.WinEmbedChoices import build_rerank                          # noqa: PLC0415
     ckpt = torch.load(path, map_location='cpu')
     model = build_rerank(ckpt['arch'], ckpt['hparams']).to(device)
     model.load_state_dict(ckpt['state'])

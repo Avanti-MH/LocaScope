@@ -4,7 +4,7 @@
     python -m locascope.cli.wandb_prune --projects prototypical-routing-head classifying-routing-head
     python -m locascope.cli.wandb_prune --projects prototypical-routing-head --delete
 
-An ARM is the run's NAME inside its project (`gigapath-tilegt-corrnet-winembed`, `uni2-ki67_pure-...`): the trainers
+An ARM is the run's NAME inside its project (`gigapath-winembed`, `uni2-ki67_pure-...`): the trainers
 name a run after what it trains, so every run of one name is a run of one arm. Of each arm the newest `--keep` runs
 (by creation time) stay; a run that is still running always stays. The default is a DRY RUN: it prints every run
 with KEEP or DELETE and the totals, and changes nothing. `--delete` deletes the DELETE ones on the wandb server (no
