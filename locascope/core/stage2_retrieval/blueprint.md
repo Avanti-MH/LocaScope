@@ -346,4 +346,4 @@ logit = 視窗向量 · query 向量 / 溫度            對象是「整層所�
 ### A.4 要記得的兩個限制
 
 - reranker 的**訓練候選只來自 sliding window 的名單**（`uni2-avg-k500`，`cls_avg+mean`）。新 bench 允許把 TileGT 接在別的 retriever 的名單後面，那是訓練與使用的候選分布不同。
-- `locascope/training/RerankHead/train.py` 的 encoder 與 pooling 由 `--encoder`（`uni2`、`gigapath`）和 `--pooling`（預設 `cls_avg`）指定，heads 讀同一個 pooling；`--k`（預設 500）是訓練用的名單長度。
+- `locascope/training/WinEmbed/train.py` 的 encoder 與 pooling 由 `--encoder`（`uni2`、`gigapath`）和 `--pooling`（預設 `cls_avg`）指定，heads 讀同一個 pooling；`--k`（預設 500）是訓練用的名單長度。

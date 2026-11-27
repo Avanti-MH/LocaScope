@@ -27,7 +27,7 @@ the window starts at, `PatchGrid.tile_origin_l0`; nothing here truncates.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Dict, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Protocol, Sequence, Tuple
 
 if TYPE_CHECKING:       # annotations only: nothing here is imported at run time
     from locascope.core.tiles.PatchingLib import PatchGrid
@@ -63,6 +63,26 @@ class Candidate:
         stays one formula.'''
         return (0, 0)
 
+    def span_tiles(self) -> Optional[Tuple[int, int]]:
+        '''(rows, cols) this candidate's own size in tiles; None = the size is the
+        query's tile grid (an ordinary window). `CandidateSet.window_tiles` asks it
+        first, so a candidate bigger than a window (`BoxCandidate`) is sized in one
+        place.'''
+        return None
+
+    def read_tiles(self, query_w: int, query_h: int, tile: int) -> Tuple[int, int]:
+        '''(rows, cols) stage 3 reads of this candidate, padding not included. An
+        ordinary window: the UNROTATED query rounded up to whole tiles.'''
+        return -(-int(query_h) // tile), -(-int(query_w) // tile)
+
+    def fallback_px(self, query_w: int, query_h: int, tile: int) -> Tuple[float, float]:
+        '''(w, h) in level px: when a fit fails, the answer falls back to this
+        candidate's origin plus half of this size. An ordinary window: the ROTATED
+        query's size.'''
+        if self.rotation in (90, 270):
+            return float(query_h), float(query_w)
+        return float(query_w), float(query_h)
+
     def extra(self) -> Dict[str, Any]:
         '''What this kind of candidate carries beyond the six fields, as table
         columns. A subclass adds fields for what only its method knows and
@@ -96,6 +116,33 @@ class ShiftedCandidate(RerankedCandidate):
 
     def extra(self) -> Dict[str, Any]:
         return dict(super().extra(), dx=int(self.shift[0]), dy=int(self.shift[1]))
+
+
+@dataclass(frozen=True)
+class BoxCandidate(RerankedCandidate):
+    '''Neighbouring windows merged into one box (`RetrieverMergeBoxes`). `row`,
+    `col` are the box's top-left tile on the main lattice; `span` is its (rows,
+    cols) in tiles. `rotation`, `score`, `first_score`, `first_rank` are the
+    seed's (the best member's); identity (`key`) stays the first five fields.
+    `members` is how many windows were merged (the seed counts 1; a neighbour
+    the `nms` recipe dropped counts too); `rotations` the rotations the members
+    had, by each one's best rank (nothing reads it yet).'''
+    span: Tuple[int, int] = (0, 0)
+    members: int = 1
+    rotations: Tuple[int, ...] = ()
+
+    def span_tiles(self) -> Optional[Tuple[int, int]]:
+        return (int(self.span[0]), int(self.span[1]))
+
+    def read_tiles(self, query_w: int, query_h: int, tile: int) -> Tuple[int, int]:
+        return (int(self.span[0]), int(self.span[1]))
+
+    def fallback_px(self, query_w: int, query_h: int, tile: int) -> Tuple[float, float]:
+        return (float(self.span[1] * tile), float(self.span[0] * tile))
+
+    def extra(self) -> Dict[str, Any]:
+        return dict(super().extra(), span_rows=int(self.span[0]), span_cols=int(self.span[1]),
+                    members=int(self.members), rotations=' '.join(str(r) for r in self.rotations))
 
 
 @dataclass(frozen=True)
@@ -172,6 +219,9 @@ class CandidateSet:
         if q.tile_size != ts:
             raise ValueError(f'query cut at {q.tile_size} px tiles, the '
                              f"candidates' grid at {ts}")
+        span: Optional[Tuple[int, int]] = c.span_tiles()
+        if span is not None:
+            return span
         if c.rotation in (90, 270):
             return q.grid_cols, q.grid_rows
         return q.grid_rows, q.grid_cols
@@ -218,3 +268,85 @@ class CandidateSet:
         return out
 
 
+# ── what a stage 2 method keeps for its search, and the one place it is measured ──────────────────────────
+
+class MapHolder(Protocol):
+    '''What a stage 2 method says of the map it keeps for the whole search (a retriever, or the Full Scan baseline). Both answers are the
+    method's own: the tensors it holds, and the same size worked out from its settings, so a reader sees the formula and not only the sum.'''
+
+    def map_tensors(self) -> Sequence[Any]:
+        '''The map tensors held for the search (torch tensors or numpy arrays); none by default.'''
+
+    def map_formula_bytes(self) -> int:
+        '''Cells x values a cell x bytes a value, from the grids and the config, not from the tensors above.'''
+
+
+def nbytes_of(t: Any) -> int:
+    '''Bytes of a torch tensor (`numel * element_size`) or a numpy array (`nbytes`).'''
+    if hasattr(t, 'element_size'):
+        return int(t.numel()) * int(t.element_size())
+    return int(t.nbytes)
+
+
+def map_bytes(obj: Any) -> int:
+    '''In-memory bytes of every tensor / array `obj` keeps: a tensor or ndarray itself (`nbytes_of`), or the sum over the values of a dict and
+    the items of a list, tuple or set, to any depth. Anything else (a number, a string, None) holds none. Measures only: a map is not stored.'''
+    if hasattr(obj, 'element_size') or hasattr(obj, 'nbytes'):
+        return nbytes_of(obj)
+    if isinstance(obj, dict):
+        return sum(map_bytes(v) for v in obj.values())
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        return sum(map_bytes(v) for v in obj)
+    return 0
+
+
+def host_rss_bytes() -> int:
+    '''This process's resident set, from /proc/self/status (VmRSS, kB)'''
+    with open('/proc/self/status') as f:
+        for line in f:
+            if line.startswith('VmRSS:'):
+                return int(line.split()[1]) * 1024
+    raise RuntimeError('/proc/self/status has no VmRSS')
+
+
+class Stage2Memory:
+    '''THE one measuring point of stage 2's memory, for every method and the Full Scan baseline: wrap each stage 2 call in `enter()` / `leave(cs)`,
+    then `report(holder)` is the `memory` object of the stage 2 record. Only observes: no number of a list and no id depends on it.
+
+    `gpu_peak_bytes` is the largest `torch.cuda.max_memory_allocated()` over the calls (the peak is reset at each `enter`, so what the map
+    already holds counts); `host_rss_delta_bytes` is the process's RSS after the last call minus before the first; `searched_px2` is the area
+    searched in level-0 px^2 (the regions' grids, grown boxes included), summed over the distinct levels searched, because `map_bytes` sums over
+    the levels kept.'''
+
+    def __init__(self) -> None:
+        self._rss0: Optional[int] = None
+        self._rss1: int = 0
+        self._gpu_peak: int = 0
+        self._area_by_level: Dict[int, float] = {}
+
+    def enter(self) -> None:
+        import torch                                                  # noqa: PLC0415
+        if self._rss0 is None:
+            self._rss0 = host_rss_bytes()
+        if torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()
+
+    def leave(self, cs: Optional['CandidateSet']) -> None:
+        '''End of a call; `cs` is the list it made (None: it made none).'''
+        import torch                                                  # noqa: PLC0415
+        self._rss1 = host_rss_bytes()
+        if torch.cuda.is_available():
+            self._gpu_peak = max(self._gpu_peak, int(torch.cuda.max_memory_allocated()))
+        if cs is not None:
+            self._area_by_level[int(cs.level)] = sum(float(g.width) * float(g.height) for g in cs.grids) * float(cs.ds) ** 2
+
+    def report(self, holder: MapHolder) -> Dict[str, Any]:
+        '''The `memory` object of the stage 2 record of `holder`'s phase.'''
+        held: List[Any] = list(holder.map_tensors())
+        return dict(map_bytes=sum(nbytes_of(t) for t in held),
+                    map_shape=[list(t.shape) for t in held],
+                    map_dtype=sorted({str(t.dtype) for t in held}),
+                    map_formula_bytes=int(holder.map_formula_bytes()),
+                    gpu_peak_bytes=self._gpu_peak,
+                    host_rss_delta_bytes=self._rss1 - (self._rss0 if self._rss0 is not None else self._rss1),
+                    searched_px2=sum(self._area_by_level.values()))

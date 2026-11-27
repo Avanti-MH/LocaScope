@@ -55,7 +55,7 @@
    - 一個 level 的 encode 約 670 tiles/s，一個 epoch 的時間由它決定，所以訓練以 **visit**（一個 slide 的一個 level）為單位：level 編碼一次、多個 head 共用，切換 level 時丟掉；`--keep-levels` 把編碼好的 level 留在 host 記憶體，之後的 epoch 讀回而不重編。
    - **Gradient Cache**（Gao et al. 2021）：整層（29 萬到 38 萬個窗）的 softmax 不能保留 activation，窗向量先不帶圖算、對向量求梯度、再分塊帶圖回傳。ds1 的 level：一張卡約 13–15 s/visit，GPU 峰值 16 GB；2 張一組 9–11 s；3 張一組不加 cache 在 38 萬個窗 OOM。
    - attnpool 的 patch token 每個 tile 約 0.6 MB：階段 B 用 `LazyLevel`，窗被用到才讀並編碼它底下的 tile，不讀整個細層。
-   - **讀取 worker 與 `/dev/shm`**（2026-10-24）：16 張卡（4 節點各 4 卡）、每個 process 11 個讀取 worker，CPU 平均只用 15–23%（peak 26–51%），但 worker 交接 tile 用的 `/dev/shm` 滿到 ENOSPC，一個 block 丟失；`DataLoader` 沒有 timeout，主程式永遠等不到它，其他 15 個 rank 在 NCCL 等了 180 分鐘（job 605745）。對策：`DataLoader(timeout=600)`（`SlideReader.READ_TIMEOUT_S`），`RerankHead.sh` 的 `READ_WORKERS` 預設 5。
+   - **讀取 worker 與 `/dev/shm`**（2026-10-24）：16 張卡（4 節點各 4 卡）、每個 process 11 個讀取 worker，CPU 平均只用 15–23%（peak 26–51%），但 worker 交接 tile 用的 `/dev/shm` 滿到 ENOSPC，一個 block 丟失；`DataLoader` 沒有 timeout，主程式永遠等不到它，其他 15 個 rank 在 NCCL 等了 180 分鐘（job 605745）。對策：`DataLoader(timeout=600)`（`SlideReader.READ_TIMEOUT_S`），`WinEmbed.sh` 的 `READ_WORKERS` 預設 5。
    - 檢索端的 inference：GloRet 的 window 向量 $k$ 與 query 無關，同一 slide、level、window 形狀可 cache；目前只有 exact 搜尋，`hnsw`／`ivf` 還沒實作（`RetrieverGloRet.run_wsi` 有 TODO）。
 
 ---

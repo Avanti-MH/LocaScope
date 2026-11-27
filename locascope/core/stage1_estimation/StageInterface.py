@@ -148,7 +148,14 @@ def reference_bank(wsi, mask, sampler_cfg, tile_size: int, *, masks=None,
 def weights_path(weights: str) -> str:
     """A checkpoint named in a recipe: relative to the results root
     (`ClassifyingRoutingHead/weights/<file>`), so a recipe holds no mount; an absolute
-    path is used as it is."""
+    path is used as it is. `LOCASCOPE_WEIGHTS_FROM=<dir>`: a relative name whose file name exists in <dir> is read from there."""
     import os                                                     # noqa: PLC0415
     from locascope.paths import RESULT_DIR   # noqa: PLC0415
-    return weights if os.path.isabs(weights) else os.path.join(RESULT_DIR, weights)
+    if os.path.isabs(weights):
+        return weights
+    src: str = os.environ.get('LOCASCOPE_WEIGHTS_FROM', '')
+    if src:
+        own: str = os.path.join(src, os.path.basename(weights))
+        if os.path.isfile(own):
+            return own
+    return os.path.join(RESULT_DIR, weights)

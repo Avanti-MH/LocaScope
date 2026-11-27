@@ -102,7 +102,7 @@ def arm_texts(specs: Sequence[ArmSpec]) -> List[str]:
 
 class LevelStore:
     """The levels the run's retrievers have encoded, by what they are (`Context.feature_key`: trunk, pooling,
-    tile, lattices) and level: a level is encoded once for every arm that reads it. Only the level being run
+    tile, lattices, growth of the regions' boxes) and level: a level is encoded once for every arm that reads it. Only the level being run
     is kept (`keep`); the bench's alone -- a pipeline run keeps its levels in its retriever."""
 
     def __init__(self) -> None:
@@ -228,7 +228,7 @@ class ArmEngine:
 
     def roles(self) -> Dict[str, Tuple[str, ...]]:
         """`{entry name: the tables it holds}` of every entry the engine writes (`phase_roles`)."""
-        return {name: phase_roles(stage2_retrieval.retriever_class(self._nodes[name].cfg),
+        return {name: phase_roles(stage2_retrieval.retriever_tables(self._nodes[name].cfg),
                                   not self._nodes[name].after, True)
                 for name in self._records}
 
@@ -238,7 +238,8 @@ class ArmEngine:
             cfg: Any = node.cfg
             store: Optional[Any] = None
             if getattr(cfg, 'encoder', None) is not None and hasattr(cfg, 'tile_size'):
-                store = self.store.view(feature_key(cfg.encoder, int(cfg.tile_size), bool(getattr(cfg, 'overlap', True))))
+                store = self.store.view(feature_key(cfg.encoder, int(cfg.tile_size), bool(getattr(cfg, 'overlap', True)),
+                                                    int(getattr(cfg, 'edge_px', 0))))
             obj: Retriever = stage2_retrieval.retriever_class(cfg)(
                 cfg, self.device, encoders=self.encoders, read_workers=self.read_workers, feature_store=store)
             if self._slide is not None:

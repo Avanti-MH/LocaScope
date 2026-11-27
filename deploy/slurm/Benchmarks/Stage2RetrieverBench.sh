@@ -37,9 +37,7 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 # An ARM is a retriever and then any number of rerankers, named `[encoder:]Method::pooling[+op][@K]`
 # joined by `::` (locascope/core/stage2_retrieval/ArmSpec.py):
 #
-#   uni2:SlidingWindow::cls_avg+mean       uni2:BagOfTiles::rings3+quad      uni2:TileVote::cls_avg+hnsw
-#   uni2:ClusterBow::cls_avg               uni2:WinEmbed::cls_avg  (weights trained on that pooling)
-#   uni2:BagOfTiles::cls_avg+gap::gigapath:CSLS::grid2x2+csls@100     retriever, then a reranker
+#   uni2:SlidingWindow::cls_avg+mean       uni2:WinEmbed::cls_avg  (weights trained on that pooling)
 #
 # `+op` is a choice inside the method (a method with none has no `+`); a method that takes no pooling
 # writes `raw`; `@K` keeps the first K windows of the list. A reranker encodes for itself what its pooling
@@ -59,9 +57,8 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 # it was given. The sliding window is streamed in one pass; every other arm is an ArmEngine arm. An arm keeps
 # nothing but its stage 2 entries; its rows are read off them into the CSV, and it is redone by removing its entries.
 #
-#   ARMS="cls cls_avg uni2:BagOfTiles::cls_avg+gap uni2:BagOfTiles::rings3+quad" sbatch deploy/slurm/Benchmarks/Stage2RetrieverBench.sh
-#   RERANK_ON="uni2:SlidingWindow::cls+mean" RERANKERS="Dual::cls_avg+dual CSLS::grid2x2+csls" ARMS=cls \
-#       sbatch deploy/slurm/Benchmarks/Stage2RetrieverBench.sh        # k retrievers x h rerankers = k x h arms
+#   ARMS="cls cls_avg uni2:WinEmbed::cls_avg" sbatch deploy/slurm/Benchmarks/Stage2RetrieverBench.sh
+#   (RERANK_ON and RERANKERS put a method that reorders a list after an arm; none is registered now)
 #
 # ONE RUN IS ONE ENCODER (ENCODER=uni2 and ENCODER=gigapath are two runs); a reranker may name another
 # encoder. The CSVs of several runs are reported together: MODE=report with the other runs in REPORT_ALSO.
@@ -187,19 +184,8 @@ TAG="$ENCODER${HEAD:+_$HEAD}"
 #
 #   RECIPE=slidewin   only the sliding window: the 18 pooling arms (the CONFIG block's: cls cls_avg cls_std
 #                     rings3 grid2x2 raw-M, each with every window score: mean geomean min)
-#   RECIPE=others     every other retriever and reranker, for one encoder:
-#                       the other first phases: BagOfTiles (gap|quad on cls_avg and rings3), TileVote
-#                         (exact|hnsw|ivf), ClusterBow (cls_avg and rings3), each handing on 1000 (--k);
-#                       the second phases, each reading the first 100 of one sliding window's list
-#                         (RERANK_ON <pooling>+mean@100): Dual, CSLS, Corr (contrast mnn sinkhorn), CandGraph
-#                         (prominence rot_margin nbr_support) and TokenMatch, and the chain
-#                         <pooling>+mean@100 :: Corr mnn@30 :: TokenMatch (a third phase reading 30).
-#                         A reranker's pooling is the retriever's (RERANK_POOLING: uni2 cls_avg, gigapath
-#                         cls_std, the best +mean of each), so it reuses the features the window score read
-#                         instead of encoding the slide again;
-#                       and, for gigapath, what RerankHead trained (on cls_avg, the weights are named by it):
-#                         WinEmbed::cls_avg as a first phase, and TileGT and CorrNet reading the first 500 of
-#                         the sliding window's cls_avg+mean list (the K they were trained on).
+#   RECIPE=others     the other retriever, for gigapath: what WinEmbed trained (on cls_avg, the weights are
+#                     named by it), WinEmbed::cls_avg as a first phase
 #   RECIPE=all        the two lists together: one run, one CSV with every arm (what a rerun of the whole bench is)
 #   (unset)           no recipe: ARMS, RERANK_ON and RERANKERS as given, or the CONFIG block's arms.
 #
@@ -217,29 +203,15 @@ TAG="$ENCODER${HEAD:+_$HEAD}"
 # ARMS, RERANK_ON and RERANKERS set on the command line win over the recipe.
 RECIPE="${RECIPE:-}"
 if [ -n "$RECIPE" ]; then
-  case "$ENCODER" in
-    uni2)     RERANK_POOLING="${RERANK_POOLING:-cls_avg}" ;;
-    gigapath) RERANK_POOLING="${RERANK_POOLING:-cls_std}" ;;
-    *) [ "$RECIPE" = "slidewin" ] || [ -n "${RERANK_POOLING:-}" ] || { echo "RECIPE=$RECIPE: no reranker pooling for encoder $ENCODER; set RERANK_POOLING"; exit 1; } ;;
-  esac
-  RP="$RERANK_POOLING"
-  E="$ENCODER"
   SLIDEWIN_ARMS="cls cls_avg cls_std rings3 grid2x2 raw-M"
-  LEARNED=""
-  [ "$ENCODER" = "gigapath" ] && LEARNED="gigapath:WinEmbed::cls_avg \
-gigapath:SlidingWindow::cls_avg+mean@500::TileGT::cls_avg+tilegt gigapath:SlidingWindow::cls_avg+mean@500::CorrNet::cls_avg"
-  OTHERS_ARMS="$E:BagOfTiles::cls_avg+gap $E:BagOfTiles::cls_avg+quad $E:BagOfTiles::rings3+gap $E:BagOfTiles::rings3+quad \
-$E:TileVote::cls_avg+exact $E:TileVote::cls_avg+hnsw $E:TileVote::cls_avg+ivf \
-$E:ClusterBow::cls_avg $E:ClusterBow::rings3 \
-$E:SlidingWindow::$RP+mean@100::Corr::$RP+mnn@30::TokenMatch::raw $LEARNED"
+  OTHERS_ARMS=""
+  [ "$ENCODER" = "gigapath" ] && OTHERS_ARMS="gigapath:WinEmbed::cls_avg"
   case "$RECIPE" in
     slidewin) : "${ARMS:=$SLIDEWIN_ARMS}" ;;
     others|all)
+      [ -n "$OTHERS_ARMS" ] || { echo "RECIPE=$RECIPE: no other arm for encoder $ENCODER (WinEmbed's weights are gigapath's)"; exit 1; }
       [ "$RECIPE" = "all" ] && : "${ARMS:=$SLIDEWIN_ARMS $OTHERS_ARMS}"
       : "${ARMS:=$OTHERS_ARMS}"
-      : "${RERANK_ON:=$E:SlidingWindow::$RP+mean@100}"
-      : "${RERANKERS:=Dual::$RP+dual CSLS::$RP+csls Corr::$RP+contrast Corr::$RP+mnn Corr::$RP+sinkhorn \
-CandGraph::raw+prominence CandGraph::raw+rot_margin CandGraph::raw+nbr_support TokenMatch::raw}"
       ;;
     *) echo "unknown RECIPE '$RECIPE' -- one of: slidewin, others, all"; exit 1 ;;
   esac
@@ -343,13 +315,14 @@ else
     CUDA_VISIBLE_DEVICES=$i python -m $BENCH $ARGS \
         --shard "$i/$SHARDS" > "$LOG.shard$i" 2>&1 &
     pids+=($!)
-    echo "shard $i/$SHARDS: pid $! on card $i, log $LOG.shard$i"
+    echo "shard $i/$SHARDS: pid $! on card $i, log $LOG.shard$i (appended to this log at the end)"
   done
   status=0
   for pid in "${pids[@]}"; do
     wait "$pid" || status=1
   done
   echo "all shards finished (exit $status)"
+  merge_pieces "$LOG" "$LOG.shard[0-9]*" || true    # the shards' logs into this log, then removed (_logs.sh)
 fi
 
 # The run only writes entries. The rows, the CSV and the tables are read off them, on no card, with the

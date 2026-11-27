@@ -2,11 +2,7 @@
 """The stage 2 retriever bench: which way of finding the window puts the truth first?
 
     python -m locascope.cli.bench.bench_stage2_retriever --encoder uni2 \
-        --arms cls cls_avg uni2:BagOfTiles::cls_avg+gap uni2:BagOfTiles::rings3+quad \
-               uni2:TileVote::grid2x2+exact uni2:ClusterBow::cls_avg
-    python -m locascope.cli.bench.bench_stage2_retriever --encoder uni2 \
-        --rerank-on uni2:SlidingWindow::cls+mean --rerankers Dual::cls_avg+dual CSLS::grid2x2+csls \
-                    gigapath:Corr::cls_avg+sinkhorn
+        --arms cls cls_avg uni2:SlidingWindow::cls_avg+mean uni2:WinEmbed::cls_avg
     python -m locascope.cli.metrics.analyze_stage2_metrics <the same flags>      # rows, CSV and tables, off the entries
     python -m locascope.cli.metrics.analyze_stage2_metrics --csv \
         $LOCASCOPE_OUTPUT_ROOT/result/Stage2RetrieverBench/uni2/stage2_retriever.csv \
@@ -20,12 +16,7 @@ first phase there was. An ARM is now a RETRIEVER and then any number of RERANKER
 `[encoder:]Method::pooling[+operation][@K]` joined by `::` (stage2_retrieval/ArmSpec.py):
 
     uni2:SlidingWindow::cls_avg+mean              the window's tile cosines averaged
-    uni2:BagOfTiles::rings3+quad                  a window as its four quadrants' mean vectors
-    uni2:TileVote::cls_avg+hnsw                   the query's tiles vote, nearest tiles by an hnsw graph
-    uni2:ClusterBow::cls_avg                      a window as a bag of tile clusters (no operation: no `+`)
-    uni2:BagOfTiles::cls_avg+gap@100::gigapath:CSLS::grid2x2+csls
-                                                  ... the first 100 of that list, which gigapath reads
-                                                  through its grid2x2 tiles and corrects for hubness
+    uni2:WinEmbed::cls_avg                        a window as one learned vector (no operation: no `+`)
 
 `+operation` is a choice inside the method; a method with none has no `+`, and one that takes no pooling
 writes `raw`. `@K` is what the segment's consumer reads: the next phase's `topk_in`, or, on the last
@@ -294,7 +285,7 @@ pools), `tile_sims` (10 windows) and `truth_sim`. See "The stage 2 tables an arm
 Every arm writes them, `min` and the `-M` arms too (their entries have ids of
 their own, the stage having no setting for them).
 
-The other arms (BagOfTiles, TileVote, ClusterBow, WinEmbed and every reranker) write one
+The other arms (WinEmbed and any method that reranks) write one
 entry per phase (`ArmTables.py`, named and recorded as the pipeline does), the tables that phase
 holds (`BenchCommon.phase_roles`): a first phase `output` and `truth`, a reranker `output` and
 `rerank_scores`. An entry holds every level of its slide, so it is
@@ -381,11 +372,10 @@ from locascope.core.query_sim.FovSupply import FOV_RECIPES, add_fov_args       #
 from locascope.core.slides.ReadGeometry import ReadRect, ReadSpec, levels_up_to         # noqa: E402
 from locascope.core.config.ConfigArgs import config_from_args, describe                # noqa: E402
 from locascope.core.config.ConfigIdentity import environment, short_id                  # noqa: E402
-from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (GEOMEAN_FLOOR, TILE_SIM_ROWS,   # noqa: E402
+from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (GEOMEAN_FLOOR, TILE_SIM_ROWS, WINDOW_SCORES,   # noqa: E402
                                                         RetrieverSlidingWinSimRot,
                                                         RetrieverSlidingWinSimRotConfig,
-                                                        WINDOW_SCORES, SlidingWindowSimilarity,
-                                                        window_score, window_score_maps)
+                                                        SlidingWindowSimilarity, window_score, window_score_maps)
 from locascope.core.stage2_retrieval.Context import top_candidates             # noqa: E402
 from locascope.core.stage2_retrieval.MultiPhases import MultiPhasesConfig      # noqa: E402
 from locascope.core.stage2_retrieval.Retriever import EncoderPool              # noqa: E402
@@ -480,7 +470,7 @@ def canonical_arm(arm: str, encoder: str) -> str:
     they are `<encoder>:SlidingWindow::cls_avg+geomean`."""
     return arm if SEP in arm else arm_prefix(encoder) + arm
 
-#: Every score is the stage's own (SlidingWinSimRot.WINDOW_SCORES, imported above with GEOMEAN_FLOOR), so
+#: Every score is the stage's own (RetrieverSlidingWinSimRot.WINDOW_SCORES, imported above with GEOMEAN_FLOOR), so
 #: the bench and the pipeline score a window one way and a pipeline run can be set to any of them.
 assert set(SCORES) <= set(WINDOW_SCORES), 'SCORES names a score the stage does not have'
 
@@ -1952,15 +1942,14 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument('--arms', nargs='+', default=None,
                         help="the arms: `[encoder:]Method::pooling[+op]`, a retriever and then rerankers "
                              "joined by `::` (stage2_retrieval/ArmSpec.py), e.g. "
-                             "`uni2:SlidingWindow::cls_avg+mean`, `uni2:BagOfTiles::rings3+quad`, "
-                             "`uni2:TileVote::cls_avg+exact::Dual::cls_avg+dual@100`. A bare pooling "
+                             "`uni2:SlidingWindow::cls_avg+mean`, `uni2:WinEmbed::cls_avg`. A bare pooling "
                              "(`cls_avg`, `cls_avg-M`: main lattice only) is the sliding window with every "
                              "window score; `cls_avg+geomean` one of them. Every retriever of a run is "
                              "this run's --encoder. Default: CONFIG ARMS. `SlidingWindow::cls+mean` is the "
                              "baseline and is added if missing")
     parser.add_argument('--rerankers', nargs='*', default=[], metavar='RERANKER',
-                        help='rerankers (`[encoder:]Method::pooling[+op][@K]`, e.g. `Dual::cls_avg+dual` '
-                             '`gigapath:CSLS::grid2x2+csls@100`), each put after every arm of --rerank-on: '
+                        help='rerankers (`[encoder:]Method::pooling[+op][@K]`; no method reranks a list now), '
+                             'each put after every arm of --rerank-on: '
                              'k retrievers x h rerankers are k x h arms. A reranker encodes for itself what '
                              'its pooling and encoder need. Only a listed-mode list can be reranked')
     parser.add_argument('--rerank-on', nargs='*', default=[], metavar='ARM',
@@ -2250,7 +2239,7 @@ def resolve(args: argparse.Namespace, parser: argparse.ArgumentParser, device: t
             parser.error(str(exc))
         engine_wanted = engine.wanted()
     # entry name -> the tables it holds: a streamed arm is a sliding window's first phase
-    entry_roles: dict[str, tuple] = {a.entry_id: phase_roles(RetrieverSlidingWinSimRot, True, True)
+    entry_roles: dict[str, tuple] = {a.entry_id: phase_roles(RetrieverSlidingWinSimRot.tables_of(window_config(args, a.base, a.grid, a.score)), True, True)
                                      for a in streamed_arms}
     if engine is not None:
         entry_roles.update(engine.roles())

@@ -18,11 +18,10 @@ WHAT THIS DEFENDS
     ranked     1 + the windows of the level scoring strictly higher, among EVERY window of the maps
                (`BenchCommon.ranked_ranks`); a window no map holds is pool + 1
     pools      the level's windows are counted off the first phase's window scores
-    operations every operation of a reranker is its own config, column and entry
     engine     the arms are the tree of their phases, a phase shared by the arms that start with it (`@K`
                is a consumer's); every phase is the entry the pipeline names for the same chain; the
-               streamed pass owns the sliding window's; two columns of one reranker are one scoring; only
-               what an entry to write stands on is run; a chain is judged on its first phase's truth
+               streamed pass owns the sliding window's; only what an entry to write stands on is run; a
+               chain is judged on its first phase's truth
     rows       an arm's rows have the fields `RetrievalReport` reads, go through a CSV and
                back, and come out of one report with a block per mode, each paired with the
                baseline of its own mode; an older CSV (no `mode`, no `family`) is ranked pooling arms,
@@ -47,6 +46,7 @@ from locascope.cli.metrics import analyze_stage2_metrics as analyze             
 from locascope.cli.bench.BenchCommon import (Answer, Answers, Pools, listed_places, listed_windows, pools_of,   # noqa: E402
                          ranked_ranks)
 from tests.TestRerank.test_context import TILE, cset                              # noqa: E402
+from locascope.core.stage2_retrieval.ArmSpec import MethodInfo                    # noqa: E402
 from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet, ShiftedCandidate   # noqa: E402
 from locascope.cli.metrics.RetrievalReport import paired_stats, truth_rank   # noqa: E402
 
@@ -186,8 +186,12 @@ def t_g_ranked_ranks_count_strictly_higher_windows() -> str:
 
 
 BASE: str = 'uni2:SlidingWindow::cls+mean'
-METHOD: str = 'uni2:BagOfTiles::cls_avg+gap'
-RERANK: str = 'uni2:BagOfTiles::cls_avg+gap::Dual::cls_avg+dual'
+METHOD: str = 'uni2:WinEmbed::cls_avg'
+RERANK: str = 'uni2:SlidingWindow::cls+mean::Reorder::cls_avg'
+
+# No registered method reorders a list now; the report side reads an arm's text through the grammar, so the one
+# method it is tested with is made here (this file's process alone).
+sys.modules['locascope.core.stage2_retrieval.ArmSpec'].METHODS['Reorder'] = MethodInfo(retriever=False, reranker=True)
 
 
 def fake_rows(arm: str, family: str, mode: str, ranks: List[Dict[str, int]], extra: Dict[str, Any]) -> List[dict]:
@@ -306,121 +310,72 @@ def t_m_the_curve_never_counts_an_unlisted_answer_as_a_hit() -> str:
     return row.strip()
 
 
-def t_n_every_operation_of_a_reranker_is_its_own_config_column_and_entry() -> str:
-    """The bug this defends: the engine cached one reranker per (method, pooling, encoder) and read the
-    column of the FIRST operation to be built for every later one, so Corr+diag, +contrast, +mnn and
-    +sinkhorn (and Dual, CandGraph) came out as one list four times. Now an operation is the config's: each
-    is its own config, orders by its own column and is its own entry."""
-    from locascope.core.stage2_retrieval import retriever_class
-    from locascope.core.stage2_retrieval.ArmSpec import parse_arm, phase_configs
-    from locascope.core.stage2_retrieval.Naming import config_label
-    groups: Dict[str, List[str]] = {
-        'Corr::cls_avg': ['diag', 'contrast', 'mnn', 'sinkhorn'],
-        'Dual::cls_avg': ['dual', 'cos_main'],
-        'CandGraph::raw': ['nbr_support', 'prominence', 'rot_margin'],
-        'CSLS::grid2x2': ['csls', 'rank']}
-    columns: Dict[str, List[str]] = {}
-    for head, ops in groups.items():
-        cfgs = [phase_configs(parse_arm(f'gigapath:SlidingWindow::cls+mean::{head}+{op}'))[-1] for op in ops]
-        cols: List[str] = [retriever_class(c)(c, 'cpu').column for c in cfgs]
-        assert len(set(cols)) == len(ops), (head, cols)
-        assert len({c.identity_id() for c in cfgs}) == len(ops) and len({config_label(c) for c in cfgs}) == len(ops)
-        columns[head] = cols
-    assert columns['Corr::cls_avg'] == groups['Corr::cls_avg']
-    assert columns['CSLS::grid2x2'] == ['csls', 'rankpct'], 'a mode of CSLS is a setting; its column follows'
-    shift = phase_configs(parse_arm('gigapath:SlidingWindow::cls+mean::Shift::cls_avg'))[-1]
-    assert retriever_class(shift)(shift, 'cpu').column == 'shift', 'a reranker with one answer orders by it'
-    return 'Corr 4, Dual 2, CandGraph 3, CSLS 2: each its own config, column and name'
-
-
 def t_o_the_arms_a_run_makes_come_prefix_first_and_leave_out_a_plain_window() -> str:
     from locascope.cli.bench.RetrieverArms import arm_texts
     from locascope.core.stage2_retrieval.ArmSpec import parse_arm
     specs = [parse_arm(t, 'uni2') for t in (
-        'uni2:SlidingWindow::cls+mean::Corr::cls_avg+diag',
-        'uni2:SlidingWindow::cls+mean::Corr::cls_avg+sinkhorn',
-        'uni2:TileVote::cls_avg+exact',
-        'uni2:SlidingWindow::cls+mean@100::Dual::cls_avg+dual')]
+        'uni2:SlidingWindow::cls+mean',
+        'uni2:WinEmbed::cls_avg',
+        'uni2:SlidingWindow::cls+mean@100::Reorder::cls_avg')]
     got: List[str] = arm_texts(specs)
-    assert got == ['uni2:SlidingWindow::cls+mean::Corr::cls_avg+diag',
-                   'uni2:SlidingWindow::cls+mean::Corr::cls_avg+sinkhorn',
-                   'uni2:TileVote::cls_avg+exact',
+    assert got == ['uni2:WinEmbed::cls_avg',
                    'uni2:SlidingWindow::cls+mean@100',
-                   'uni2:SlidingWindow::cls+mean@100::Dual::cls_avg+dual'], got
+                   'uni2:SlidingWindow::cls+mean@100::Reorder::cls_avg'], got
     assert 'uni2:SlidingWindow::cls+mean' not in got, 'a plain sliding window is the streamed pass\'s'
-    assert got.index('uni2:SlidingWindow::cls+mean@100') < got.index('uni2:SlidingWindow::cls+mean@100::Dual::cls_avg+dual')
+    assert got.index('uni2:SlidingWindow::cls+mean@100') < got.index('uni2:SlidingWindow::cls+mean@100::Reorder::cls_avg')
     return f'{len(got)} arms; the cut window comes before its reranker'
 
 
 def t_p_the_engine_is_the_tree_of_the_phases_and_files_them_as_the_pipeline_does() -> str:
     from locascope.cli.bench.BenchCommon import phase_ids
-    from locascope.cli.bench.RetrieverArms import ArmEngine, _sibling_key
+    from locascope.cli.bench.RetrieverArms import ArmEngine
     from locascope.core.stage2_retrieval.ArmSpec import config_of_arm, parse_arm
     from locascope.core.stage2_retrieval.Retriever import EncoderPool
-    chain = 'uni2:SlidingWindow::cls+mean::Corr::cls_avg+sinkhorn'
-    other = 'uni2:SlidingWindow::cls+mean::Corr::cls_avg+diag'
-    vote = 'uni2:TileVote::cls_avg+exact'
-    cut = 'uni2:SlidingWindow::cls+mean@100::Dual::cls_avg+dual'
-    engine: ArmEngine = ArmEngine([parse_arm(t) for t in (chain, other, vote, cut)], raw_topk=1000, min_sep=1.0,
+    plain = 'uni2:SlidingWindow::cls+mean'
+    cut = 'uni2:SlidingWindow::cls+mean@100'
+    embed = 'uni2:WinEmbed::cls_avg'
+    engine: ArmEngine = ArmEngine([parse_arm(t) for t in (plain, cut, embed)], raw_topk=1000, min_sep=1.0,
                                   device='cpu', encoders=EncoderPool('cpu'), seg='s', region='r')
     # one sliding window under every arm that starts with it, cut or not: @K is a consumer's
     assert len(engine.roots) == 2, list(engine.roots)
     slide = next(n for n in engine.roots.values() if not n.after and 'SlidingWin' in type(n.cfg).__name__)
-    assert len(slide.children) == 3, 'Corr+sinkhorn, Corr+diag and Dual hang off the one window'
-    assert engine.entry_of('uni2:SlidingWindow::cls+mean@100') == slide.entry
+    assert engine.entry_of(cut) == slide.entry == engine.entry_of(plain)
     # the entries are the pipeline's: the same name as a chain of the same configs
-    want = phase_ids(config_of_arm(parse_arm(chain)), ('s', 'r'))
-    assert engine.entry_of(chain) == want[-1][0] and slide.entry == want[0][0]
+    want = phase_ids(config_of_arm(parse_arm(embed)), ('s', 'r'))
+    assert engine.entry_of(embed) == want[-1][0] and slide.entry == phase_ids(config_of_arm(parse_arm(plain)), ('s', 'r'))[0][0]
     # the streamed pass writes the sliding window's entry; the engine every other
-    assert slide.entry not in engine.wanted() and engine.entry_of(chain) in engine.wanted()
-    assert engine.entry_of(vote) in engine.wanted()
-    rec = engine.wanted()[engine.entry_of(chain)]
-    assert rec['upstream']['after'] == want[0][1] and rec['label'] == engine.entry_of(chain)
-    # two columns of one Corr are one scoring
-    corr = [n for n in slide.children.values() if 'Corr' in type(n.cfg).__name__]
-    assert len(corr) == 2 and _sibling_key(corr[0].cfg) == _sibling_key(corr[1].cfg)
-    # what is run for an entry to write: the chain and what it stands on, not its sibling
+    assert slide.entry not in engine.wanted() and engine.entry_of(embed) in engine.wanted()
+    rec = engine.wanted()[engine.entry_of(embed)]
+    assert rec['label'] == engine.entry_of(embed)
+    # what is run for an entry to write: the one the sink holds, and nothing else
     class Sink:
         def has(self, entry: str) -> bool:
-            return entry == engine.entry_of(chain)
+            return entry == engine.entry_of(embed)
 
     engine._sink = Sink()
-    assert engine._needed(slide) and not engine._needed(engine._of_text[other])
-    assert not engine._needed(engine._of_text[vote])
-    # a chain's rows are judged on its first phase's truth
-    assert engine.first_entry_of(chain) == slide.entry and engine.first_entry_of(vote) == engine.entry_of(vote)
-    assert engine.first_entry_of(cut) == slide.entry
-    return '2 first phases, 3 rerankers on the window; the pipeline\'s names; siblings one scoring'
+    assert engine._needed(engine._of_text[embed]) and not engine._needed(slide)
+    # an arm's rows are judged on its first phase's truth
+    assert engine.first_entry_of(embed) == engine.entry_of(embed) and engine.first_entry_of(cut) == slide.entry
+    return '2 first phases; the pipeline\'s names; only what an entry to write stands on is needed'
 
 
 def t_q_methods_at_their_own_baselines_are_not_one_phase() -> str:
-    """The bug this defends: a config's id was its fields against its class's baseline and no more, so
-    BagOfTiles+gap, TileVote+exact, ClusterBow and Dual+dual on one pooling -- each at its own baseline,
-    differing from it in `encoder` only -- had one id. The engine ran them all as the first one it built
-    ('RetrieverBagOfTiles eats EstMppResult, not RetrievalOutput' from a Dual arm), and a reranker after
-    two of them would have been one entry with one `_after-`."""
-    from locascope.cli.bench.BenchCommon import phase_ids
+    """The bug this defends: a config's id was its fields against its class's baseline and no more, so two
+    methods, each at its own baseline and differing from it in `encoder` only, had one id. The engine ran them
+    all as the first one it built ('Retriever... eats EstMppResult, not RetrievalOutput' from a reranker arm)."""
     from locascope.cli.bench.RetrieverArms import ArmEngine
-    from locascope.core.stage2_retrieval.ArmSpec import config_of_arm, parse_arm, phase_configs
+    from locascope.core.stage2_retrieval.ArmSpec import parse_arm, phase_configs
     from locascope.core.stage2_retrieval.Retriever import EncoderPool
-    firsts: List[str] = ['uni2:BagOfTiles::cls_avg+gap', 'uni2:TileVote::cls_avg+exact', 'uni2:ClusterBow::cls_avg']
+    firsts: List[str] = ['uni2:SlidingWindow::cls_avg+mean', 'uni2:WinEmbed::cls_avg']
     cfgs = [phase_configs(parse_arm(t))[0] for t in firsts]
-    cfgs.append(phase_configs(parse_arm('uni2:SlidingWindow::cls+mean::Dual::cls_avg+dual'))[-1])
     assert len({c.identity_id() for c in cfgs}) == len(cfgs), [c.identity_parts() for c in cfgs]
-    chains: List[str] = [f'{t}::Dual::cls_avg+dual' for t in firsts]
-    entries: List[str] = [phase_ids(config_of_arm(parse_arm(t)), ('s', 'r'))[-1][0] for t in chains]
-    assert len(set(entries)) == len(chains), entries
-    engine: ArmEngine = ArmEngine([parse_arm(t) for t in firsts + chains], raw_topk=1000, min_sep=1.0,
+    engine: ArmEngine = ArmEngine([parse_arm(t) for t in firsts], raw_topk=1000, min_sep=1.0,
                                   device='cpu', encoders=EncoderPool('cpu'), seg='s', region='r')
     assert len(engine.roots) == len(firsts), list(engine.roots)
-    # one object per config: the three roots apart, and one Dual for the three lists it reorders
     keys: Dict[str, str] = {type(n.cfg).__name__: n.retriever for n in engine._nodes.values()}
-    assert len(set(keys.values())) == len(keys) == 4, keys
-    assert {n.retriever for n in engine._nodes.values()} == set(keys.values()), 'one config, one object'
-    for text in firsts:
-        got: str = type(engine._of_text[text].cfg).__name__
-        assert got == f'Retriever{parse_arm(text).retriever.method}Config', (text, got)
-    return f'{len(cfgs)} configs, {len(entries)} Dual entries, {len(engine.roots)} roots: all apart'
+    assert len(set(keys.values())) == len(keys) == len(firsts), keys
+    assert type(engine._of_text['uni2:WinEmbed::cls_avg'].cfg).__name__ == 'RetrieverWinEmbedConfig'
+    return f'{len(cfgs)} configs, {len(engine.roots)} roots: all apart'
 
 
 _TESTS = [t for n, t in sorted(globals().items(), key=lambda kv: kv[0])

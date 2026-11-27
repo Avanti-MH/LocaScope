@@ -5,9 +5,8 @@
     out = ret.retrieve(upstream, query, topk=10)     # the first 10 of the same list
 
 A retriever eats the output of what came before it and hands back a list of candidate windows. That much is
-universal, and it is the whole interface. A FIRST-PHASE retriever (the sliding window, BagOfTiles, TileVote,
-ClusterBow, WinEmbed) eats stage 1's `EstMppResult` and searches a level; a RERANKER (Dual, CSLS, Corr, ...)
-eats another retriever's `RetrievalOutput` and reorders the list it was handed. Nothing else tells them apart:
+universal, and it is the whole interface. A FIRST-PHASE retriever (the sliding window, WinEmbed, PhaseTiles)
+eats stage 1's `EstMppResult` and searches a level; a RERANKER (a `ColumnRanker`) eats another retriever's `RetrievalOutput` and reorders the list it was handed. Nothing else tells them apart:
 a reranker is a retriever whose upstream is a list. `MultiPhases` chains them.
 
 TWO WAYS TO BE HANDED THE WINDOWS
@@ -56,10 +55,10 @@ from __future__ import annotations
 
 import dataclasses
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from locascope.core.config.ConfigIdentity import IdentifiedBuild, IdentifiedConfig, enc, parts_of
-from locascope.core.stage2_retrieval.StageInterface import CandidateSet
+from locascope.core.stage2_retrieval.StageInterface import CandidateSet, map_bytes
 
 if TYPE_CHECKING:       # annotations only
     import numpy as np
@@ -77,8 +76,7 @@ class RetrieverConfig(IdentifiedConfig):
     hands back, reordered) is `topk_in`; both are identity.
 
     The class is identity too: the fields say how a method is set, not which method it is, and two methods
-    each at their own baseline (BagOfTiles' `gap`, TileVote's `exact`, Dual's `dual`) differ from it in the
-    same fields only -- one id, so one entry and one `_after-` for everything downstream."""
+    each at their own baseline differ from it in the same fields only -- one id, so one entry and one `_after-` for everything downstream."""
 
     BASELINE = {}
 
@@ -159,7 +157,10 @@ def trunk_of(cfg: Any) -> Any:
 
 
 def trunk_id(cfg: Any) -> str:
-    return trunk_of(cfg).identity_id()
+    """The trunk's identity and the checkpoints the encoder reads beyond its model (`TileEncoderConfig.checkpoints`: a CoAE checkpoint), so two
+    checkpoints are two trunks (the pool, `feature_key`, the bench's level store). An FM's id is what it was."""
+    extra: Tuple[str, ...] = tuple(cfg.checkpoints())
+    return trunk_of(cfg).identity_id() + ''.join(f'|{c}' for c in extra)
 
 
 def pooling_view(encoder: Any, pooling: str) -> Any:
@@ -234,9 +235,18 @@ class Retriever(IdentifiedBuild):
     #: The tables `tables` writes besides the list, by name: what an entry of this retriever holds and a cache
     #: hit asks for (`BenchCommon.phase_roles`). None by default.
     TABLES: Tuple[str, ...] = ()
+
+    @classmethod
+    def tables_of(cls, cfg: Any) -> Tuple[str, ...]:
+        """The tables an entry of this retriever with `cfg` holds besides the list (`BenchCommon.phase_roles`). The class's `TABLES` by default;
+        a retriever whose tables depend on its config says so here."""
+        return cls.TABLES
+
     #: The extra that holds the tile features this retriever's first phase read (a `GridSource`): what a trainer
-    #: of a head that reads them asks the output for (`training/RerankHead/Visits.py`).
+    #: of a head that reads them asks the output for (`training/WinEmbed/Visits.py`).
     FEATURES: str = 'level_features'
+    #: Bytes of the map tensors the last `retrieve` built (`last_map_bytes`).
+    _last_map_bytes: int = 0
 
     def __init__(self, cfg: IdentifiedConfig, device: Optional[Any] = None, *,
                  encoders: Optional[EncoderPool] = None, multi_gpu: bool = False) -> None:
@@ -270,13 +280,47 @@ class Retriever(IdentifiedBuild):
                 return int(value)
         raise NotImplementedError(f'{type(self.cfg).__name__} has neither raw_topk nor topk_in')
 
+    # ── what it keeps for the search (`StageInterface.MapHolder`) ───────────
+    def map_tensors(self) -> List[Any]:
+        """The map tensors this retriever keeps while it searches the slide (feature grids, window vectors, phase maps). None by default."""
+        return []
+
+    def map_formula_bytes(self) -> int:
+        """The bytes of `map_tensors`, worked out from the grids and the config (cells x values a cell x bytes a value). 0 by default."""
+        return 0
+
+    # ── what building the map cost (observability only: nothing here is stored or enters an id) ──
+    @property
+    def last_map_seconds(self) -> float:
+        """Seconds the last `retrieve` spent building level maps (0 when they existed, or when this retriever keeps none). A retriever that
+        keeps a map says where its own clock is."""
+        return 0.0
+
+    @property
+    def last_map_bytes(self) -> int:
+        """In-memory bytes of the map tensors the last `retrieve` built (`map_tensors` after minus before; 0 when they existed)."""
+        return self._last_map_bytes
+
+    def held_map_bytes(self) -> int:
+        """In-memory bytes of every map tensor kept now (all levels, rotations and regions made since `build`)."""
+        return map_bytes(self.map_tensors())
+
+    def forget_last_map(self) -> None:
+        """A call that did not run this retriever (its list came from a cache) leaves no map built."""
+        self._last_map_bytes = 0
+
     # ── one slide ────────────────────────────────────────────────────────────
     def build(self, wsi: Any, mask: Any) -> 'Retriever':
         """Bind a slide and its mask; forget what was kept for the last one."""
         self.wsi, self.mask = wsi, mask
+        self._last_map_bytes = 0
         return self
 
     # ── one query ────────────────────────────────────────────────────────────
+    def encode_ahead(self, queries: Sequence[np.ndarray]) -> None:
+        """Prepare `queries` together, before each is retrieved (a retriever that gains nothing from it does nothing). The
+        `retrieve` of one of them, with the same array object, takes what was made; one that was not prepared is made there."""
+
     def retrieve(self, upstream: Any, query: 'np.ndarray', *, topk: Optional[int] = None) -> RetrievalOutput:
         """The list, cut to the consumer's `topk` (None: the whole list). Raises on an upstream this
         retriever does not eat and on a `topk` longer than the list its config makes."""
@@ -287,7 +331,10 @@ class Retriever(IdentifiedBuild):
                             f'not {type(upstream).__name__}')
         if topk is not None and int(topk) > self.list_limit():
             raise ValueError(f'topk {topk} is longer than the {self.list_limit()} this config lists')
+        before: List[Any] = list(self.map_tensors())                  # held here, so the ids below stay those of live objects
+        known: set[int] = {id(t) for t in before}
         out: RetrievalOutput = self.run(upstream, query)
+        self._last_map_bytes = map_bytes([t for t in self.map_tensors() if id(t) not in known])
         return cut(out, topk)
 
     @classmethod
@@ -332,7 +379,8 @@ class Retriever(IdentifiedBuild):
         overlap: bool = bool(getattr(self.cfg, 'overlap', True))
         if self.wsi is None:
             raise RuntimeError(f'{type(self).__name__}: call build(wsi, mask) first')
-        levels: SlideLevels = SlideLevels(self.wsi, self.mask, tile, overlap)
+        edge: int = int(getattr(self.cfg, 'edge_px', 0))
+        levels: SlideLevels = SlideLevels(self.wsi, self.mask, tile, overlap, edge)
         dims: Dict[int, Tuple[int, int]] = levels.query_dims(query)
 
         def search(level: int) -> CandidateSet:

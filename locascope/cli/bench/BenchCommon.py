@@ -69,8 +69,8 @@ from locascope.core.query_sim.FovSupply import FovSupply, add_fov_args, fov_from
 from locascope.core.stage1_estimation.StageInterface import EstMppResult               # noqa: E402
 from locascope.core.stage2_retrieval.Context import nearest_window, query_dims          # noqa: E402
 from locascope.core.stage2_retrieval.Retriever import RetrievalOutput, Retriever        # noqa: E402
-from locascope.core.stage2_retrieval.StageInterface import (Candidate, CandidateSet,  # noqa: E402
-                                             RerankedCandidate, ShiftedCandidate)
+from locascope.core.stage2_retrieval.StageInterface import (BoxCandidate, Candidate, CandidateSet,  # noqa: E402
+                                             RerankedCandidate, ShiftedCandidate, Stage2Memory)
 from locascope.core.stage3_localization.StageInterface import LocalizationResultSet     # noqa: E402
 from locascope.core import stage1_estimation                                                 # noqa: E402
 from locascope.core import stage2_retrieval                                                  # noqa: E402
@@ -274,10 +274,14 @@ class Tables:
     `arrays` names array roles: one `.npy` a role, set whole (`set_array`),
     written in the same `Entry.writing` as the tables, so a variant that holds
     both is ONE variant -- its record last. A table role is read by
-    `read_rows`, an array role by `read_array`."""
+    `read_rows`, an array role by `read_array`.
+
+    `memory` is a stage 2 entry's `Stage2Memory.report`, set by the runner before `write`: the record carries it as its `memory` object. It is
+    observed, not identity: `record_diff` compares only the keys the wanted record has, so it never makes an entry stale."""
 
     def __init__(self, entry, id: str, rec: dict, roles, arrays: Sequence[str] = ()):
         self.entry, self.id, self.rec = entry, id, rec
+        self.memory: Optional[Dict[str, Any]] = None
         self.rows = {r: [] for r in roles}
         self.arrays: Dict[str, Optional[np.ndarray]] = {r: None for r in arrays}
 
@@ -299,7 +303,8 @@ class Tables:
         unset: List[str] = [r for r, a in self.arrays.items() if a is None]
         if unset:
             raise ValueError(f'array roles {unset} were never set')
-        with self.entry.writing(self.id, self.rec) as put:
+        record: Dict[str, Any] = self.rec if self.memory is None else {**self.rec, 'memory': self.memory}
+        with self.entry.writing(self.id, record) as put:
             for role, rows in self.rows.items():
                 write_rows(put(role, '.csv'), rows)
             for role, array in self.arrays.items():
@@ -442,6 +447,12 @@ def matching_rotation(rot_deg) -> int:
     return (-int(round(float(rot_deg)))) % 360
 
 
+def turned_to_photo(k: int, xr: float, yr: float, W: int, H: int) -> Tuple[float, float]:
+    """A point `(xr, yr)` of the photo turned by `np.rot90(photo, k)`, as a point of the photo itself (`W x H`, the photo's own
+    width and height): `np.rot90(a, k)` as a map from the turned image back to the photo."""
+    return {0: (xr, yr), 1: (W - yr, xr), 2: (W - xr, H - yr), 3: (yr, H - xr)}[k]
+
+
 def query_grid_centre(camera, x0: int, y0: int, params: dict, shape,
                       tile: int):
     """The level-0 point the query's tile grid stands for at the photo's own
@@ -455,8 +466,7 @@ def query_grid_centre(camera, x0: int, y0: int, params: dict, shape,
     k = matching_rotation(params['rot_deg']) // 90
     Hr, Wr = (H, W) if k % 2 == 0 else (W, H)
     xr, yr = (Wr // tile) * tile / 2.0, (Hr // tile) * tile / 2.0
-    # np.rot90(a, k) as a map from the turned image back to the photo
-    u, v = {0: (xr, yr), 1: (W - yr, xr), 2: (W - xr, H - yr), 3: (yr, H - xr)}[k]
+    u, v = turned_to_photo(k, xr, yr, W, H)
     angle = float(params['rot_deg']) + float(params.get('angle_jitter', 0.0))
     return camera.output_to_level0(x0, y0, u, v, rot_deg=angle,
                                    scale=float(params['scale']))
@@ -846,7 +856,9 @@ def run_stage3(pl: LocaScopePipeline, img: np.ndarray, cs: CandidateSet,
         return None
     t: float = round(time.perf_counter() - t0, 3)
     # the output interface itself: one result per verified rank
-    tables.add('output', index, [dict(r.row(), error='', t_s=t) for r in rs]
+    # `check_row` (what each candidate's check cost) goes after t_s: the columns before it keep their places
+    tables.add('output', index, [dict(r.row(), error='', t_s=t,
+                                      **getattr(r, 'check_row', dict)()) for r in rs]
                or [dict(error='no candidate verified', t_s=t)])
     pairs: List[Dict[str, Any]] = []
     for r in rs:
@@ -866,8 +878,10 @@ def stored_candidates(rows: Sequence[Dict[str, str]]) -> List[Candidate]:
     """The candidates of stored `output` rows, in rank order. A row a reranker
     wrote carries `first_score` / `first_rank` (and `dx` / `dy` when it moved
     the window): it comes back as the kind of candidate that holds them, so
-    stage 3 reads the same position the rows were written for. What only a
-    method's own table needs (votes, inliers) is not read back."""
+    stage 3 reads the same position the rows were written for. A row with
+    `span_rows` is a merged box (`BoxCandidate`: its span, members and
+    rotations come back too). What only a method's own table needs (votes,
+    inliers) is not read back."""
     out: List[Candidate] = []
     for r in sorted(rows, key=lambda r: int(r['rank'])):
         base: Tuple[int, str, int, int, int, float] = (
@@ -875,7 +889,11 @@ def stored_candidates(rows: Sequence[Dict[str, str]]) -> List[Candidate]:
             int(r['rotation']), float(r['score']))
         first: Dict[str, Any] = dict(first_score=_number(r.get('first_score', '')),
                                      first_rank=int(_number(r.get('first_rank', ''))))
-        if r.get('dx', '') != '' or r.get('dy', '') != '':
+        if r.get('span_rows', '') not in ('', None):
+            out.append(BoxCandidate(*base, **first, span=(int(r['span_rows']), int(r['span_cols'])),
+                                    members=int(r['members']),
+                                    rotations=tuple(int(t) for t in r.get('rotations', '').split())))
+        elif r.get('dx', '') != '' or r.get('dy', '') != '':
             out.append(ShiftedCandidate(*base, **first, shift=(
                 int(_number(r.get('dx', ''))), int(_number(r.get('dy', ''))))))
         elif r.get('first_rank', '') != '':
@@ -936,13 +954,12 @@ def roles_of(stages: Tuple[Stage, Stage, Stage]) -> Dict[int, Tuple[str, ...]]:
     return dict(ROLES)
 
 
-def phase_roles(cls: type, first: bool, truth: bool) -> Tuple[str, ...]:
-    """The tables of a stage-2 phase's entry: its list, the tables its retriever offers (`Retriever.TABLES`),
+def phase_roles(offered: Tuple[str, ...], first: bool, truth: bool) -> Tuple[str, ...]:
+    """The tables of a stage-2 phase's entry: its list, the tables its retriever offers (`offered`: `Retriever.tables_of` of its config),
     and with `truth` (a synthetic FoV), on a first phase -- the one that scores every window -- the answers
     (`truth`) and, when it offers per-tile cosines, theirs (`truth_sim`). A reranker scores its list alone, so
     it has no truth of its own: its FoVs' answers are its chain's first phase's. What a phase does not offer
     is not written, and a hit does not ask for it."""
-    offered: Tuple[str, ...] = tuple(getattr(cls, 'TABLES', ()))
     roles: Tuple[str, ...] = ('output', *offered)
     if truth and first:
         roles += ('truth',) + (('truth_sim',) if 'tile_sims' in offered else ())
@@ -1050,16 +1067,41 @@ def fmt_rate(count: float, seconds: float, unit: str) -> str:
 
 
 def photo_time(waited: float, d1: float, d2: Dict[str, float],
-               d3: Dict[str, float]) -> str:
+               d3: Dict[str, float], m2: Dict[str, float]) -> str:
     """One photo's time, step by step, under its result line: the wait for the
     photo, stage 1, and stages 2 and 3 once per route that ran them, then the
-    photo's total. Every figure is wall-clock seconds."""
+    photo's total. Every figure is wall-clock seconds. `m2` is, per route, how much of stage 2
+    went to making the level's cells (inside stage 2's figure; 0 when the level was made before)."""
     def per_route(d: Dict[str, float]) -> str:
         return ' + '.join(f'{v:.1f} sec [{r}]' for r, v in d.items()) if d else 'read back'
+    stage2: str = (' + '.join(f'{v:.1f} sec [{r}] (map {m2.get(r, 0.0):.1f} sec)' for r, v in d2.items()) if d2 else 'read back')
     total: float = waited + d1 + sum(d2.values()) + sum(d3.values())
     return (f'        time: photo {waited:.1f} sec | stage 1 {d1:.1f} sec | '
-            f'stage 2 {per_route(d2)} | stage 3 {per_route(d3)} | '
+            f'stage 2 {stage2} | stage 3 {per_route(d3)} | '
             f'this photo {total:.1f} sec')
+
+
+def photo_map_time(d1: float, d2: Dict[str, float], ms2: Dict[str, float], mb2: Dict[str, int],
+                   d3: Dict[str, float]) -> str:
+    """One photo's stage 2 split into the map and the search (the search is stage 2's wall-clock less the map), under `photo_time`'s line:
+    stage 1, stage 2 map / search per route (the map's MB where one was built), stage 3."""
+    two: str = ' + '.join(f'map {ms2.get(r, 0.0):.1f} sec + search {max(v - ms2.get(r, 0.0), 0.0):.1f} sec'
+                          + (f' ({mb2.get(r, 0) / 2 ** 20:.1f} MB built)' if mb2.get(r, 0) else '') + f' [{r}]' for r, v in d2.items())
+    three: str = ' + '.join(f'{v:.1f} sec [{r}]' for r, v in d3.items()) if d3 else 'read back'
+    return f'        map time: stage 1 {d1:.1f} sec | stage 2 {two} | stage 3 {three}'
+
+
+def slide_memory(map_s_total: float, peak_held: int) -> Dict[str, float]:
+    """The slide's observability numbers: map seconds, peak held map MB, this process's peak RSS and (CUDA) peak allocated MB."""
+    import resource                                                    # noqa: PLC0415
+    rss_mb: float = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0      # ru_maxrss is kB on Linux
+    gpu_mb: float = torch.cuda.max_memory_allocated() / 2 ** 20 if torch.cuda.is_available() else 0.0
+    return dict(map_s=map_s_total, map_mb=peak_held / 2 ** 20, rss_mb=rss_mb, gpu_mb=gpu_mb)
+
+
+def slide_memory_line(mem: Dict[str, float]) -> str:
+    return (f'  stage 2 map: {mem["map_s"]:.1f} sec in all | peak map held {mem["map_mb"]:.1f} MB | '
+            f'peak RSS {mem["rss_mb"]:.0f} MB | peak GPU allocated {mem["gpu_mb"]:.0f} MB')
 
 
 def stage3_split(splits: Dict[str, Dict[str, float]]) -> str:
@@ -1113,7 +1155,7 @@ def _step_lines(clock: Dict[str, float], n: int, routes: Sequence[str]) -> List[
 
 
 def time_report(clock: Dict[str, float], n: int, routes: Sequence[str],
-                levels: Dict[int, Tuple[float, int]]) -> str:
+                levels: Dict[int, Tuple[float, int]], map_seconds: float = 0.0) -> str:
     """Where one slide's time went, with the speed of every step. `clock` holds
     `photo` (the wait for the next photo: a synthetic FoV is rendered, a real
     one read from its file), `stage1`, `stage2` and `stage3`, each summed over
@@ -1123,6 +1165,7 @@ def time_report(clock: Dict[str, float], n: int, routes: Sequence[str],
     total: float = sum(clock.values())
     lines: List[str] = [f'  this slide: {n} photo in {fmt_time(total)}']
     lines += _step_lines(clock, n, routes)
+    lines.append(f'  {"  of stage 2: making the level cells":<44}{fmt_time(map_seconds):>10}')
     if levels:
         lines.append('  encoding a whole level of the slide, once (inside stage 2):')
         for level, (sec, tiles) in sorted(levels.items()):
@@ -1168,6 +1211,8 @@ class RunClock:
         self.slides: int = 0
         #: `{level: [(seconds, tiles), ...]}`, one entry per slide that encoded it
         self.levels: Dict[int, List[Tuple[float, int]]] = {}
+        #: `{slide: slide_memory(...)}`, the memory table of the run's end
+        self.memory: Dict[str, Dict[str, float]] = {}
 
     def add(self, clock: Dict[str, float], n: int,
             levels: Dict[int, Tuple[float, int]]) -> None:
@@ -1197,6 +1242,13 @@ class RunClock:
                 lines.append(f'    L{level}  {fmt_time(sec):>9}   {tiles:,} tile on average, '
                              f'{fmt_rate(sum(g[1] for g in got), sum(g[0] for g in got), "tile")}'
                              f'   ({len(got)} slide)')
+        if self.memory:
+            lines.append('  stage 2 map and memory per slide (process peaks so far when the slide ended):')
+            lines.append(f'    {"slide":<24}{"map sec":>10}{"peak map MB":>13}{"peak RSS MB":>13}{"peak GPU MB":>13}')
+            name: str
+            mem: Dict[str, float]
+            for name, mem in self.memory.items():
+                lines.append(f'    {name:<24}{mem["map_s"]:>10.1f}{mem["map_mb"]:>13.1f}{mem["rss_mb"]:>13.0f}{mem["gpu_mb"]:>13.0f}')
         return '\n'.join(lines)
 
 
@@ -1246,7 +1298,7 @@ def run_slide_stages(
         missing: Dict[int, Tables] = {}
         hits: Dict[int, Dict[int, List[Dict[str, str]]]] = {}
         for i, (e, sid, rec) in enumerate(stage2_entries(base, stages, route, masks.cfg, limit, truth)):
-            held: Tuple[str, ...] = phase_roles(stage2_retrieval.retriever_class(s2.cfg.phases[i]), i == 0, truth)
+            held: Tuple[str, ...] = phase_roles(stage2_retrieval.retriever_tables(s2.cfg.phases[i]), i == 0, truth)
             if status(e, sid, rec, held) != 'hit':
                 missing[i] = Tables(e, sid, rec, held)
             else:
@@ -1277,7 +1329,11 @@ def run_slide_stages(
         t1.add_slide('prototypes_index', support_rows(pl.estimator))
 
     clock: Dict[str, float] = dict.fromkeys(['photo', 'stage1', 'stage2', 'stage3'], 0.0)
+    meter: Stage2Memory = Stage2Memory()     # stage 2's memory of this slide, written into each phase's record
     n: int = 0
+    map_seconds: float = 0.0
+    map_s_total: float = 0.0       # stage 2's `last_map_seconds` summed over the slide's photos and routes
+    peak_held: int = 0             # most bytes of map the retriever held at once (all levels made so far)
     beat: Heartbeat = Heartbeat()
     beat.doing('waiting for the first photo')
     t_p: float = time.perf_counter()
@@ -1289,6 +1345,9 @@ def run_slide_stages(
             break
         n += 1
         d2: Dict[str, float] = {}
+        m2: Dict[str, float] = {}
+        ms2: Dict[str, float] = {}     # stage 2's map seconds (`last_map_seconds`), per route
+        mb2: Dict[str, int] = {}       # bytes of the map built this photo, per route
         d3: Dict[str, float] = {}
         splits: Dict[str, Dict[str, float]] = {}   # TEMPORARY (stage 3 timing split)
         beat.doing(f'photo {shot.index}, stage 1')
@@ -1321,9 +1380,19 @@ def run_slide_stages(
                     for tab in t2[route].values():
                         tab.add('output', shot.index, [dict(error='stage 1 failed')])
                 else:
+                    meter.enter()
                     got = run_stage2(pl, shot.img, est, shot.truth, t2[route],
                                      stored2.get(route, {}), shot.index)
+                    meter.leave(got)
             d2[route] = time.perf_counter() - t
+            m2[route] = float(getattr(pl.retriever, 'last_level_seconds', 0.0) or 0.0) if route in t2 and est is not None else 0.0   # 0: stage 2 read back
+            map_seconds += m2[route]
+            built: bool = route in t2 and est is not None
+            ms2[route] = float(pl.retriever.last_map_seconds) if built else 0.0
+            mb2[route] = int(pl.retriever.last_map_bytes) if built else 0
+            map_s_total += ms2[route]
+            if built:
+                peak_held = max(peak_held, int(pl.retriever.held_map_bytes()))
             clock['stage2'] += d2[route]
             beat.doing(f'photo {shot.index}, stage 3 [{route} route]')
             t = time.perf_counter()
@@ -1346,7 +1415,9 @@ def run_slide_stages(
                 line.append(f'{route}: rank1 s={got.best.score:.3f}'
                             + (describe(shot, route, got, rs) if describe else ''))
         print('  '.join(line), flush=True)
-        print(photo_time(waited, d1, d2, d3), flush=True)
+        print(photo_time(waited, d1, d2, d3, m2), flush=True)
+        if d2:
+            print(photo_map_time(d1, d2, ms2, mb2, d3), flush=True)
         split_text: str = stage3_split(splits)       # TEMPORARY (stage 3 timing split)
         if split_text:                               # TEMPORARY (stage 3 timing split)
             print(split_text, flush=True)            # TEMPORARY (stage 3 timing split)
@@ -1357,6 +1428,12 @@ def run_slide_stages(
     if close is not None:
         close()   # an early stop drops the staged render entry here
 
+    by_phase: Dict[int, Tables]
+    phase: int
+    tab: Tables
+    for by_phase in t2.values():
+        for phase, tab in by_phase.items():
+            tab.memory = meter.report(pl.retriever.phases[phase])
     tables: Optional[Tables]
     for tables in [t1, *(tab for by_phase in t2.values() for tab in by_phase.values()), *t3.values()]:
         if tables is not None:
@@ -1364,9 +1441,12 @@ def run_slide_stages(
             print(f'  wrote {tables.entry.dir}/*_{tables.id}', flush=True)
     encoded: Dict[int, Tuple[float, int]] = dict(
         getattr(pl.retriever, 'level_encodes', {}) or {})
-    print(time_report(clock, n, routes, encoded), flush=True)
+    print(time_report(clock, n, routes, encoded, map_seconds), flush=True)
+    slide_mem: Dict[str, float] = slide_memory(map_s_total, peak_held)
+    print(slide_memory_line(slide_mem), flush=True)
     if run_clock is not None:
         run_clock.add(clock, n, encoded)
+        run_clock.memory[Path(path).stem] = slide_mem
     return True
 
 

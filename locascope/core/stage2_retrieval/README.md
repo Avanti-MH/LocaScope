@@ -51,27 +51,17 @@ legacy 跟 baseline 最容易混——判準是「它曾不曾是跟 canonical �
 | 檔案 | `--stage2` | 打分 |
 |---|---|---|
 | `RetrieverSlidingWinSimRot.py` — canonical | `slidewin:<recipe>` | 逐 tile 餘弦，`mean` / `geomean` / `min` |
-| `RetrieverBagOfTiles.py` | `bagoftiles:<recipe>` | 視窗平均向量（`gap`）或四象限（`quad`） |
-| `RetrieverTileVote.py` | `tilevote:<recipe>` | query tile 找最近的 tile 投票（`exact` / `hnsw` / `ivf`） |
-| `RetrieverClusterBow.py` | `clusterbow:<recipe>` | tile 分群的直方圖交集 |
 | `RetrieverWinEmbed.py` | `winembed:<recipe>` | 學習出的視窗向量 |
-
-`RetrieverGloRet.py`（設計見 `proposal.md`）：GloRet 與 LogLoRet，**不在** `METHODS` 的 recipe 表裡，只能用
-arm 文法 `--stage2 arm:GloRet-{ContextEn}-{GlobalEn}::{TilePool}+{search}`／`arm:LogLoRet-...::{TilePool}+{no-match}`
-（`ArmSpec.py`）。`RetrieverGloRet` 兩種都行：第一階段（`RetrieverGloRetConfig`，整層每個視窗的向量算一次留著，query 是
-每個旋轉一次矩陣-向量乘積）或接在別人後面（`RerankerGloRetConfig`，只打名單裡的視窗）；`RerankerLogLoRet`
-（`RerankerLogLoRetConfig`）只能吃名單，因為它的分數要 query 與視窗一起讀，第一階段時被餵整層視窗。權重是
-`training/GloRet` 寫的 checkpoint（`weights` 進 identity，換檔就是另一個 retriever）。
+| `RetrieverPhaseTiles.py` | `phasetiles:<recipe>` | 相位 tile（`localphase`） |
 
 共用的走法（從 routed level 往細的 level 退、編碼 level 與 query、top-k 去重）在 `Context.py`
 （`SlideLevels`、`WindowSearch`、`top_candidates`）。`SlidingWindowSimilarity` 也在 `RetrieverSlidingWinSimRot.py`。
 
 #### reranker（吃上游名單的 retriever）
 
-- `RerankerScorers.py`：Dual、CSLS、Corr、CandGraph（免訓練，讀特徵）；`ColumnRanker` 是它們共用的做法
-  （讀前 `topk_in`、打分、依 config 的欄位排序、欄位當 `columns` 副產物往下傳）。
-- `RerankerEncode.py`：Shift、TokenMatch、XEnc（現場讀圖編碼）。
-- `RerankerNeural.py`：TileGT、CorrNet、Stack（載入權重）；`neural_inputs` 等訓練共用的輸入也在這裡。
+- `RerankerScorers.py`：只剩 `ColumnRanker`，重排名單的方法共用的做法（讀前 `topk_in`、打分、依 config 的
+  欄位排序、欄位當 `columns` 副產物往下傳）。目前沒有任何方法用它。
+- `RetrieverNeuralHead.py`：`neural_inputs`、`pair_features` 等訓練共用的網路輸入。
 
 #### `MultiPhases.py` — 串接
 
@@ -79,5 +69,5 @@ arm 文法 `--stage2 arm:GloRet-{ContextEn}-{GlobalEn}::{TilePool}+{search}`／`
 或 `--stage2 arm:<arm>`（arm 文法見 `ArmSpec.py`，`config_of_arm` 轉成 config）。每一段是自己的 cache entry
 （`Naming.py`，`_after-<上游 hash>`），pipeline 與 bench 同一個 config 就是同一個檔。
 
-- 網路在 `locascope/core/networks/RerankHeads.py`，訓練在 `training/RerankHead/`，評估是
+- 網路在 `locascope/core/networks/WinEmbedNet.py`，訓練在 `training/WinEmbed/`，評估是
   `locascope/cli/bench/bench_stage2_retriever.py`（arm 是任何 retriever 串接）。

@@ -1,32 +1,24 @@
 #!/usr/bin/env python3
-"""Tests for the stage-2 retrievers without a network: the rerankers that read features
-(`stage2_retrieval/RerankerScorers.py`: Dual, CSLS, Corr, CandGraph, and `ColumnRanker`, what every reranker
-does around its scoring) and the first-phase methods' scoring (`RetrieverBagOfTiles`, `RetrieverTileVote`,
-`RetrieverClusterBow`).
+"""Tests for `ColumnRanker` (`stage2_retrieval/RerankerScorers.py`), what every method that reorders a candidate list
+does around its scoring. No method uses it now (the reranker methods were deleted), so a fake one that reads no
+features stands in: it writes the columns, `ColumnRanker` does the rest.
 
     python tests/TestRerank/test_rerank.py
 
-No slide, no model, no GPU. Features are random unit vectors, so every expected value is computed here, one
-tile at a time, in plain loops, and compared with what the vectorised code returns. A reranker is handed its
-upstream's features through the bridge lock (`ported_upstream`), as a reranker after the sliding window of the
-same features is in a run.
+No slide, no model, no GPU.
 
 WHAT THIS DEFENDS
 -----------------
     reranker   the list is ordered by the config's column, every candidate a reranked one remembering the
                first phase's score and rank (through a chain too); `topk_in` is what it reads, the
                consumer's `topk` a prefix of what it hands back; the columns go downstream (`columns`)
-    reorder    another column of one scoring (`Context.reordered`) is what scoring again with that column
-               gives
     kinds      the columns choose the kind of candidate: a shift makes it a `ShiftedCandidate`, inliers a
                `TokenMatchCandidate`; with no features a window's shape is cut from the query
-    bridge     features under another key are refused; with no reuse declared none are taken
-    dual       the query's half-tile tiles are matched with the right reference tiles, on both lattices
-    csls/corr  the formulas, against loops
-    candgraph  neighbours, prominence, and the rotation margin of a place
-    methods    BagOfTiles' box means, against loops; a block planted in the reference is the top window of
-               every first-phase method, of its whole ranking and of the list cut from it; the exact tile
-               index is the true nearest, the graph agrees
+    merge      (`RetrieverMergeBoxes`) `merge_boxes`: `seed` does not chain and `g1c4` does, a row of 20 is cut
+               into boxes (by the seed, by the cap), `nms` keeps the seeds' windows, a gap of one tile merges and
+               one pixel more does not, a window next to two seeds goes to the better, every window is in one
+               box; a window kind reads and falls back as before boxes existed; a merged list is `BoxCandidate`s
+               that list, write their rows and come back from them
 """
 
 from __future__ import annotations
@@ -43,23 +35,17 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 import numpy as np                                               # noqa: E402
 import torch                                                     # noqa: E402
-import torch.nn.functional as F                                  # noqa: E402
 
 from locascope.core.config import ConfigIdentity as CI                                      # noqa: E402
-from tests.TestRerank.test_context import TILE, cset, make_source, unit           # noqa: E402
-from locascope.core.backbones.TileEncoder import encoder_config                       # noqa: E402
-from locascope.core.stage2_retrieval import RetrieverBagOfTiles as RB           # noqa: E402
-from locascope.core.stage2_retrieval import RetrieverClusterBow as RC           # noqa: E402
-from locascope.core.stage2_retrieval import RetrieverTileVote as RT             # noqa: E402
-from locascope.core.stage2_retrieval.Context import (GridSource, LevelFeatures, MemorySource, QueryFeatures,   # noqa: E402
-                                      ScoringInput, WindowBatch, feature_key, incoming_table, reordered,
-                                      top_candidates)
-from locascope.core.stage2_retrieval.RerankerScorers import (ColumnRanker, RerankerCandGraph, RerankerCandGraphConfig,   # noqa: E402
-                                              RerankerCorr, RerankerCorrConfig, RerankerCsls,
-                                              RerankerCslsConfig, RerankerDual, RerankerDualConfig)
-from locascope.core.stage2_retrieval.Retriever import BridgeError, Extra, RetrievalOutput, RetrieverConfig   # noqa: E402
-from locascope.core.stage2_retrieval.StageInterface import (Candidate, CandidateSet, RerankedCandidate,  # noqa: E402
-                                             ShiftedCandidate, TokenMatchCandidate, VoteCandidate)
+from tests.TestRerank.test_context import TILE, _Grid, cset, make_source        # noqa: E402
+from locascope.cli.bench.BenchCommon import stored_candidates                               # noqa: E402
+from locascope.core.stage2_retrieval.Context import ScoringInput, incoming_table            # noqa: E402
+from locascope.core.stage2_retrieval.RerankerScorers import ColumnRanker                    # noqa: E402
+from locascope.core.stage2_retrieval.Retriever import RetrievalOutput, RetrieverConfig      # noqa: E402
+from locascope.core.stage2_retrieval.RetrieverMergeBoxes import (MERGE_RECIPES, Box, Rect,  # noqa: E402
+                                                                 RetrieverMergeBoxes, merge_boxes)
+from locascope.core.stage2_retrieval.StageInterface import (BoxCandidate, Candidate, CandidateSet,  # noqa: E402
+                                             RerankedCandidate, ShiftedCandidate, TokenMatchCandidate, VoteCandidate)
 
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 
@@ -76,29 +62,8 @@ def check(name: str, fn: Callable[[], Optional[str]]) -> None:
 
 # ── a first phase's output, and some candidates ───────────────────────────────
 
-ENC: Any = encoder_config('uni2', pooling='cls').with_model(dtype='fp16')
-REUSE: Tuple[str, ...] = ('level_features',)
 #: a query of 4 x 5 tiles: the shape of the source's rotation-0 query grid
 QUERY: np.ndarray = np.zeros((4 * TILE, 5 * TILE, 3), np.uint8)
-
-
-def grid_source(src: MemorySource, ref: Dict[Tuple[int, str], torch.Tensor], n_regions: int = 2) -> GridSource:
-    """`src`'s reference and query grids as a first phase offers them."""
-    qmaps: Dict[int, object] = {
-        rot: SimpleNamespace(main_feature_grid=lambda rot=rot: src.queries[(rot, 'main')],
-                             overlap_feature_grid=lambda rot=rot: src.queries[(rot, 'offset')])
-        for rot in (0, 90, 180, 270)}
-    return GridSource(LevelFeatures(level=1, ds=2.0, regions=[], grids=[], features=None,
-                                    tensors=[(ref[(r, 'main')], ref[(r, 'offset')]) for r in range(n_regions)]),
-                      QueryFeatures(containers={}, features=qmaps), src.pooling)
-
-
-def ported_upstream(src: MemorySource, ref: Dict[Tuple[int, str], torch.Tensor], cs: CandidateSet,
-                    enc: object = ENC, n_regions: int = 2) -> RetrievalOutput:
-    """A first phase's output over `src`'s tensors: the list `cs` and, as its `level_features`, a `GridSource`
-    over the same reference and query grids, keyed as `enc` at 256 px with the offset lattice."""
-    return RetrievalOutput(candidates=cs, extras={
-        'level_features': Extra('level_features', feature_key(enc, TILE, True), grid_source(src, ref, n_regions))})
 
 
 def bound(r: Any) -> Any:
@@ -121,83 +86,6 @@ def random_candidates(ref: Dict[Tuple[int, str], torch.Tensor], n: int, seed: in
                                  int(rng.integers(0, C - qc + 1)), rot, float(rng.random()))
         out.setdefault(c.key(), c)                               # every window once
     return sorted(out.values(), key=lambda c: -c.score)
-
-
-def scoring_input(src: MemorySource, ref: Dict[Tuple[int, str], torch.Tensor], cands: List[Candidate],
-                  n_regions: int = 2) -> ScoringInput:
-    cs: CandidateSet = cset(cands, n_regions=n_regions)
-    return ScoringInput(QUERY, cs, incoming_table(cs), grid_source(src, ref, n_regions), TILE)
-
-
-# ── what every reranker does ──────────────────────────────────────────────────
-
-def t_a_reranker_orders_by_its_column_and_remembers_the_first_phase() -> str:
-    src, ref = make_source()
-    cands: List[Candidate] = random_candidates(ref, 40)
-    cs: CandidateSet = cset(cands)
-    up: RetrievalOutput = ported_upstream(src, ref, cs)
-    out: RetrievalOutput = bound(RerankerDual(RerankerDualConfig(encoder=ENC, order_by='dual', reuse=REUSE),
-                                              'cpu')).retrieve(up, QUERY)
-    listed: CandidateSet = out.candidates
-    assert len(listed) == 40 and listed.level == cs.level and listed.grids == cs.grids
-    assert all(type(c) is RerankedCandidate for c in listed)
-    scores: List[float] = [c.score for c in listed]
-    dual: List[float] = out.extras['columns'].value.cols['dual']
-    assert scores == sorted(dual, reverse=True), 'ordered by the column, scored by it'
-    for c in listed:
-        i: int = next(j for j, o in enumerate(cands) if o.key() == c.key())
-        assert c.first_rank == i + 1 and c.first_score == cands[i].score
-    assert out.parent is up and 'level_features' not in out.extras, 'it read the upstream\'s, made none'
-    return '40 reordered, the first phase remembered, the columns offered'
-
-
-def t_topk_in_is_what_it_reads_and_topk_a_prefix_of_what_it_hands_back() -> str:
-    src, ref = make_source()
-    cands: List[Candidate] = random_candidates(ref, 40, seed=3)
-    up: RetrievalOutput = ported_upstream(src, ref, cset(cands))
-    r: RerankerDual = bound(RerankerDual(RerankerDualConfig(encoder=ENC, topk_in=7, order_by='dual', reuse=REUSE),
-                                         'cpu'))
-    seven: RetrievalOutput = r.retrieve(up, QUERY)
-    assert sorted(c.key() for c in seven.candidates) == sorted(c.key() for c in cands[:7])
-    three: RetrievalOutput = r.retrieve(up, QUERY, topk=3)
-    assert [c.key() for c in three.candidates] == [c.key() for c in seven.candidates][:3]
-    try:
-        r.retrieve(up, QUERY, topk=8)
-        raise AssertionError('a topk longer than topk_in was accepted')
-    except ValueError:
-        pass
-    return 'reads 7, hands 3 of them on, refuses 8'
-
-
-def t_a_chain_keeps_the_first_phases_numbers() -> str:
-    src, ref = make_source()
-    cands: List[Candidate] = random_candidates(ref, 40, seed=1)
-    first: RetrievalOutput = bound(RerankerDual(RerankerDualConfig(encoder=ENC, order_by='cos_main', reuse=REUSE),
-                                                'cpu')).retrieve(ported_upstream(src, ref, cset(cands)), QUERY)
-    second: RetrievalOutput = bound(RerankerDual(RerankerDualConfig(encoder=ENC, topk_in=20, order_by='dual',
-                                                                    reuse=REUSE), 'cpu')).retrieve(first, QUERY,
-                                                                                                    topk=5)
-    assert len(second.candidates) == 5 and second.parent is first
-    for c in second.candidates:
-        i: int = next(j for j, o in enumerate(cands) if o.key() == c.key())
-        assert c.first_rank == i + 1, 'the rank is the FIRST phase\'s, not the first reranker\'s'
-        assert c.first_score == cands[i].score
-    return 'two rerankers, the second reading the first one\'s 20'
-
-
-def t_another_column_of_one_scoring_is_scoring_again() -> str:
-    src, ref = make_source()
-    up: RetrievalOutput = ported_upstream(src, ref, cset(random_candidates(ref, 30, seed=8)))
-    done: RetrievalOutput = bound(RerankerCorr(RerankerCorrConfig(encoder=ENC, order_by='sinkhorn', reuse=REUSE),
-                                               'cpu')).retrieve(up, QUERY)
-    for col in ('diag', 'contrast', 'mnn'):
-        again: RetrievalOutput = bound(RerankerCorr(RerankerCorrConfig(encoder=ENC, order_by=col, reuse=REUSE),
-                                                    'cpu')).retrieve(up, QUERY)
-        cut: RetrievalOutput = reordered(up, done, col)
-        assert [(c.key(), c.score, c.first_rank) for c in cut.candidates] == \
-            [(c.key(), c.score, c.first_rank) for c in again.candidates], col
-        assert cut.extras['columns'].value.cols == again.extras['columns'].value.cols
-    return 'diag, contrast, mnn off the sinkhorn scoring: the same lists and columns'
 
 
 @CI.register('t_fake_cols')
@@ -229,6 +117,59 @@ class _FakeCols(ColumnRanker):
         return out
 
 
+# ── what every reranker does ──────────────────────────────────────────────────
+
+def t_a_reranker_orders_by_its_column_and_remembers_the_first_phase() -> str:
+    _, ref = make_source()
+    cands: List[Candidate] = random_candidates(ref, 40)
+    cs: CandidateSet = cset(cands)
+    up: RetrievalOutput = RetrievalOutput(candidates=cs)
+    out: RetrievalOutput = bound(_FakeCols(_FakeColsConfig(kind='shift'), 'cpu')).retrieve(up, QUERY)
+    listed: CandidateSet = out.candidates
+    assert len(listed) == 40 and listed.level == cs.level and listed.grids == cs.grids
+    assert all(isinstance(c, RerankedCandidate) for c in listed)
+    scores: List[float] = [c.score for c in listed]
+    fake: List[float] = out.extras['columns'].value.cols['fake']
+    assert scores == sorted(fake, reverse=True), 'ordered by the column, scored by it'
+    for c in listed:
+        i: int = next(j for j, o in enumerate(cands) if o.key() == c.key())
+        assert c.first_rank == i + 1 and c.first_score == cands[i].score
+    assert out.parent is up and 'level_features' not in out.extras, 'it read no features, made none'
+    return '40 reordered, the first phase remembered, the columns offered'
+
+
+def t_topk_in_is_what_it_reads_and_topk_a_prefix_of_what_it_hands_back() -> str:
+    _, ref = make_source()
+    cands: List[Candidate] = random_candidates(ref, 40, seed=3)
+    up: RetrievalOutput = RetrievalOutput(candidates=cset(cands))
+    r: _FakeCols = bound(_FakeCols(_FakeColsConfig(kind='shift', topk_in=7), 'cpu'))
+    seven: RetrievalOutput = r.retrieve(up, QUERY)
+    assert sorted(c.key() for c in seven.candidates) == sorted(c.key() for c in cands[:7])
+    three: RetrievalOutput = r.retrieve(up, QUERY, topk=3)
+    assert [c.key() for c in three.candidates] == [c.key() for c in seven.candidates][:3]
+    try:
+        r.retrieve(up, QUERY, topk=8)
+        raise AssertionError('a topk longer than topk_in was accepted')
+    except ValueError:
+        pass
+    return 'reads 7, hands 3 of them on, refuses 8'
+
+
+def t_a_chain_keeps_the_first_phases_numbers() -> str:
+    _, ref = make_source()
+    cands: List[Candidate] = random_candidates(ref, 40, seed=1)
+    first: RetrievalOutput = bound(_FakeCols(_FakeColsConfig(kind='shift'), 'cpu')).retrieve(
+        RetrievalOutput(candidates=cset(cands)), QUERY)
+    second: RetrievalOutput = bound(_FakeCols(_FakeColsConfig(kind='tokens', topk_in=20), 'cpu')).retrieve(
+        first, QUERY, topk=5)
+    assert len(second.candidates) == 5 and second.parent is first
+    for c in second.candidates:
+        i: int = next(j for j, o in enumerate(cands) if o.key() == c.key())
+        assert c.first_rank == i + 1, 'the rank is the FIRST phase\'s, not the first reranker\'s'
+        assert c.first_score == cands[i].score
+    return 'two rerankers, the second reading the first one\'s 20'
+
+
 def t_the_columns_choose_the_kind_of_candidate_and_a_lean_window_is_cut_from_the_query() -> str:
     _, ref = make_source()
     cs: CandidateSet = cset(random_candidates(ref, 6, seed=2))
@@ -250,227 +191,134 @@ def t_the_columns_choose_the_kind_of_candidate_and_a_lean_window_is_cut_from_the
     return 'ShiftedCandidate and TokenMatchCandidate; the window of a query of 4 x 5 tiles'
 
 
-def t_the_bridge_lock_refuses_features_of_another_key_and_takes_none_unasked() -> str:
-    src, ref = make_source()
-    cs: CandidateSet = cset(random_candidates(ref, 10, seed=5))
-    other: RetrievalOutput = RetrievalOutput(candidates=cs, extras={'level_features': Extra(
-        'level_features', ('another trunk', 'cls', TILE, True), None)})
-    try:
-        bound(RerankerDual(RerankerDualConfig(encoder=ENC, order_by='dual', reuse=REUSE), 'cpu')).retrieve(
-            other, QUERY)
-        raise AssertionError('features of another encoder were reused')
-    except BridgeError:
-        pass
-    try:
-        bound(RerankerDual(RerankerDualConfig(encoder=ENC, order_by='dual', reuse=()), 'cpu')).retrieve(
-            ported_upstream(src, ref, cs), QUERY)
-        raise AssertionError('features were taken with no reuse declared')
-    except RuntimeError as e:
-        assert 'build' in str(e), e                          # it went to encode its own level
-    return 'another key: BridgeError; no reuse: it encodes its own'
+# ── Merge: neighbouring windows into boxes (`RetrieverMergeBoxes`) ─────────────
+
+BIG: Tuple[int, int] = (1000, 1000)        # a region's (grid_rows, grid_cols): far larger than anything below
 
 
-# ── S0 dual ───────────────────────────────────────────────────────────────────
-
-def t_dual_matches_the_loops() -> str:
-    src, ref = make_source()
-    cands: List[Candidate] = random_candidates(ref, 50, seed=3)
-    got: Dict[str, torch.Tensor] = RerankerDual(RerankerDualConfig(encoder=ENC), 'cpu').score(
-        scoring_input(src, ref, cands))
-    for k, c in enumerate(cands):
-        qm: torch.Tensor = src.queries[(c.rotation, 'main')]
-        qo: torch.Tensor = src.queries[(c.rotation, 'offset')]
-        main: torch.Tensor = ref[(c.region_index, c.lattice)]
-        other: torch.Tensor = ref[(c.region_index, 'offset' if c.lattice == 'main' else 'main')]
-        s: int = 0 if c.lattice == 'main' else 1
-        sm: float = sum(float(qm[i, j] @ main[c.row + i, c.col + j])
-                        for i in range(qm.shape[0]) for j in range(qm.shape[1]))
-        so: float = sum(float(qo[i, j] @ other[c.row + i + s, c.col + j + s])
-                        for i in range(qo.shape[0]) for j in range(qo.shape[1]))
-        n_m, n_o = qm.shape[0] * qm.shape[1], qo.shape[0] * qo.shape[1]
-        assert abs(float(got['dual'][k]) - (sm + so) / (n_m + n_o)) < 1e-5, k
-        assert abs(float(got['cos_main'][k]) - sm / n_m) < 1e-5
-        assert abs(float(got['cos_offset'][k]) - so / n_o) < 1e-5
-    return '50 windows: 20 main + 12 offset tiles each'
+def merged(rects: List[Rect], recipe: str, regions: Optional[List[int]] = None, rotations: Optional[List[int]] = None) -> List[Box]:
+    """`merge_boxes` of windows of 2 x 2 tiles given best first, under the recipe `recipe` of `MERGE_RECIPES`."""
+    n: int = len(rects)
+    return merge_boxes(regions if regions is not None else [0] * n, rects, rotations if rotations is not None else [0] * n,
+                       [(2, 2)] * n, [BIG, BIG], TILE, MERGE_RECIPES[recipe])
 
 
-# ── S1 csls ───────────────────────────────────────────────────────────────────
-
-def _brute(src: MemorySource, ref: Dict[Tuple[int, str], torch.Tensor], c: Candidate, k: int
-           ) -> Tuple[float, float]:
-    """(csls, rankpct) of one window by loops over every tile of the level."""
-    every: torch.Tensor = torch.cat([g.reshape(-1, g.shape[-1]) for g in ref.values()])
-    qg: torch.Tensor = src.queries[(c.rotation, 'main')]
-    g: torch.Tensor = ref[(c.region_index, c.lattice)]
-    csls: List[float] = []
-    pct: List[float] = []
-    for i in range(qg.shape[0]):
-        for j in range(qg.shape[1]):
-            t: torch.Tensor = g[c.row + i, c.col + j]
-            cos: float = float(qg[i, j] @ t)
-            rho: float = float((every @ qg[i, j]).topk(k).values.mean())
-            hub: float = float((every @ t).topk(k + 1).values[1:].mean())
-            csls.append(2 * cos - rho - hub)
-            pct.append(1.0 - float(((every @ qg[i, j]) > cos).sum()) / len(every))
-    return float(np.mean(csls)), float(np.mean(pct))
+def row_of(n: int, step: int) -> List[Rect]:
+    """`n` windows of 2 x 2 tiles in a row, `step` px apart."""
+    return [(i * step, 0, i * step + 2 * TILE, 2 * TILE) for i in range(n)]
 
 
-def t_csls_and_rank_match_the_loops() -> str:
-    src, ref = make_source()
-    cands: List[Candidate] = random_candidates(ref, 12, seed=4)
-    big: int = 10 ** 9
-    csls: Dict[str, torch.Tensor] = RerankerCsls(RerankerCslsConfig(
-        encoder=ENC, mode='csls', n_ref=big, k=3, seed=0, chunk=50), 'cpu').score(scoring_input(src, ref, cands))
-    rank: Dict[str, torch.Tensor] = RerankerCsls(RerankerCslsConfig(
-        encoder=ENC, mode='rank', n_ref=big, k=3, seed=0, chunk=50), 'cpu').score(scoring_input(src, ref, cands))
-    for k, c in enumerate(cands):
-        want_csls, want_pct = _brute(src, ref, c, 3)
-        assert abs(float(csls['csls'][k]) - want_csls) < 1e-4, (k, float(csls['csls'][k]), want_csls)
-        # a tile's cosine with itself is found again by the matrix product, to the last bit
-        # or not: the count may be one off, one tile in a few hundred
-        assert abs(float(rank['rankpct'][k]) - want_pct) < 5e-3, (k, float(rank['rankpct'][k]), want_pct)
-    assert 'csls' not in rank and 'rankpct' not in csls
-    assert RerankerCsls(RerankerCslsConfig(encoder=ENC, mode='rank'), 'cpu').column == 'rankpct'
-    return 'csls and rank, chunked'
+def t_the_seed_recipe_does_not_chain_and_g1c4_does() -> str:
+    a: Rect = (0, 0, 2 * TILE, 2 * TILE)
+    b: Rect = (3 * TILE, 0, 5 * TILE, 2 * TILE)          # one tile from a: next to it
+    c: Rect = (6 * TILE, 0, 8 * TILE, 2 * TILE)          # one tile from b, four from a
+    seed: List[Box] = merged([a, b, c], 'seed')
+    assert [x.members for x in seed] == [2, 1] and [x.best for x in seed] == [0, 2], [(x.members, x.best) for x in seed]
+    assert seed[0].hull == (0, 0, 5 * TILE, 2 * TILE) and seed[0].seed == a and seed[1].hull == c
+    snow: List[Box] = merged([a, b, c], 'g1c4')
+    assert [x.members for x in snow] == [3] and snow[0].hull == (0, 0, 8 * TILE, 2 * TILE) and snow[0].seed == a
+    return 'seed: {a, b} {c}; g1c4: {a, b, c}'
 
 
-# ── S2 corr ───────────────────────────────────────────────────────────────────
-
-def t_corr_on_an_identity_window_and_a_flat_one() -> str:
-    dim: int = 32
-    basis: torch.Tensor = torch.eye(dim)[:20]                         # 20 orthonormal tile vectors
-    ref: Dict[Tuple[int, str], torch.Tensor] = {
-        (0, 'main'): torch.cat([basis.reshape(4, 5, dim), basis[:1].expand(8, 5, dim)]),   # rows 0-3: the query; rows 4-11: one vector
-        (0, 'offset'): unit(11, 13, dim, seed=5)}
-    qs: Dict[Tuple[int, str], torch.Tensor] = {(0, 'main'): basis.reshape(4, 5, dim),
-                                               (0, 'offset'): unit(3, 4, dim, seed=6)}
-    for rot in (90, 180, 270):
-        qs[(rot, 'main')] = unit(5, 4, dim, seed=rot) if rot == 90 else unit(4, 5, dim, seed=rot)
-        qs[(rot, 'offset')] = unit(4, 3, dim, seed=rot + 1) if rot == 90 else unit(3, 4, dim, seed=rot + 1)
-    src: MemorySource = MemorySource(ref, qs, 'cls')
-    cands: List[Candidate] = [Candidate(0, 'main', 0, 0, 0, 1.0), Candidate(0, 'main', 6, 0, 0, 0.5)]
-    cols: Dict[str, torch.Tensor] = RerankerCorr(RerankerCorrConfig(encoder=ENC, tau=0.05, iters=20), 'cpu').score(
-        scoring_input(src, ref, cands, n_regions=1))
-    assert abs(float(cols['diag'][0]) - 1.0) < 1e-6 and abs(float(cols['contrast'][0]) - 1.0) < 1e-6
-    assert float(cols['mnn'][0]) == 1.0 and float(cols['sinkhorn'][0]) > 0.99
-    # the flat window: every tile is the same vector, so C[i, j] depends on i only
-    assert abs(float(cols['contrast'][1])) < 1e-6, 'every window tile is equally good: no contrast'
-    assert float(cols['sinkhorn'][1]) < 0.2, float(cols['sinkhorn'][1])
-    return 'identity: 1, 1, 1, >0.99; flat: contrast 0'
+def t_a_row_of_20_is_cut_into_boxes_by_the_seed_and_by_the_cap() -> str:
+    row: List[Rect] = row_of(20, TILE)                    # each window half over the next
+    seed: List[Box] = merged(row, 'seed')
+    assert len(seed) > 1 and max(x.members for x in seed) < 20, [x.members for x in seed]
+    assert all(x.hull[2] - x.hull[0] <= 2 * TILE + TILE + 2 * TILE for x in seed), 'seed + a gap + a window\'s side'
+    assert sum(x.members for x in seed) == 20
+    snow: List[Box] = merged(row, 'g1c4')
+    assert len(snow) > 1 and sum(x.members for x in snow) == 20
+    for x in snow:
+        assert -(-x.hull[2] // TILE) - x.hull[0] // TILE <= 4 * 2, 'each side within 4 times the seed\'s 2 tiles'
+    assert [x.best for x in snow] == sorted(x.best for x in snow)
+    return f'seed {len(seed)} boxes, g1c4 {len(snow)} boxes'
 
 
-# ── S6 candgraph ──────────────────────────────────────────────────────────────
-
-def t_candgraph_neighbours_prominence_and_rotation_margin() -> str:
-    # 0 and 1: one place at two rotations (same centre); 2: next to 0 (one tile right); 3: far away
-    cands: List[Candidate] = [Candidate(0, 'main', 2, 3, 0, 0.9), Candidate(0, 'offset', 1, 3, 90, 0.5),
-                              Candidate(0, 'main', 2, 4, 0, 0.7), Candidate(0, 'main', 9, 9, 0, 0.3)]
-    cs: CandidateSet = cset(cands, n_regions=1)
-    inp: ScoringInput = ScoringInput(QUERY, cs, incoming_table(cs), None, TILE)
-    cols: Dict[str, torch.Tensor] = RerankerCandGraph(RerankerCandGraphConfig(on='first', radius=2.0),
-                                                      'cpu').score(inp)
-    n_nbr: List[float] = cols['n_nbr'].tolist()
-    assert n_nbr == [2.0, 2.0, 2.0, 0.0], n_nbr
-    assert abs(float(cols['nbr_support'][0]) - (0.5 + 0.7) / 2) < 1e-6
-    assert abs(float(cols['prominence'][0]) - (0.9 - 0.6)) < 1e-6 and float(cols['prominence'][3]) == 0.0
-    rm: List[float] = cols['rot_margin'].tolist()
-    assert abs(rm[0] - (0.9 - 0.5)) < 1e-6 and abs(rm[1] - (0.5 - 0.9)) < 1e-6
-    assert abs(rm[3] - (0.3 - 0.3)) < 1e-6, 'a place with no other rotation: own minus the lowest'
-    return 'n_nbr, support, prominence, rot_margin'
+def t_nms_keeps_the_seeds_alone_and_counts_the_dropped() -> str:
+    row: List[Rect] = row_of(20, TILE)
+    seed: List[Box] = merged(row, 'seed')
+    nms: List[Box] = merged(row, 'nms')
+    assert [x.best for x in nms] == [x.best for x in seed] and [x.members for x in nms] == [x.members for x in seed]
+    assert all(x.hull == x.seed for x in nms)
+    return f'{len(nms)} seeds'
 
 
-# ── the first-phase methods ───────────────────────────────────────────────────
-
-def planted(dim: int = 16) -> Tuple[MemorySource, Dict[Tuple[int, str], torch.Tensor], GridSource]:
-    """One region; the query (rotation 0) is a block of the main grid, so that window is a perfect match."""
-    src, ref = make_source(dim=dim, n_regions=1)
-    ref[(0, 'main')] = unit(40, 40, dim, seed=50)
-    ref[(0, 'offset')] = unit(39, 39, dim, seed=52)
-    src.queries[(0, 'main')] = ref[(0, 'main')][3:7, 4:9].clone()
-    src.queries[(0, 'offset')] = unit(3, 4, dim, seed=51)
-    src.reference = ref
-    return src, ref, grid_source(src, ref, n_regions=1)
-
-
-def t_box_means_equals_the_loops() -> str:
-    grid: torch.Tensor = unit(9, 10, 6, seed=7)
-    query: torch.Tensor = unit(4, 5, 6, seed=8)
-    for cells in ([(0, 4, 0, 5)], [(0, 2, 0, 2), (0, 2, 2, 5), (2, 4, 0, 2), (2, 4, 2, 5)]):
-        got = RB.box_means(grid, query, cells, channels=4)
-        for cell, g in zip(cells, got):
-            a0, a1, b0, b1 = cell
-            mq: torch.Tensor = query[a0:a1, b0:b1].mean(dim=(0, 1))
-            for i in range(9 - 4 + 1):
-                for j in range(10 - 5 + 1):
-                    mw: torch.Tensor = grid[i + a0:i + a1, j + b0:j + b1].mean(dim=(0, 1))
-                    want: float = float(F.cosine_similarity(mw, mq, dim=0))
-                    assert abs(float(g[i, j]) - want) < 1e-5, (cell, i, j)
-    return 'one cell and four, channels in slices of 4'
+def t_the_gap_is_inclusive_and_the_region_and_rotation_decide() -> str:
+    a: Rect = (0, 0, 2 * TILE, 2 * TILE)
+    assert len(merged([a, (3 * TILE, 0, 5 * TILE, 2 * TILE)], 'seed')) == 1, 'a gap of exactly one tile merges'
+    assert len(merged([a, (3 * TILE + 1, 0, 5 * TILE + 1, 2 * TILE)], 'seed')) == 2, 'a gap of one tile and a pixel does not'
+    assert len(merged([a, (0, 3 * TILE + 1, 2 * TILE, 5 * TILE + 1)], 'seed')) == 2, 'the same on the other axis'
+    near: Rect = (TILE, TILE, 3 * TILE, 3 * TILE)
+    assert len(merged([a, near], 'seed', regions=[0, 1])) == 2, 'two regions never merge'
+    one: List[Box] = merged([a, near, (0, 0, 2 * TILE, 2 * TILE), near], 'seed', rotations=[90, 0, 270, 0])
+    assert len(one) == 1 and one[0].rotations == [90, 0, 270], 'rotations merge, listed as they come'
+    assert one[0].members == 4
+    return 'gap <= 1 tile, one region'
 
 
-def _method_maps(source: GridSource) -> Dict[str, Tuple[Dict[Tuple[int, int, str], torch.Tensor], Callable[..., Candidate]]]:
-    """Every first-phase method's whole ranking of the planted level, with the candidate it lists."""
-    vote_cfg = RT.RetrieverTileVoteConfig(encoder=ENC, backend='exact', m=6, tau=0.02, smooth=0, hnsw_m=32,
-                                          ef_search=128, nlist=1024, nprobe=16, chunk=64)
-    bow_cfg = RC.RetrieverClusterBowConfig(encoder=ENC, k1=4, k2=6, iters=8, fit_tiles=100000, buckets=256,
-                                           bigram_weight=0.5, seed=0, channels=16)
-    return {
-        'bagoftiles gap': (RB.window_maps(source, 1, 'gap', 8), Candidate),
-        'bagoftiles quad': (RB.window_maps(source, 1, 'quad', 8), Candidate),
-        'tilevote': (RT.window_maps(source, RT.TileIndex(RT.level_grids(source, 1), vote_cfg), vote_cfg),
-                     RT.vote_candidate),
-        'clusterbow': (RC.window_maps(source, RC.LevelBag(RT.level_grids(source, 1), bow_cfg), bow_cfg), Candidate)}
+def t_a_window_next_to_two_seeds_goes_to_the_better_one() -> str:
+    a: Rect = (0, 0, 2 * TILE, 2 * TILE)
+    b: Rect = (5 * TILE, 0, 7 * TILE, 2 * TILE)
+    w: Rect = (3 * TILE, 0, 4 * TILE, 2 * TILE)           # one tile from each
+    rects: List[Rect] = [a, b, w]
+    for recipe in MERGE_RECIPES:
+        boxes: List[Box] = merged(rects, recipe)
+        assert [x.members for x in boxes] == [2, 1] and [x.best for x in boxes] == [0, 1], (recipe, [(x.members, x.best) for x in boxes])
+        assert sum(x.members for x in boxes) == len(rects)
+        again: List[Box] = merged(rects, recipe)
+        assert [(x.region, x.seed, x.hull, x.best, x.members, x.rotations) for x in boxes] == \
+               [(x.region, x.seed, x.hull, x.best, x.members, x.rotations) for x in again], 'the same input, the same boxes'
+    return 'the window joins the first (best) box'
 
 
-def t_every_first_phase_method_finds_the_planted_block_first_in_its_ranking_and_its_list() -> str:
-    from locascope.cli.bench.BenchCommon import Answer, Answers, pools_of, ranked_ranks                     # noqa: PLC0415
-    _, _, source = planted()
-    frame: CandidateSet = cset([], n_regions=1)
-    main: Tuple[int, str, int, int, int] = (0, 'main', 3, 4, 0)
-    offset: Tuple[int, str, int, int, int] = (0, 'offset', 3, 3, 0)
-
-    def answers_at(m: Tuple[int, str, int, int, int], o: Tuple[int, str, int, int, int]) -> Answers:
-        return Answers(Answer(m[1], m[0], m[2], m[3], m[4], (0, 0, 0.0, 0.0), 0.0),
-                       Answer(o[1], o[0], o[2], o[3], o[4], (0, 0, 0.0, 0.0), 0.0))
-
-    for name, (maps, make) in _method_maps(source).items():
-        assert maps and all(m.dim() == 2 for m in maps.values()), name
-        listed: CandidateSet = top_candidates(maps, frame, 5, 1.0, make)
-        assert len(listed) >= 1 and listed.candidates[0].key() == main, (name, listed.candidates[0])
-        ranks = ranked_ranks(maps, answers_at(main, offset), pools_of(maps))
-        assert ranks['rank_main'] == 1 and ranks['rank_main_in_all'] == 1, (name, ranks)
-        assert 1 <= ranks['rank_offset_in_offset'] <= pools_of(maps).offset, (name, ranks)
-        missing = ranked_ranks(maps, answers_at((7, 'main', 0, 0, 0), offset), pools_of(maps))
-        assert missing['rank_main'] == pools_of(maps).main + 1, 'a window no map holds is the miss value'
-        if name == 'tilevote':
-            top = listed.candidates[0]
-            assert isinstance(top, VoteCandidate) and top.votes == top.score
-    return 'bag (gap, quad), vote, cluster bag: window (3, 4), first of the whole ranking and of the list'
+def t_every_window_kind_reads_and_falls_back_as_it_did_before_boxes() -> str:
+    for qw, qh in ((1360, 1024), (1440, 1024), (1024, 1024), (1300, 1000)):
+        for rot in (0, 90, 180, 270):
+            for kind in (Candidate(0, 'main', 1, 2, rot, 0.5), RerankedCandidate(0, 'main', 1, 2, rot, 0.5),
+                         ShiftedCandidate(0, 'main', 1, 2, rot, 0.5, shift=(8, -8)), TokenMatchCandidate(0, 'main', 1, 2, rot, 0.5),
+                         VoteCandidate(0, 'main', 1, 2, rot, 0.5)):
+                assert kind.read_tiles(qw, qh, TILE) == (int(np.ceil(qh / TILE)), int(np.ceil(qw / TILE))), (qw, qh, rot, kind)
+                assert kind.span_tiles() is None
+                want: Tuple[float, float] = (float(qh), float(qw)) if rot in (90, 270) else (float(qw), float(qh))
+                assert kind.fallback_px(qw, qh, TILE) == want, (qw, qh, rot, kind)
+    return '4 queries x 4 rotations x 5 kinds'
 
 
-def t_tile_index_exact_is_the_true_nearest_and_the_graph_agrees() -> str:
-    _, ref, _ = planted()
-    grids = [(0, 'main', ref[(0, 'main')]), (0, 'offset', ref[(0, 'offset')])]
-    cfg = lambda backend: RT.RetrieverTileVoteConfig(                                  # noqa: E731
-        encoder=ENC, backend=backend, m=6, tau=0.05, smooth=1, hnsw_m=16, ef_search=64, nlist=8, nprobe=4,
-        chunk=32)
-    exact: RT.TileIndex = RT.TileIndex(grids, cfg('exact'))
-    every: torch.Tensor = torch.cat([g.reshape(-1, g.shape[-1]) for _, _, g in grids])
-    q: torch.Tensor = unit(7, 16, seed=60)
-    vals, gid, flat = exact.search(q, 5)
-    want = (q @ every.T).topk(5, dim=1)
-    assert torch.allclose(vals, want.values, atol=1e-6)
-    glob = torch.tensor(exact.edges)[gid] + flat
-    assert torch.equal(glob, want.indices), 'the hits are the right tiles'
-    try:
-        import faiss  # noqa: F401, PLC0415
-    except ImportError:
-        return 'exact only (faiss not importable here)'
-    hnsw: RT.TileIndex = RT.TileIndex(grids, cfg('hnsw'))
-    hv, hg, hf = hnsw.search(q, 5)
-    top1 = torch.tensor(hnsw.edges)[hg[:, 0]] + hf[:, 0]
-    assert (top1 == want.indices[:, 0]).float().mean() >= 0.85, 'the graph finds the nearest almost always'
-    return 'exact == brute force; hnsw top-1 agrees'
+class _BoundedGrid(_Grid):
+    """`_Grid` that also has the region's main-lattice extent and pixel size (what `RetrieverMergeBoxes` asks of a `PatchGrid`)."""
+    grid_rows: int = 40
+    grid_cols: int = 40
+
+
+def t_a_merged_list_is_boxes_that_stage_3_and_the_rows_read_back() -> str:
+    q: SimpleNamespace = SimpleNamespace(grid=SimpleNamespace(tile_size=TILE, grid_rows=4, grid_cols=5))      # the query's tile grid, 4 x 5 tiles
+    cands: List[Candidate] = [Candidate(0, 'main', 0, 0, 0, 0.9), Candidate(0, 'offset', 0, 4, 90, 0.8), Candidate(0, 'main', 20, 20, 0, 0.7)]
+    cs: CandidateSet = cset(cands)
+    cs = CandidateSet(candidates=cs.candidates, level=cs.level, ds=cs.ds, grids=(_BoundedGrid(2.0), _BoundedGrid(2.0, (1000, 0))),
+                      irretrievable_lvl=(), alter_lvl=())
+    up: RetrievalOutput = RetrievalOutput(candidates=cs)
+    r: RetrieverMergeBoxes = bound(RetrieverMergeBoxes(MERGE_RECIPES['seed'], 'cpu'))
+    out: RetrievalOutput = r.retrieve(up, QUERY, topk=2)
+    boxes: Tuple[Candidate, ...] = out.candidates.candidates
+    assert len(boxes) == 2 and all(type(b) is BoxCandidate for b in boxes), [type(b).__name__ for b in boxes]
+    first: BoxCandidate = boxes[0]                       # type: ignore[assignment]
+    # the first window (4 x 5 tiles at (0, 0)) and the second (5 x 4 at half a tile in, turned 90: next to it) are one box of the seed's place
+    assert (first.row, first.col, first.rotation, first.score, first.first_rank, first.members) == (0, 0, 0, 0.9, 1, 2), first
+    assert first.rotations == (0, 90) and first.lattice == 'main'
+    assert first.span == (6, 9), first.span              # the hull (0, 0)-(2176, 1408) px, snapped out to whole tiles
+    assert (boxes[1].row, boxes[1].col, boxes[1].members, boxes[1].first_rank, boxes[1].span) == (20, 20, 1, 3, (4, 5)), boxes[1]
+    got: CandidateSet = out.candidates
+    assert got.window_tiles(first, q) == first.span and got.window_l0(first, q) == (first.span[1] * TILE * 2.0, first.span[0] * TILE * 2.0)
+    rows: List[Dict[str, Any]] = got.rows(q)
+    cols: set = {k for row in rows for k in row}
+    text: List[Dict[str, str]] = [{k: ('' if row.get(k) is None else str(row.get(k))) for k in cols} for row in rows]
+    back: List[Candidate] = stored_candidates(text)
+    assert all(type(b) is BoxCandidate for b in back), [type(b).__name__ for b in back]
+    for b, a in zip(back, boxes):
+        assert (b.span, b.members, b.rotations, b.first_rank) == (a.span, a.members, a.rotations, a.first_rank), (b, a)       # type: ignore[attr-defined]
+        assert got.origin_l0(b) == got.origin_l0(a) and got.window_l0(b, q) == got.window_l0(a, q)
+        assert b.key() == a.key()
+    return 'a box lists as a window, writes its span / members / rotations, and comes back from the rows'
 
 
 _TESTS = [t for n, t in sorted(globals().items(), key=lambda kv: kv[0])

@@ -12,16 +12,18 @@ from __future__ import annotations
 
 import dataclasses
 import sys
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
 
 from locascope.core.stage2_retrieval.Context import SlideLevels, frame_mismatch
-from locascope.core.stage2_retrieval.RetrieverPhaseTiles import (PHASETILES_RECIPES, CosineKernels, PhaseCandidate, QuerySpectra,
-                                                                 RetrieverPhaseTiles, RetrieverPhaseTilesConfig, _box_sum, centre_cells,
-                                                                 check_edge, coae_latent_config, cosine_block, cosine_of, lattice_cells,
-                                                                 region_spectrum, stitch, tent, zncc_maps, zncc_of)
+from locascope.core.stage2_retrieval.RetrieverPhaseTiles import (PHASETILES_RECIPES, QuerySpectra, RetrieverPhaseTilesConfig, region_spectrum,
+                                                                 zncc_maps, zncc_of)
+from locascope.core.backbones.TileEncoder import CellGeometry
+from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (MAP_CACHE_GB, MAP_READ_PX, BlockMapCells, FeatureBlock, FeatureCosine,
+                                                                       PooledCandidate, QueryCells, SearchLayout, SlideSearch, UnitKernels, box_sum,
+                                                                       centre_cells, check_edge, lattice_cells, stitch, tent)
 from locascope.core.tiles.PatchingLib import PatchGrid, region_grids
 from locascope.core.tiles.TissueMask import TissueRegion
 
@@ -178,7 +180,7 @@ def t_shift_puts_the_origin_on_the_top_left() -> None:
                 py, px = ty // 8 + centre_cells(h, 8), tx // 8 + centre_cells(w, 8)    # the cell window_scores keeps this window at
                 row, col = int(np.abs(yi - py).argmin()), int(np.abs(xi - px).argmin())
                 assert abs(int(yi[row]) - py) <= half and abs(int(xi[col]) - px) <= half, (h, w, lattice, tx, ty)
-                c = PhaseCandidate(0, lattice, row, col, 0, 1.0, shift=((px - int(xi[col])) * 8, (py - int(yi[row])) * 8))
+                c = PooledCandidate(0, lattice, row, col, 0, 1.0, shift=((px - int(xi[col])) * 8, (py - int(yi[row])) * 8))
                 assert frame.origin_l0(c) == (5000 + tx, 6000 + ty), (h, w, lattice, tx, ty, frame.origin_l0(c))
 
 
@@ -201,8 +203,8 @@ def zncc_reference(region: torch.Tensor, queries: torch.Tensor) -> torch.Tensor:
     spec: torch.Tensor = torch.fft.rfft2(r64)
     corr: torch.Tensor = torch.fft.irfft2((spec[None] * torch.fft.rfft2(q, s=(big_h, big_w)).conj()).sum(1), s=(big_h, big_w))
     corr = corr[:, :big_h - h + 1, :big_w - w + 1]
-    s1: torch.Tensor = _box_sum(r64, h, w)
-    s2: torch.Tensor = _box_sum(r64 * r64, h, w)
+    s1: torch.Tensor = box_sum(r64, h, w)
+    s2: torch.Tensor = box_sum(r64 * r64, h, w)
     var: torch.Tensor = (s2 - s1.pow(2) / (h * w)).sum(0, keepdim=True)
     valid: torch.Tensor = var > 1e-12
     out: torch.Tensor = torch.where(valid, corr / (var.clamp(min=1e-12).sqrt() * qn[:, None, None]), torch.zeros_like(corr))
@@ -223,28 +225,6 @@ def t_zncc_split_is_bitwise() -> None:
         qs: QuerySpectra = QuerySpectra(tiles)
         rs = region_spectrum(region, 32, 32)
         assert torch.equal(zncc_of(rs, qs), ref) and torch.equal(zncc_of(rs, qs), ref), (C, H, W, n)   # the second time: the kept spectra
-
-
-def t_scores_cached_is_bitwise() -> None:
-    torch.manual_seed(0)
-    cfg: RetrieverPhaseTilesConfig = dataclasses.replace(PHASETILES_RECIPES['localphase'], block_px=2048)    # small blocks: ~40, edge shapes too
-    r: RetrieverPhaseTiles = RetrieverPhaseTiles(cfg, DEVICE)
-    photo: np.ndarray = (torch.rand(1024, 1440, 3) * 255).byte().numpy()
-    region: torch.Tensor = torch.randn(6, 520, 700).half()                             # cpu float16, as `prepare` makes it
-    region[:, 100:200, 300:420] = 0
-    for rot in (0, 90):
-        tiles, tl, hw = r.query_tiles(photo, rot)
-        ref: torch.Tensor = r.window_scores(region, tiles, tl, hw)
-        qs: QuerySpectra = QuerySpectra(tiles)
-        a: torch.Tensor = r.scores(region, qs, tl, hw, (0, 0))
-        hits0: int = r.spectra_hits
-        b: torch.Tensor = r.scores(region, qs, tl, hw, (0, 0))
-        assert torch.equal(a, ref) and torch.equal(b, ref) and r.spectra_hits > hits0, rot
-    r.spectra_budget = 0
-    r.spectra = {}
-    r.spectra_bytes = 0
-    c: torch.Tensor = r.scores(region, QuerySpectra(tiles), tl, hw, (0, 0))
-    assert torch.equal(c, ref) and len(r.spectra) == 0 and r.spectra_skipped > 0
 
 
 def t_spec_cache_gb_is_not_identity() -> None:
@@ -289,14 +269,15 @@ def cosine_by_hand(region: torch.Tensor, kernel: torch.Tensor, y: int, x: int) -
     return 0.0 if den < 1e-6 else float(w @ q) / den
 
 
-def t_cosine_of_is_the_plain_cosine() -> str:
+def t_block_cosine_is_the_plain_cosine() -> str:
     torch.manual_seed(0)
     chans, big_h, big_w, t = 6, 40, 50, 7
     region: torch.Tensor = torch.randn(chans, big_h, big_w, device=DEVICE)
     region[:, 10:25, 20:35] = 0                                                       # a block of zeros: the valid = False path
     where: List[Tuple[int, int]] = [(3, 4), (30, 40), (0, 0), (33, 43), (26, 5)]
     tiles: torch.Tensor = torch.stack([region[:, y:y + t, x:x + t] for y, x in where])
-    out: torch.Tensor = cosine_of(cosine_block(region, t), CosineKernels(tiles))
+    cosine: FeatureCosine = FeatureCosine('block-cosine')
+    out: torch.Tensor = cosine.match(cosine.block(region.permute(1, 2, 0), t), cosine.kernels(tiles.permute(0, 2, 3, 1)))
     assert tuple(out.shape) == (len(where), big_h - t + 1, big_w - t + 1), tuple(out.shape)
     for j, (y, x) in enumerate(where):
         assert float(out[j, y, x]) >= 0.9999, (j, float(out[j, y, x]))
@@ -311,54 +292,126 @@ def t_cosine_of_is_the_plain_cosine() -> str:
     return f'worst difference to the cosine by hand {worst:.2e}'
 
 
-class LatentStub:
-    """The `MapProvider` of `coae-latent` without a network: its query, block and match are the real cosine's three."""
+# ── the slidewin latent-map search on a synthetic slide ───────────────────────
+
+LAT_CELL: int = 32                                                  # px of a latent cell (`latent-map-move96`: 8 x 8 cells a 256 px tile)
+LAT_TILE_CELLS: int = 8
+LAT_PR: int = 2                                                     # the tiles' move, in cells (move_px = 64; the search's reach)
+LAT_STRIDE_PX: int = 384                                            # the query's tile stride: tiles 12 cells apart, a gap of 4 holds any two moves
+LAT_QUERY_CELLS: Tuple[int, int] = (32, 36)                         # the query, 1024 x 1152 px: 3 x 3 tiles at cells (0, 12, 24) x (2, 14, 26)
+LAT_SLIDE_CELLS: Tuple[int, int] = (64, 72)
+LAT_TILE_AT_Y: Tuple[int, ...] = (0, 12, 24)
+LAT_TILE_AT_X: Tuple[int, ...] = (2, 14, 26)
+LAT_AT: Tuple[int, int] = (13, 21)                                  # the planted window's top-left cell: on no lattice (a multiple of 8) at all
+LAT_MOVE_Y: Tuple[int, ...] = (-2, -1, 0, 2, 1, -2, 1, 0, 2)        # every tile its own move (row-major), both extremes +-pr taken on both axes
+LAT_MOVE_X: Tuple[int, ...] = (2, -2, 1, 0, -1, 2, -2, 1, -1)
+
+
+class StubLatentMap:
+    """The `BlockMapProvider` of `CoaeLatentMap` without a network: a cell's vector is a fixed random projection of its mean colour; the query
+    tile, the block and the match are the real ones (`FeatureCosine`, 'block-cosine')."""
+
     margin_px: int = 256
     step_px: int = 128
-    tile_cells: int = 7
+    tile_cells: int = LAT_TILE_CELLS
     dtype: torch.dtype = torch.float32
+    channels: int = 16
     model: Optional[Any] = None
 
-    def query(self, tiles: torch.Tensor) -> CosineKernels:
-        return CosineKernels(tiles)
+    def __init__(self) -> None:
+        gen: torch.Generator = torch.Generator().manual_seed(0)
+        self.proj: torch.Tensor = torch.randn(3, self.channels, generator=gen)
+        self.cosine: FeatureCosine = FeatureCosine('block-cosine')
 
-    def block(self, sub: torch.Tensor) -> Any:
-        return cosine_block(sub, self.tile_cells)
+    def block_map(self, rgb: np.ndarray) -> torch.Tensor:
+        x: torch.Tensor = torch.as_tensor(np.ascontiguousarray(rgb)).float() / 255 - 0.5
+        hc, wc = int(x.shape[0]) // LAT_CELL, int(x.shape[1]) // LAT_CELL
+        pooled: torch.Tensor = x[:hc * LAT_CELL, :wc * LAT_CELL].reshape(hc, LAT_CELL, wc, LAT_CELL, 3).mean(dim=(1, 3))
+        return (pooled @ self.proj).permute(2, 0, 1).contiguous()                        # [C, hc, wc]
 
-    def match(self, block: Any, query: CosineKernels) -> torch.Tensor:
-        return cosine_of(block, query)
+    def tile_maps(self, img: np.ndarray, tl: np.ndarray) -> torch.Tensor:
+        tile: int = LAT_TILE_CELLS * LAT_CELL
+        return torch.stack([self.block_map(img[y:y + tile, x:x + tile]) for y, x in tl])  # [n, C, t, t]
+
+    def query(self, tiles: torch.Tensor) -> UnitKernels:
+        return self.cosine.kernels(tiles.permute(0, 2, 3, 1))
+
+    def block(self, sub: torch.Tensor) -> FeatureBlock:
+        return self.cosine.block(sub.permute(1, 2, 0), self.tile_cells)
+
+    def match(self, block: FeatureBlock, query: UnitKernels) -> torch.Tensor:
+        return self.cosine.match(block, query)
+
+
+def latent_search(provider: StubLatentMap) -> Tuple[BlockMapCells, SlideSearch]:
+    """The slidewin latent-map search (`BlockMapCells` + `SlideSearch`, move 64 px) on the CPU, with `provider` for the network."""
+    geo: CellGeometry = CellGeometry(kind='block-map', cell_px=LAT_CELL, tile_cells=LAT_TILE_CELLS, sheets=(0,), norm='block-cosine')
+    layout: SearchLayout = SearchLayout(query_stride=LAT_STRIDE_PX, edge_px=0, read_px=MAP_READ_PX, block_px=0, cache_gb=MAP_CACHE_GB)
+    cells: BlockMapCells = BlockMapCells(geo, layout, lambda: provider, torch.device('cpu'), 0, TILE, True)
+    search: SlideSearch = SlideSearch(cells, layout, move_px=LAT_PR * LAT_CELL, score='mean', tile_size=TILE, overlap=True, raw_topk=1000,
+                                      min_sep_tiles=1.0)
+    return cells, search
+
+
+def cell_pixels(colours: torch.Tensor) -> np.ndarray:
+    """[H, W, 3] uint8 colours -> the image whose every cell is one flat colour."""
+    return colours.repeat_interleave(LAT_CELL, 0).repeat_interleave(LAT_CELL, 1).numpy()
+
+
+def planted_slide(provider: StubLatentMap, move_y: Sequence[int], move_x: Sequence[int]) -> Tuple[np.ndarray, torch.Tensor]:
+    """`(query, slide map [C, Hc, Wc])`: random cells, the query's nine tiles pasted in at `LAT_AT` plus each tile's own move."""
+    gen: torch.Generator = torch.Generator().manual_seed(1)
+    query: torch.Tensor = torch.randint(0, 256, (*LAT_QUERY_CELLS, 3), generator=gen, dtype=torch.uint8)
+    slide: torch.Tensor = torch.randint(0, 256, (*LAT_SLIDE_CELLS, 3), generator=gen, dtype=torch.uint8)
+    j: int = 0
+    for oy in LAT_TILE_AT_Y:
+        for ox in LAT_TILE_AT_X:
+            y, x = LAT_AT[0] + oy + move_y[j], LAT_AT[1] + ox + move_x[j]
+            slide[y:y + LAT_TILE_CELLS, x:x + LAT_TILE_CELLS] = query[oy:oy + LAT_TILE_CELLS, ox:ox + LAT_TILE_CELLS]
+            j += 1
+    return cell_pixels(query), provider.block_map(cell_pixels(slide))
+
+
+def t_scores_cached_is_bitwise() -> str:
+    provider: StubLatentMap = StubLatentMap()
+    cells, search = latent_search(provider)
+    query, sheet = planted_slide(provider, LAT_MOVE_Y, LAT_MOVE_X)
+    key: Tuple[int, int, int] = (0, 0, 0)
+    for rot in (0, 90):
+        cells.spectra, cells.spectra_bytes = {}, 0
+        qc: QueryCells = cells.query(query, rot)
+        ref: torch.Tensor = search.scores(sheet, qc, None, False)[0]                    # no key: nothing kept, nothing read
+        a: torch.Tensor = search.scores(sheet, qc, key, False)[0]                       # the first time: written to the cache
+        assert len(cells.spectra) > 0, rot
+        hits0: int = cells.spectra_hits
+        b: torch.Tensor = search.scores(sheet, qc, key, False)[0]                       # the second time: read back
+        assert cells.spectra_hits > hits0, rot
+        assert torch.equal(a, ref) and torch.equal(b, ref), rot
+    cells.spectra, cells.spectra_bytes, cells.spectra_budget = {}, 0, 0                # a full budget: made and not kept
+    c: torch.Tensor = search.scores(sheet, qc, key, False)[0]
+    assert torch.equal(c, ref) and len(cells.spectra) == 0 and cells.spectra_skipped > 0
+    return f'{int(torch.isfinite(ref).sum())} finite cells equal'
 
 
 def t_a_planted_window_is_found_by_the_latent_map_search() -> str:
-    from locascope.core.backbones.GigaPath import GigaPathEncoderConfig                # noqa: PLC0415
-    torch.manual_seed(0)
-    cfg: RetrieverPhaseTilesConfig = coae_latent_config(GigaPathEncoderConfig(), '/nonexistent.pt', feature='latent', overlap=True,
-                                                        raw_topk=1000, min_sep_tiles=1.0)
-    r: RetrieverPhaseTiles = RetrieverPhaseTiles(cfg, DEVICE)
-    r._provider = LatentStub()                                                         # type: ignore[assignment]
-    region: torch.Tensor = torch.randn(16, 120, 150)
-    ys: List[int] = [0, 384, 768]                                                      # the query's tile grid, 1440 x 1024 px: 3 x 4 tiles
-    xs: List[int] = [16, 400, 784, 1168]
-    tl: np.ndarray = np.array([(y, x) for y in ys for x in xs])
-    oy: np.ndarray = np.round(tl[:, 0] / cfg.cell).astype(int)
-    ox: np.ndarray = np.round(tl[:, 1] / cfg.cell).astype(int)
-    move_y: List[int] = [-3, -2, -1, 0, 1, 2, 3, -3, 2, -1, 3, 0]                        # every tile its own move, rows and columns different,
-    move_x: List[int] = [3, -3, 0, 2, -2, 1, -1, 3, -3, 0, 2, -2]                        # both extremes (+-3 = pool_px / cell) taken
-    at: Tuple[int, int] = (30 + centre_cells(1024, cfg.cell), 40 + centre_cells(1440, cfg.cell))
-
-    def search(my: List[int]) -> torch.Tensor:
-        tiles: torch.Tensor = torch.stack([region[:, 30 + oy[j] + my[j]:30 + oy[j] + my[j] + 7, 40 + ox[j] + move_x[j]:40 + ox[j] + move_x[j] + 7]
-                                           for j in range(len(tl))])
-        return r.window_scores(region, tiles.to(DEVICE), tl, (1024, 1440)).cpu()
-
-    scores: torch.Tensor = search(move_y)
-    best: int = int(scores.flatten().argmax())
-    assert float(scores.max()) >= 0.9999, float(scores.max())
-    assert divmod(best, scores.shape[1]) == at, (divmod(best, scores.shape[1]), at)
-    far: List[int] = list(move_y)
-    far[0] = 4                                                                          # one tile moved more than the search reaches
-    assert float(search(far)[at]) < 0.9999
-    return f'planted at {at}: {float(scores[at]):.6f}'
+    provider: StubLatentMap = StubLatentMap()
+    cells, search = latent_search(provider)
+    query, sheet = planted_slide(provider, LAT_MOVE_Y, LAT_MOVE_X)
+    qc: QueryCells = cells.query(query, 0)
+    scores: torch.Tensor = search.scores(sheet, qc, None, False)[0]
+    ay, ax = centre_cells(int(query.shape[0]), LAT_CELL), centre_cells(int(query.shape[1]), LAT_CELL)      # a window's score sits at its centre
+    best: Tuple[int, int] = divmod(int(scores.flatten().argmax()), int(scores.shape[1]))
+    at: Tuple[int, int] = (LAT_AT[0] + ay, LAT_AT[1] + ax)
+    err_px: int = max(abs(best[0] - at[0]), abs(best[1] - at[1])) * LAT_CELL
+    assert float(scores.max()) >= 0.999, float(scores.max())
+    assert float(scores[at]) >= 0.999, float(scores[at])
+    assert err_px <= LAT_CELL, (best, at)
+    far_y: List[int] = list(LAT_MOVE_Y)
+    far_y[0] = LAT_PR + 1                                                                # one tile moved more than the search reaches
+    far_query, far_sheet = planted_slide(provider, far_y, LAT_MOVE_X)
+    far: torch.Tensor = search.scores(far_sheet, cells.query(far_query, 0), None, False)[0]
+    assert float(far[at]) < 0.999, float(far[at])
+    return f'planted at cell {LAT_AT}: best {best} (error {err_px} px), score {float(scores[at]):.6f}'
 
 
 def main() -> int:
@@ -375,11 +428,11 @@ def main() -> int:
     check('shift puts origin on the top-left', t_shift_puts_the_origin_on_the_top_left)
     check('lattice covers every top-left',     t_lattice_covers_every_top_left)
     check('zncc split is bitwise',             t_zncc_split_is_bitwise)
-    check('cached scores are bitwise',         t_scores_cached_is_bitwise)
     check('spec_cache_gb is not identity',     t_spec_cache_gb_is_not_identity)
     check('localphase keeps its id parts',     t_localphase_keeps_its_identity_parts)
     check('stitch gives the map back',         t_stitch_gives_back_the_map_the_tiles_were_cut_from)
-    check('cosine_of is the plain cosine',     t_cosine_of_is_the_plain_cosine)
+    check('block-cosine is the plain cosine',  t_block_cosine_is_the_plain_cosine)
+    check('latent-map cached scores are bitwise', t_scores_cached_is_bitwise)
     check('a planted window is found',         t_a_planted_window_is_found_by_the_latent_map_search)
 
     bad: List[str] = [n for n, e in _RESULTS if e is not None]

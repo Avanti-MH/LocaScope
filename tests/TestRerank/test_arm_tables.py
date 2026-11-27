@@ -54,7 +54,7 @@ from locascope.core.stage2_retrieval.Context import SlideLevels, nearest_window 
 from locascope.core.stage2_retrieval.MultiPhases import MultiPhases             # noqa: E402
 from locascope.core.stage2_retrieval.RerankerScorers import ColumnRanker        # noqa: E402
 from locascope.core.stage2_retrieval.Retriever import Extra, RetrievalOutput    # noqa: E402
-from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRot   # noqa: E402
+from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import LATTICE_READS, RetrieverSlidingWinSimRot   # noqa: E402
 from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet, RerankedCandidate   # noqa: E402
 from tests.TestRerank.test_context import TILE, _Slide                            # noqa: E402
 
@@ -128,8 +128,8 @@ class _Framed(_Writer):
 
 
 #: the tables of a sliding window's first phase with a truth, and of a reranker's
-SLIDING: Tuple[str, ...] = phase_roles(RetrieverSlidingWinSimRot, True, True)
-RERANKER: Tuple[str, ...] = phase_roles(ColumnRanker, False, True)
+SLIDING: Tuple[str, ...] = phase_roles(LATTICE_READS['exact'].tables, True, True)
+RERANKER: Tuple[str, ...] = phase_roles(ColumnRanker.TABLES, False, True)
 
 
 def truth_at(region: int, lattice: str, row: int, col: int, rotation: int = 0) -> Truth:
@@ -239,47 +239,39 @@ def t_c_an_empty_list_is_one_error_row_and_no_truth() -> str:
 
 
 def t_d_a_phase_is_named_and_recorded_by_what_decides_it_the_same_for_the_bench_and_the_pipeline() -> str:
-    arm = 'uni2:BagOfTiles::cls_avg+gap::CSLS::grid2x2+csls'
+    arm = 'uni2:SlidingWindow::cls_avg+mean'
     cfg = config_of_arm(parse_arm(arm))
-    (bag, bag_own), (csls, csls_own) = phase_ids(cfg, ('hest-aa', 'rr'))
-    assert re.fullmatch(r'bagoftiles-uni2-cls-avg-gap-[0-9a-f]{16}', bag), bag
-    assert re.fullmatch(r'csls-uni2-grid2x2-csls-[0-9a-f]{16}_after-' + bag_own, csls), csls
-    # the same reranker after another list, or reading another number of it, is another entry
-    after_quad = phase_ids(config_of_arm(parse_arm('uni2:BagOfTiles::cls_avg+quad::CSLS::grid2x2+csls')),
-                           ('hest-aa', 'rr'))[1][0]
-    read_100 = phase_ids(config_of_arm(parse_arm('uni2:BagOfTiles::cls_avg+gap@100::CSLS::grid2x2+csls')),
-                         ('hest-aa', 'rr'))[1][0]
-    assert len({csls, after_quad, read_100}) == 3 and '-k100-' in read_100, (csls, after_quad, read_100)
-    # the first phase run alone is the same entry as in the chain
-    assert phase_ids(config_of_arm(parse_arm('uni2:BagOfTiles::cls_avg+gap')), ('hest-aa', 'rr'))[0][0] == bag
+    ((slide, slide_own),) = phase_ids(cfg, ('hest-aa', 'rr'))
+    assert re.fullmatch(r'slidewin-uni2-cls-avg-mean-[0-9a-f]{16}', slide), slide
+    # the cut of the last segment is its consumer's, not the entry's: the same entry
+    assert phase_ids(config_of_arm(parse_arm('uni2:SlidingWindow::cls_avg+mean@100')), ('hest-aa', 'rr'))[0][0] == slide
     # the pipeline's stage and the bench make one record
     stage: Stage = Stage(2, 'multiphases', 'x', cfg, MultiPhases, {}, also_id=('hest-aa', 'rr'))
-    assert stage.id == csls and [n for n, _ in stage.phases] == [bag, csls]
+    assert stage.id == slide and [n for n, _ in stage.phases] == [slide]
     up: Dict[str, str] = dict(stage1='oracle', seg='hest-aa', region='rr')
-    assert stage.phase_record(1, **up) == phase_record(cfg.phases[1], csls, bag_own, **up)
-    assert stage.phase_record(1, **up)['upstream']['after'] == bag_own
-    return csls
+    assert stage.phase_record(0, **up) == phase_record(cfg.phases[0], slide, '', **up)
+    return slide
 
 
 def t_e_a_checkpoint_is_in_the_id_by_its_content() -> str:
-    base = config_of_arm(parse_arm('uni2:SlidingWindow::cls_avg+mean::TileGT::cls_avg+tilegt'))
+    base = config_of_arm(parse_arm('uni2:WinEmbed::cls_avg'))
     with tempfile.TemporaryDirectory() as root:
         a, b = os.path.join(root, 'a.pt'), os.path.join(root, 'b.pt')
         with open(a, 'wb') as f:
             f.write(b'one')
         shutil.copy(a, b)
-        cfg_a = dataclasses.replace(base, phases=(base.phases[0], dataclasses.replace(base.phases[1], weights=a)))
-        cfg_b = dataclasses.replace(base, phases=(base.phases[0], dataclasses.replace(base.phases[1], weights=b)))
+        cfg_a = dataclasses.replace(base, phases=(dataclasses.replace(base.phases[0], weights=a),))
+        cfg_b = dataclasses.replace(base, phases=(dataclasses.replace(base.phases[0], weights=b),))
         assert weights_of_config(cfg_a) == [a]
         before = phase_ids(cfg_a, ('s', 'r'))
         assert phase_ids(cfg_b, ('s', 'r')) == before, 'a renamed file with the same bytes is the same entry'
         with open(a, 'wb') as f:
             f.write(b'fine-tuned')
         after = phase_ids(cfg_a, ('s', 'r'))
-        assert after[0] == before[0] and after[1] != before[1], 'the same name with other bytes is another entry'
-        gone = dataclasses.replace(base.phases[1], weights=os.path.join(root, 'x.pt'))
+        assert after != before, 'the same name with other bytes is another entry'
+        gone = dataclasses.replace(base.phases[0], weights=os.path.join(root, 'x.pt'))
         stage_hexid(gone, ('s', 'r'))                 # a missing file does not raise
-    plain = base.phases[0]
+    plain = config_of_arm(parse_arm('uni2:SlidingWindow::cls_avg+mean')).phases[0]
     assert weights_of_config(plain) == [] and stage_hexid(plain) == plain.identity_id()
     return 'rename: same; new bytes: another; no weights: unchanged'
 

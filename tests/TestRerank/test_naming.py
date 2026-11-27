@@ -35,8 +35,8 @@ from locascope.core.stage2_retrieval import METHODS as STAGE_METHODS, recipe    
 from locascope.core.stage2_retrieval.ArmSpec import METHODS, config_of_arm, parse_arm   # noqa: E402
 from locascope.core.stage2_retrieval.Naming import (METHOD_SLUGS, arm_label, config_label, entry_name, hash_of,   # noqa: E402
                                      label, slug, stage_name)
-from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (WINDOW_SCORES,   # noqa: E402
-                                                        RetrieverSlidingWinSimRotConfig)
+from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import WINDOW_SCORES                       # noqa: E402
+from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig   # noqa: E402
 
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 
@@ -56,35 +56,23 @@ def t_a_every_method_has_its_word_and_the_labels_read_as_written() -> str:
     assert slug('cls_avg') == 'cls-avg' and slug('raw-M') == 'raw-M' and slug('nbr_support') == 'nbr-support'
     got = [arm_label(parse_arm(t)) for t in (
         'gigapath:SlidingWindow::cls_avg+geomean',
-        'gigapath:TileVote::rings3+ivf',
-        'gigapath:ClusterBow::cls_avg',
-        'gigapath:SlidingWindow::cls+mean::Corr::cls_avg+sinkhorn',
-        'uni2:BagOfTiles::cls_avg+gap::CSLS::grid2x2+csls@100',
-        'uni2:BagOfTiles::cls_avg+gap@100::CSLS::grid2x2+csls',
-        'uni2:SlidingWindow::cls+mean::CandGraph::raw+nbr_support',
+        'gigapath:WinEmbed::rings3',
+        'uni2:SlidingWindow::cls_avg+mean@100',
         'uni2:SlidingWindow::cls_avg-M+min')]
-    assert got == ['slidewin-gigapath-cls-avg-geomean', 'tilevote-gigapath-rings3-ivf',
-                   'clusterbow-gigapath-cls-avg', 'corr-gigapath-cls-avg-sinkhorn',
-                   'csls-uni2-grid2x2-csls', 'csls-uni2-grid2x2-csls-k100',
-                   'candgraph-raw-nbr-support', 'slidewin-uni2-cls-avg-M-min'], got
+    assert got == ['slidewin-gigapath-cls-avg-geomean', 'winembed-gigapath-rings3',
+                   'slidewin-uni2-cls-avg-mean', 'slidewin-uni2-cls-avg-M-min'], got
     assert arm_label(parse_arm('GigaCoAE+RP3:SlidingWindow::fm_head+mean')) == 'slidewin-GigaCoAE-RP3-fm-head-mean'
     assert arm_label(parse_arm('GigaCoAE+RP3.pool512.epochs12:SlidingWindow::fm_head+mean')) == 'slidewin-GigaCoAE-RP3-pool512-epochs12-fm-head-mean'
     assert arm_label(parse_arm('gigapath:SlidingWindow::cls+mean')) == 'slidewin-gigapath-cls-mean'
-    return ', '.join(got[4:7])
-
-
-def t_b_a_reranker_that_names_no_encoder_reads_with_the_retrievers() -> str:
-    assert arm_label(parse_arm('gigapath:SlidingWindow::cls+mean::Dual::cls_avg+dual')) == 'dual-gigapath-cls-avg-dual'
-    assert arm_label(parse_arm('gigapath:SlidingWindow::cls+mean::uni2:Dual::cls_avg+dual')) == 'dual-uni2-cls-avg-dual'
-    return 'dual-gigapath-cls-avg-dual / dual-uni2-cls-avg-dual'
+    return ', '.join(got[:3])
 
 
 def t_c_an_entry_name_carries_its_own_hash_and_the_upstreams() -> str:
     own, up = 'a' * 16, 'b' * 16
     plain = entry_name('slidewin-gigapath-cls-mean', own)
-    chained = entry_name('corr-gigapath-cls-avg-diag', own, up)
+    chained = entry_name('winembed-gigapath-cls-avg', own, up)
     assert plain == f'slidewin-gigapath-cls-mean-{own}', plain
-    assert chained == f'corr-gigapath-cls-avg-diag-{own}_after-{up}', chained
+    assert chained == f'winembed-gigapath-cls-avg-{own}_after-{up}', chained
     assert hash_of(plain) == own and hash_of(chained) == own
     return chained
 
@@ -105,17 +93,13 @@ def t_d_a_sliding_window_config_is_named_by_what_it_spells() -> str:
 def t_e_the_label_of_a_main_lattice_window_keeps_the_marker() -> str:
     assert label('SlidingWindow', 'gigapath', 'raw', 'mean', 0, True) == 'slidewin-gigapath-raw-M-mean'
     assert label('SlidingWindow', 'uni2', 'cls_avg', 'min', 0, True) == 'slidewin-uni2-cls-avg-M-min'
-    assert label('CandGraph', '', 'raw', 'prominence') == 'candgraph-raw-prominence'
+    assert label('PhaseTiles', '', 'raw', 'localphase') == 'phasetiles-raw-localphase'
     return 'slidewin-gigapath-raw-M-mean'
 
 
 def t_f_a_recipe_and_the_arm_of_its_config_are_one_config() -> str:
     pairs = (('slidewin:uni2-avg', 'uni2:SlidingWindow::cls_avg+mean'),
-             ('bagoftiles:uni2-avg-gap', 'uni2:BagOfTiles::cls_avg+gap'),
-             ('tilevote:uni2-avg-exact', 'uni2:TileVote::cls_avg+exact'),
-             ('clusterbow:uni2-avg', 'uni2:ClusterBow::cls_avg'),
-             ('winembed:uni2-avg', 'uni2:WinEmbed::cls_avg'),
-             ('multiphases:uni2-avg-dual', 'uni2:SlidingWindow::cls_avg+mean::Dual::cls_avg+dual'))
+             ('winembed:uni2-avg', 'uni2:WinEmbed::cls_avg'))
     got: List[str] = []
     for name, arm in pairs:
         assert name.split(':')[0] in STAGE_METHODS
@@ -135,21 +119,57 @@ def t_g_a_window_embedder_on_a_coae_encoder_is_named_by_the_checkpoint_and_its_u
     assert arm_label(parse_arm(arm)) == 'winembed-GigaCoAE-RN3-latent', arm_label(parse_arm(arm))
     assert arm_label(parse_arm('gigapath:WinEmbed::cls_avg')) == 'winembed-gigapath-cls-avg'
     cfg: Any = config_of_arm(parse_arm(arm)).phases[0]
-    assert (cfg.arm_encoder, cfg.arm_pooling) == ('GigaCoAE+RN3', 'latent'), (cfg.arm_encoder, cfg.arm_pooling)
+    assert (cfg.encoder.arm_name, cfg.encoder.pooling) == ('GigaCoAE+RN3', 'latent'), (cfg.encoder.arm_name, cfg.encoder.pooling)
     assert stage_name('winembed', cfg, 'x') == 'GigaCoAE-RN3-latent', stage_name('winembed', cfg, 'x')
     return arm_label(parse_arm(arm))
 
 
-def t_h_a_latent_map_is_named_by_the_checkpoint_and_its_usage_and_a_pixel_map_by_raw_and_its_op() -> str:
+def t_g2_a_window_embedder_that_is_not_trained_is_named_by_its_embedder_and_the_trained_ones_keep_their_names() -> str:
+    for op in ('pca512', 'pca1024', 'pca512all', 'rand512', 'anc512', 'anc1024', 'vit512-RankInfoNCE+SwDistill+OSA+CVCF', 'vit1024-RankInfoNCE+SwDistill+OvlMask+SubJitter', 'vit1024-RankInfoNCE+CatInfoNCE+OSAphs+CVCF+SubJitter'):
+        text: str = f'Uni2CoAE+RPV2:WinEmbed::cls+{op}'
+        assert arm_label(parse_arm(text)) == f'winembed-Uni2CoAE-RPV2-cls-{op.replace("+", "-")}', arm_label(parse_arm(text))
+    assert arm_label(parse_arm('gigapath:WinEmbed::cls_avg')) == 'winembed-gigapath-cls-avg'
+    assert arm_label(parse_arm('GigaCoAE+RN3:WinEmbed::latent')) == 'winembed-GigaCoAE-RN3-latent'
+    cfg: Any = config_of_arm(parse_arm('Uni2CoAE+RPV2:WinEmbed::cls+pca512')).phases[0]
+    assert stage_name('winembed', cfg, 'x') == 'Uni2CoAE-RPV2-cls-pca512', stage_name('winembed', cfg, 'x')
+    return arm_label(parse_arm('Uni2CoAE+RPV2:WinEmbed::cls+pca512'))
+
+
+def t_h_the_latent_map_is_named_by_the_checkpoint_the_usage_and_the_move_and_a_pixel_map_by_raw_and_its_op() -> str:
     from locascope.core.stage2_retrieval.RetrieverPhaseTiles import PHASETILES_RECIPES                # noqa: PLC0415
-    arm: str = 'GigaCoAE+RPV2:PhaseTiles::latent'
-    assert arm_label(parse_arm(arm)) == 'phasetiles-GigaCoAE-RPV2-latent', arm_label(parse_arm(arm))
+    arm: str = 'Uni2CoAE+RN3:SlidingWindow::latent-map-move96+mean'
+    assert arm_label(parse_arm(arm)) == 'slidewin-Uni2CoAE-RN3-latent-map-move96-mean', arm_label(parse_arm(arm))
+    still: str = 'Uni2CoAE+RN3:SlidingWindow::latent-map+mean'
+    assert arm_label(parse_arm(still)) == 'slidewin-Uni2CoAE-RN3-latent-map-mean', arm_label(parse_arm(still))
     cfg: Any = config_of_arm(parse_arm(arm)).phases[0]
-    assert stage_name('multiphases', cfg, 'x') == 'GigaCoAE-RPV2-latent', stage_name('multiphases', cfg, 'x')
-    assert (cfg.arm_encoder, cfg.arm_pooling, cfg.arm_op) == ('GigaCoAE+RPV2', 'latent', ''), (cfg.arm_encoder, cfg.arm_pooling, cfg.arm_op)
+    assert stage_name('multiphases', cfg, 'x') == 'Uni2CoAE-RN3-latent-map-move96-mean', stage_name('multiphases', cfg, 'x')
+    assert (cfg.encoder.arm_name, cfg.encoder.pooling, cfg.move_px) == ('Uni2CoAE+RN3', 'latent-map', 96)
     assert config_label(PHASETILES_RECIPES['localphase']) == 'phasetiles-raw-localphase'
     assert config_label(PHASETILES_RECIPES['congruency']) == 'phasetiles-raw-congruency'
     return arm_label(parse_arm(arm))
+
+
+def t_i_a_grown_search_says_its_edge_in_the_label_and_in_the_level_file_and_edge_zero_names_are_what_they_were() -> str:
+    from locascope.training.WinEmbed.Visits import LevelDiskCache                                       # noqa: PLC0415
+    op: str = 'vit1024-RankInfoNCE+SubJitter'
+    plain: str = f'Uni2CoAE+xP2:WinEmbed::cls+{op}@300'
+    grown: str = f'Uni2CoAE+xP2:WinEmbed::cls-edge1024+{op}@300'
+    assert arm_label(parse_arm(plain)) == 'winembed-Uni2CoAE-xP2-cls-vit1024-RankInfoNCE-SubJitter', arm_label(parse_arm(plain))
+    assert arm_label(parse_arm(grown)) == 'winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter', arm_label(parse_arm(grown))
+    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-edge1024+mean')) == 'slidewin-uni2-cls-avg-edge1024-mean'
+    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-edge1024-M+mean')) == 'slidewin-uni2-cls-avg-edge1024-M-mean'
+    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg+mean')) == 'slidewin-uni2-cls-avg-mean'
+    assert arm_label(parse_arm('GigaCoAE+RPV2:SlidingWindow::latent-map-move96+mean')) == 'slidewin-GigaCoAE-RPV2-latent-map-move96-mean', 'a map read keeps its label'
+    from locascope.core.stage2_retrieval.RetrieverPhaseTiles import PHASETILES_RECIPES                  # noqa: PLC0415
+    assert PHASETILES_RECIPES['localphase'].edge_px == 1024
+    assert config_label(PHASETILES_RECIPES['localphase']) == 'phasetiles-raw-localphase', 'PhaseTiles\' own growth is not in its name'
+    # the level file: edge 0 is the name it always had, a grown level is another name
+    cache: Any = LevelDiskCache.__new__(LevelDiskCache)
+    cache._tag, cache._stage, cache._edge = 'Uni2CoAE_xP2', 'abc123', 0
+    assert cache.fid(1.0, 'cls') == 'ds1-cls-Uni2CoAE_xP2-abc123', cache.fid(1.0, 'cls')
+    cache._edge = 1024
+    assert cache.fid(1.0, 'cls') == 'ds1-cls-Uni2CoAE_xP2-edge1024-abc123', cache.fid(1.0, 'cls')
+    return arm_label(parse_arm(grown))
 
 
 _TESTS = [t for n, t in sorted(globals().items(), key=lambda kv: kv[0])

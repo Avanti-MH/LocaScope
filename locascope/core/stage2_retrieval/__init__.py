@@ -13,40 +13,22 @@ from typing import Any, Dict, Tuple
 from locascope.core.config.ConfigIdentity import method_recipe
 
 #: The stage-2 methods a recipe names: method -> (module, its recipe table, the retriever).
-#: `--stage2 slidewin:gigapath`, `--stage2 multiphases:uni2-avg-dual`.
+#: `--stage2 slidewin:gigapath`, `--stage2 winembed:uni2-avg`.
 METHODS: Dict[str, Tuple[str, str, str]] = {
     'slidewin': ('locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot', 'SLIDEWIN_RECIPES', 'RetrieverSlidingWinSimRot'),
-    'bagoftiles': ('locascope.core.stage2_retrieval.RetrieverBagOfTiles', 'BAGOFTILES_RECIPES', 'RetrieverBagOfTiles'),
-    'tilevote': ('locascope.core.stage2_retrieval.RetrieverTileVote', 'TILEVOTE_RECIPES', 'RetrieverTileVote'),
-    'clusterbow': ('locascope.core.stage2_retrieval.RetrieverClusterBow', 'CLUSTERBOW_RECIPES', 'RetrieverClusterBow'),
     'winembed': ('locascope.core.stage2_retrieval.RetrieverWinEmbed', 'WINEMBED_RECIPES', 'RetrieverWinEmbed'),
     'phasetiles': ('locascope.core.stage2_retrieval.RetrieverPhaseTiles', 'PHASETILES_RECIPES', 'RetrieverPhaseTiles'),
     'multiphases': ('locascope.core.stage2_retrieval.MultiPhases', 'MULTIPHASES_RECIPES', 'MultiPhases'),
+    'merge': ('locascope.core.stage2_retrieval.RetrieverMergeBoxes', 'MERGE_RECIPES', 'RetrieverMergeBoxes'),
 }
 
 #: The retriever each config class builds: config class name -> (module, class).
 RETRIEVERS: Dict[str, Tuple[str, str]] = {
     'RetrieverSlidingWinSimRotConfig': ('locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot', 'RetrieverSlidingWinSimRot'),
-    'RetrieverBagOfTilesConfig': ('locascope.core.stage2_retrieval.RetrieverBagOfTiles', 'RetrieverBagOfTiles'),
-    'RetrieverTileVoteConfig': ('locascope.core.stage2_retrieval.RetrieverTileVote', 'RetrieverTileVote'),
-    'RetrieverClusterBowConfig': ('locascope.core.stage2_retrieval.RetrieverClusterBow', 'RetrieverClusterBow'),
     'RetrieverWinEmbedConfig': ('locascope.core.stage2_retrieval.RetrieverWinEmbed', 'RetrieverWinEmbed'),
     'RetrieverPhaseTilesConfig': ('locascope.core.stage2_retrieval.RetrieverPhaseTiles', 'RetrieverPhaseTiles'),
-    'RetrieverCoaeConfig': ('locascope.core.stage2_retrieval.RetrieverCoae', 'RetrieverCoae'),
-    'RerankerDualConfig': ('locascope.core.stage2_retrieval.RerankerScorers', 'RerankerDual'),
-    'RerankerCslsConfig': ('locascope.core.stage2_retrieval.RerankerScorers', 'RerankerCsls'),
-    'RerankerCorrConfig': ('locascope.core.stage2_retrieval.RerankerScorers', 'RerankerCorr'),
-    'RerankerCandGraphConfig': ('locascope.core.stage2_retrieval.RerankerScorers', 'RerankerCandGraph'),
-    'RetrieverGloRetConfig': ('locascope.core.stage2_retrieval.RetrieverGloRet', 'RetrieverGloRet'),
-    'RerankerGloRetConfig': ('locascope.core.stage2_retrieval.RetrieverGloRet', 'RetrieverGloRet'),
-    'RerankerLogLoRetConfig': ('locascope.core.stage2_retrieval.RetrieverGloRet', 'RerankerLogLoRet'),
-    'RerankerShiftConfig': ('locascope.core.stage2_retrieval.RerankerEncode', 'RerankerShift'),
-    'RerankerTokenMatchConfig': ('locascope.core.stage2_retrieval.RerankerEncode', 'RerankerTokenMatch'),
-    'RerankerXEncConfig': ('locascope.core.stage2_retrieval.RerankerEncode', 'RerankerXEnc'),
-    'RerankerTileGTConfig': ('locascope.core.stage2_retrieval.RerankerNeural', 'RerankerTileGT'),
-    'RerankerCorrNetConfig': ('locascope.core.stage2_retrieval.RerankerNeural', 'RerankerCorrNet'),
-    'RerankerStackConfig': ('locascope.core.stage2_retrieval.RerankerNeural', 'RerankerStack'),
     'MultiPhasesConfig': ('locascope.core.stage2_retrieval.MultiPhases', 'MultiPhases'),
+    'RetrieverMergeBoxesConfig': ('locascope.core.stage2_retrieval.RetrieverMergeBoxes', 'RetrieverMergeBoxes'),
 }
 
 #: `--stage2 arm:<arm>`: the arm grammar instead of a recipe name.
@@ -61,6 +43,11 @@ def retriever_class(cfg: Any) -> type:
         raise KeyError(f'no stage-2 retriever builds {name}; the configs with one are {sorted(RETRIEVERS)}')
     module, cls = RETRIEVERS[name]
     return getattr(importlib.import_module(module), cls)
+
+
+def retriever_tables(cfg: Any) -> Tuple[str, ...]:
+    """The tables an entry of the retriever `cfg` builds holds besides the list (`Retriever.tables_of`)."""
+    return retriever_class(cfg).tables_of(cfg)
 
 
 def recipe(spec: str):

@@ -1,19 +1,21 @@
 """The name of an arm of the stage 2 bench, and what it means.
 
-    uni2:BagOfTiles::cls_avg+gap::gigapath:CSLS::grid2x2+csls@100
-    └──── retriever ───────────┘ └──── reranker ─────────────────┘
+    uni2:SlidingWindow::cls_avg+mean@100
+    └──── retriever ───────────────┘
 
-An arm is a RETRIEVER and then any number of RERANKERS, joined by `::`. Each one is
+An arm is a RETRIEVER and then any number of RERANKERS, joined by `::` (no method reranks a list now, so an
+arm is a retriever alone). Each one is
 
     [encoder:]Method::pooling[+operation][@K]
 
     encoder     which encoder reads the tiles; left out, the retriever's own (a reranker may name
-                another: it encodes what it needs itself)
+                another: it encodes what it needs itself). `uni2@t1024`: the retriever's FM encoder
+                reads tiles of 1024 px at their own size (no resize; without `@t`, 256 px tiles)
     Method      what finds (a retriever) or reorders (a reranker) the windows
     pooling     how a tile's tokens are reduced to one vector (`cls`, `cls_avg`, `rings3`, ...);
                 `raw` for a method that does not take one (the patch tokens as they are)
     +operation  a choice INSIDE the method: how the tiles of one field of view are put together
-                (`gap` the window's mean vector, `quad` its four quadrants'), which way a score is
+                (`mean`, `geomean`, `dmean` the window's tiles' cosines combined), which way a score is
                 computed, which of its outputs the list is ordered by. A method with no such choice
                 has no `+`
     @K          keep the first K windows of the list this segment leaves. A retriever without it
@@ -23,19 +25,27 @@ An arm is a RETRIEVER and then any number of RERANKERS, joined by `::`. Each one
 The text of an arm is canonical: the retriever's encoder is always written, a reranker's only when it
 is not the retriever's. `parse_arm(text, default_encoder).text()` is that text, so one arm has one name.
 
-A CoAE checkpoint is read as an ENCODER of the sliding window, whose pooling is the CoAE feature (`COAE_PARTS`):
+A CoAE checkpoint is a tile ENCODER (`core/backbones/CoaeEncoder.py`) of the sliding window and of the window embedder, like gigapath and uni2;
+its pooling is the usage of the network (`COAE_PARTS`, `COAE_CELL_MAPS`):
 
     <Fm>CoAE+<arm>:SlidingWindow::fm_head+mean
+    <Fm>CoAE+<arm>:SlidingWindow::latent-map-move96+mean
     <Fm>CoAE+<arm>:WinEmbed::latent
-    <Fm>CoAE+<arm>:PhaseTiles::latent
+    <Fm>CoAE+<arm>:WinEmbed::cls+pca512
 
-(the window embedder reads the same features: its tile features are a usage of the network, its weights a `winembed` checkpoint trained on them;
-PhaseTiles reads a usage that is a map of cells, `COAE_MAPS`, and stitches the tiles' latent into a map it searches: its pooling is the usage and it has no `+`).
-What a method takes when it reads a CoAE encoder is `COAE_READS`'s, not `METHODS`'s.
+(`WinEmbed`'s `+operation` is its embedder, and optional: none = the trained one; `pca512` / `pca1024` a PCA fitted per slide level, `pca512all`
+/ `pca1024all` one PCA for every level, `rand512` / `rand1024` a seeded random projection, none of them trained; `anc512` / `anc1024` the
+untrained start of WinViT: `WINEMBED_EMBEDDERS`; `vit512-<code>` / `vit1024-<code>` the trained WinViT, `<code>` the letters of the mechanisms its run
+switched on (`training/WinViT/Mechanisms.py`, `vit1024-InfoNCE+SwDistill+CVC+OA`);
+`latent-map`: the latent cells of the checkpoint stitched into a map of 32 px cells, each query tile moving +-96 px; the window embedder reads the
+vector usages: its weights are a `winembed` checkpoint trained on them). A pooling is `<usage>[-move<px>][-M]`: `-move<px>` is how far each tile of
+the query may move (a method with `MethodInfo.moves`: the sliding window; the px a multiple of the encoder's cell), `-M` searches the main lattice
+only (`split_pooling`); `-edge<px>` (after `-move`, before `-M`) grows each tissue region's box by that many level px (a multiple of the tile;
+`SlidingWindow` and `WinEmbed` on one vector a tile: `uni2:WinEmbed::cls_avg-edge1024+vit1024-<code>@300`). Which usages a method reads from a CoAE encoder is `COAE_READS`'s.
 `<Fm>CoAE+<arm>` (`<Fm>`: `Giga` | `Uni2`, `COAE_FMS`) names the checkpoint `CoaeTrain/<dir>/weights/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<arm>` being the training arm's code
 (`CoaeConfig.arm`: `RP3`, `RN3`, `RP3.pool512.epochs12`, ...; it does not say the FM, the prefix does) and `<dir>` the directory of that run (`CoaeConfig.dir_name`:
 `large-mix-vref`, `large-mix-vref-nce`, `large-mix-vref-uni2-nce`, ...; it does say the FM), got by building the config the code and the FM name and asking it. It is the first part of an arm only: a part after it names its own
-encoder (`::gigapath:Dual::cls_avg+dual`). A learned encoder is an ENCODER FAMILY (`ENCODER_FAMILIES`): it parses its own names and says
+encoder (`::gigapath:<Method>::<pooling>`). A learned encoder is an ENCODER FAMILY (`ENCODER_FAMILIES`): it parses its own names and says
 what it can be read by, so this grammar does not know CoAE by name.
 
 This file knows the NAMES and what each takes -- not how a method works. `RetrieverArms.py` (bench)
@@ -44,11 +54,14 @@ builds the retrievers and rerankers a spec names.
 
 from __future__ import annotations
 
-import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
-from locascope.training.CoAE.Config import CoaeConfig, config_of_arm as coae_config_of_arm, config_of_dir as coae_config_of_dir      # the names of a CoAE run: pure dataclasses, no torch
+# the names of a CoAE checkpoint and its usages: no torch (`core/backbones/CoaeUsages.py`); re-exported here
+from locascope.core.backbones.CoaeUsages import (COAE_ARM, COAE_CELL_MAPS, COAE_DIR, COAE_FMS, COAE_MAP_BATCH, COAE_PARTS, COAE_TAG, COAE_TRAIN,
+                                                 COAE_WEIGHTS_DIR, ArmSyntaxError, coae_encoder, coae_encoder_name, coae_weights)   # noqa: F401
+# the code of a trained WinViT (`+vit<width>-<code>`): its letter table is the training's, no torch
+from locascope.training.WinViT.Mechanisms import is_embedder
 
 #: the pooling of a method that takes none: the patch tokens, as they are
 RAW: str = 'raw'
@@ -58,9 +71,29 @@ SEP: str = '::'
 #: A pooling written with this suffix searches the main lattice only (`cls_avg-M`).
 MAIN_ONLY: str = '-M'
 
+#: A pooling written with this suffix (and a whole number of px after it) lets each tile of the query move that far (`latent-map-move96`).
+MOVE_TAG: str = '-move'
 
-class ArmSyntaxError(ValueError):
-    """The text is not an arm; the message says where."""
+#: A pooling written with this suffix (and a whole number of px after it) grows each tissue region's box by that many level px before the windows are
+#: laid (`cls_avg-edge1024`), for a method that reads one vector a tile (`MethodInfo.grows`). A map read (`MAP_SEARCH`) has its own growth and refuses it.
+EDGE_TAG: str = '-edge'
+
+#: An encoder written with this suffix (and a whole number of px after it) reads tiles of that size, at their own size (`uni2@t1024`).
+#: Without it the tile is `DEFAULT_TILE` (`core/backbones/TileEncoder.DEFAULT_TILE`, spelt here so an arm's name needs no torch) and the text
+#: of the arm has no tag.
+TILE_TAG: str = '@t'
+DEFAULT_TILE: int = 256
+
+
+def split_tile(text: str) -> Tuple[str, int]:
+    """`(encoder, tile px)` of a written encoder `<encoder>[@t<px>]` (`DEFAULT_TILE` when absent). ArmSyntaxError when `@t` is not followed by a
+    whole number from 1."""
+    name, at, digits = text.rpartition(TILE_TAG)
+    if not at:
+        return text, DEFAULT_TILE
+    if not digits.isdigit() or int(digits) < 1:
+        raise ArmSyntaxError(f'{text!r}: {TILE_TAG} needs a whole number of px (e.g. uni2{TILE_TAG}1024), got {digits!r}')
+    return name, int(digits)
 
 
 @dataclass(frozen=True)
@@ -68,130 +101,56 @@ class MethodInfo:
     """What a method takes. `ops` are the operations after `+` (empty: it takes none), `raw` that its
     pooling must be `raw`. `retriever`: it may be the first part of an arm (it searches the slide's whole grid
     of windows, or is handed all of them); `reranker`: it may follow another part (it scores the list it is
-    handed). A method may be both (`Retriever.takes_wsi`, `Retriever.takes_candidates` say how)."""
+    handed). `moves`: its tiles may move (`-move<px>` after the pooling). `op_optional`: it may be written with no `+operation`
+    (the method's own default). A method may be both retriever and reranker (`Retriever.takes_wsi`,
+    `Retriever.takes_candidates` say how). `encodes`: it reads tiles with an encoder; one that does not (`Merge`, only the geometry of
+    the list) takes no encoder of its own and follows a learned-encoder retriever too."""
     ops: Tuple[str, ...] = ()
     raw: bool = False
     retriever: bool = True
     reranker: bool = False
+    moves: bool = False
+    op_optional: bool = False
+    encodes: bool = True
+    #: an operation that is not in `ops` but of a shape the method also takes: True when `op` is of that shape and right, False when it is not of the
+    #: shape, ValueError (the message says what is wrong) when it is of the shape and wrong. `op_form` is how it is written, for the refusal's text.
+    op_check: Optional[Callable[[str], bool]] = None
+    op_form: str = ''
+    #: its windows are whole tiles of a grid its config can grow (`-edge<px>` after the pooling)
+    grows: bool = False
 
 
-#: A CoAE tile feature = parts, each made unit, joined, made unit again (`training/CoAE/Validate.unit_feature`); the cosine is
-#: the plain one, no mean taken off. The parts (`Validate.tile_parts`): cls_fm (the FM's own CLS), cls (cls'), place (cls' through its
-#: linear head, a channel scaled by the network's running sd), latent (the s x s x L cells flat), latent_avg (their mean cell),
-#: latent_dev (the cells minus that mean, flat: the arrangement alone), latent2 / latent4 (the cells averaged down to 2 x 2 /
-#: 4 x 4, flat), cofig (the decoder's Co-figure, a channel scaled by the targets' running sd). The key is the arm's pooling (the feature the sliding window scores).
-COAE_PARTS: Dict[str, Tuple[str, ...]] = {
-    'fm': ('cls_fm',),                                                  # the reference: the FM's CLS alone, through the same path
-    # singles
-    'cls': ('cls',), 'place': ('place',), 'latent': ('latent',), 'latent_avg': ('latent_avg',), 'latent_dev': ('latent_dev',),
-    'latent2': ('latent2',), 'latent4': ('latent4',), 'cofig': ('cofig',),
-    'head': ('head',),                                                  # place less its common vector pool_mu / pool_sd
-    # combinations
-    'fm_cls': ('cls_fm', 'cls'), 'cls_latent': ('cls', 'latent'), 'cls_latent_avg': ('cls', 'latent_avg'),
-    'fm_cls_latent': ('cls_fm', 'cls', 'latent'), 'fm_cls_latent_avg': ('cls_fm', 'cls', 'latent_avg'),
-    'fm_head': ('cls_fm', 'head'),
-    'latent4_head': ('latent4', 'head'), 'fm_latent4_head': ('cls_fm', 'latent4', 'head')}
-
-#: `<Fm>CoAE+<arm>`: the FM a CoAE checkpoint reads, by the prefix of its encoder name (the arm's code does not say it)
-COAE_FMS: Dict[str, str] = {'Giga': 'gigapath', 'Uni2': 'uni2'}
-#: the CoAE usages that are a map of cells (what PhaseTiles can stitch)
-COAE_MAPS: Tuple[str, ...] = ('latent',)
-#: tiles a forward when a map is made (RealTest's --batch-size; TileEncoderConfig.batch_size is not identity)
-COAE_MAP_BATCH: int = 1024
-COAE_TAG: str = 'CoAE'
-COAE_TRAIN: str = 'CoaeTrain'                         # result/<this>/<dir>/weights/epoch<k>.pt: where the training writes a run
-COAE_ARM: str = r'[A-Za-z0-9._+-]+'                   # what an arm's code (CoaeConfig.arm) is made of
-COAE_DIR: str = r'[A-Za-z0-9._+-]+'                   # what a run's directory name (CoaeConfig.dir_name) is made of
-COAE_WEIGHTS_DIR: str = '/weights/'                   # <run dir>/weights/<CoaeConfig.last_checkpoint>: where a run's checkpoints are
+def split_pooling(text: str) -> Tuple[str, int, bool, int]:
+    """`(pooling, move_px, main_only, edge_px)` of a written pooling `<pooling>[-move<px>][-edge<px>][-M]`: the `-M` is taken off first, then
+    `-edge<digits>`, then `-move<digits>` (0 when absent). ArmSyntaxError when `-move` or `-edge` is not followed by a whole number."""
+    rest: str = text
+    main_only: bool = rest.endswith(MAIN_ONLY)
+    if main_only:
+        rest = rest[:-len(MAIN_ONLY)]
+    edge: int = 0
+    at: int = rest.rfind(EDGE_TAG)
+    if at >= 0:
+        edge_digits: str = rest[at + len(EDGE_TAG):]
+        if not edge_digits.isdigit():
+            raise ArmSyntaxError(f'{text!r}: {EDGE_TAG} needs a whole number of px (e.g. cls{EDGE_TAG}1024), got {edge_digits!r}')
+        edge = int(edge_digits)
+        rest = rest[:at]
+    at = rest.rfind(MOVE_TAG)
+    if at < 0:
+        return rest, 0, main_only, edge
+    digits: str = rest[at + len(MOVE_TAG):]
+    if not digits.isdigit():
+        raise ArmSyntaxError(f'{text!r}: {MOVE_TAG} needs a whole number of px (e.g. latent-map{MOVE_TAG}96), got {digits!r}')
+    return rest[:at], int(digits), main_only, edge
 
 
-def coae_encoder(name: str) -> Optional[Tuple[str, str]]:
-    """(the FM, the training arm) of a CoAE encoder name `<Fm>CoAE+<arm>`, None for any other encoder name.
-    A name of that shape with an unknown `<Fm>`, with no `+<arm>`, or an arm with a character outside [A-Za-z0-9._+-] raises
-    ArmSyntaxError. The names reach the arm's directory under `CoaeTrain/`, its last epoch, and no other FM."""
-    head, plus, arm = name.partition('+')
-    if not head.endswith(COAE_TAG):
-        return None
-    fm: str = head[:-len(COAE_TAG)]
-    if fm not in COAE_FMS:
-        raise ArmSyntaxError(f'{name!r}: no CoAE checkpoints of the FM {fm!r}; they are {", ".join(COAE_FMS)}')
-    if not plus or not re.fullmatch(COAE_ARM, arm):               # no '+', or '+' with nothing after it, too
-        raise ArmSyntaxError(f'{name!r}: a CoAE encoder is `{head}+<arm>` (e.g. {head}+RP3), the arm made of [A-Za-z0-9._+-], got {arm!r}')
-    try:
-        coae_config_of_arm(arm, COAE_FMS[fm])
-    except ValueError as exc:
-        raise ArmSyntaxError(f'{name!r}: {arm!r} is not the code of a CoAE arm: {exc}') from exc
-    return COAE_FMS[fm], arm
+#: What a CoAE encoder is read by, per method: the usages (poolings) it can read. The method takes what `METHODS` says it takes.
+COAE_READS: Dict[str, Tuple[str, ...]] = {'SlidingWindow': tuple(COAE_PARTS) + tuple(COAE_CELL_MAPS), 'WinEmbed': tuple(COAE_PARTS)}
 
-
-def coae_weights(arm: str, fm: str) -> str:
-    """`CoaeTrain/<dir>/weights/epoch<k>.pt`: the last epoch of the run of the arm `arm` (a code, `CoaeConfig.arm`) on the FM `fm` (`gigapath`,
-    `uni2`: the value of `COAE_FMS`); `<dir>` is the run's directory name (`CoaeConfig.dir_name`) and `epoch<k>.pt` its `last_checkpoint`, of the
-    config the code and the FM name (`config_of_arm`): one table makes both names and reads both."""
-    cfg: CoaeConfig = coae_config_of_arm(arm, fm)
-    return f'{COAE_TRAIN}/{cfg.dir_name}{COAE_WEIGHTS_DIR}{cfg.last_checkpoint}'
-
-
-def coae_encoder_name(fm: str, weights: str) -> str:
-    """The encoder name `<Fm>CoAE+<arm>` of a checkpoint `coae_weights` names (its inverse: the FM's prefix and the directory's config's code);
-    ValueError for any other path, or a run of another FM than `fm`."""
-    tags: List[str] = [tag for tag, name in COAE_FMS.items() if name == fm]
-    if not tags:
-        raise ValueError(f'no CoAE encoder name for the FM {fm!r}; they are {", ".join(COAE_FMS.values())}')
-    found: Optional[re.Match[str]] = re.fullmatch(re.escape(COAE_TRAIN) + r'/(' + COAE_DIR + r')' + re.escape(COAE_WEIGHTS_DIR) + r'(epoch\d+\.pt)', weights)
-    if found is None:
-        raise ValueError(f'{weights!r} is not a checkpoint `coae_weights` names ({COAE_TRAIN}/<dir>{COAE_WEIGHTS_DIR}epoch<k>.pt)')
-    cfg: CoaeConfig = coae_config_of_dir(found.group(1))
-    if cfg.fm.encoder != fm:
-        raise ValueError(f'{weights!r} is a run of another FM ({cfg.fm.encoder}), not {fm}')
-    if found.group(2) != cfg.last_checkpoint:
-        raise ValueError(f'{weights!r} is not the last epoch of its run ({cfg.last_checkpoint})')
-    return f'{tags[0]}{COAE_TAG}+{cfg.arm}'
-
-
-# ── what a CoAE encoder is read by ────────────────────────────────────────────
-
-@dataclass(frozen=True)
-class CoaeRead:
-    """How a method reads a CoAE encoder as an arm's first part."""
-    info: Optional[MethodInfo]         # what the method takes then; None: its own (METHODS)
-    features: Tuple[str, ...]          # the usages it can read
-    config: Callable[[str, str, 'Segment', Dict[str, Any]], Any]      # (fm, arm, seg, common) -> the first phase's config
-
-
-def _coae_geo(fm: str, common: Dict[str, Any]) -> Dict[str, Any]:
-    """The fields of a CoAE retriever's config that the sliding window and the window embedder share."""
-    from locascope.core.backbones.TileEncoder import encoder_config                     # noqa: PLC0415
-    return dict(encoder=encoder_config(fm, pooling='cls').with_model(dtype='fp16'), tile_size=common['tile_size'],
-                overlap=common['overlap'], raw_topk=common['raw_topk'], min_sep_tiles=common['min_sep_tiles'])
-
-
-def _coae_slidewin(fm: str, arm: str, seg: 'Segment', common: Dict[str, Any]) -> Any:
-    from locascope.core.stage2_retrieval.RetrieverCoae import RetrieverCoaeConfig               # noqa: PLC0415
-    return RetrieverCoaeConfig(**_coae_geo(fm, common), weights=coae_weights(arm, fm), feature=common['pooling'], score=seg.op)
-
-
-def _coae_winembed(fm: str, arm: str, seg: 'Segment', common: Dict[str, Any]) -> Any:
-    from locascope.core.stage2_retrieval.RetrieverCoae import CoaeTilesConfig                   # noqa: PLC0415
-    from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig       # noqa: PLC0415
-    return RetrieverWinEmbedConfig(**_coae_geo(fm, common), weights=weights_name(seg.encoder, common['pooling'], 'winembed'), band=256,
-                                   tiles=CoaeTilesConfig(weights=coae_weights(arm, fm), feature=common['pooling']))
-
-
-def _coae_phasetiles(fm: str, arm: str, seg: 'Segment', common: Dict[str, Any]) -> Any:
-    from locascope.core.backbones.TileEncoder import encoder_config                     # noqa: PLC0415
-    from locascope.core.stage2_retrieval.RetrieverPhaseTiles import coae_latent_config     # noqa: PLC0415
-    enc: Any = replace(encoder_config(fm, pooling='cls').with_model(dtype='fp16'), batch_size=COAE_MAP_BATCH)
-    return coae_latent_config(enc, coae_weights(arm, fm), feature=common['pooling'], overlap=common['overlap'], raw_topk=common['raw_topk'],
-                              min_sep_tiles=common['min_sep_tiles'])
-
-
-#: The methods that read a CoAE encoder as an arm's first part, and how each reads it. PhaseTiles reads a usage that is a map of cells
-#: (`COAE_MAPS`): its pooling is the usage and it has no operation to choose.
-COAE_READS: Dict[str, CoaeRead] = {'SlidingWindow': CoaeRead(None, tuple(COAE_PARTS), _coae_slidewin),
-                                   'WinEmbed': CoaeRead(None, tuple(COAE_PARTS), _coae_winembed),
-                                   'PhaseTiles': CoaeRead(MethodInfo(), COAE_MAPS, _coae_phasetiles)}
-COAE_METHODS: Tuple[str, ...] = tuple(COAE_READS)
+#: The search settings an arm's usage brings when its encoder's cells are a map (`latent-map`): the query's tile stride and the growth of each
+#: region's box (`RetrieverSlidingWinSimRotConfig.query_stride`, `edge_px`), both px. What the encoder's cells ARE is `COAE_CELL_MAPS`'s; how
+#: the search lays the query and the regions on them is the sliding window's, and the usage's name fixes it (the move is the arm's, `-move<px>`).
+MAP_SEARCH: Dict[str, Tuple[int, int]] = {'latent-map': (384, 1024)}
 
 
 # ── encoder families: a learned encoder is read by its own rules ──────────────
@@ -206,11 +165,8 @@ class EncoderFamily(Protocol):
     def check(self, spec: Any, method: str, pooling: str, first: bool) -> None:
         """ArmSyntaxError when the family's encoder cannot be read that way (by this method, as this part, with this pooling)."""
 
-    def method_info(self, method: str) -> Optional[MethodInfo]:
-        """What `method` takes when it reads this family's encoder; None: the method's own."""
-
-    def retriever_config(self, spec: Any, seg: 'Segment', common: Dict[str, Any]) -> Any:
-        """The first phase's config; `common`: tile_size, overlap, raw_topk, min_sep_tiles and `pooling` (the segment's, `-M` taken off)."""
+    def encoder_config(self, spec: Any, pooling: str) -> Any:
+        """The encoder's config reading the usage `pooling` (the segment's, `-move` and `-M` taken off)."""
 
 
 #: filled by `register_family(name)(cls)`: one instance a family, asked in the order they were registered
@@ -236,87 +192,65 @@ def family_of(name: str) -> Optional[Tuple[EncoderFamily, Any]]:
 
 @register_family('CoAE')
 class CoaeFamily:
-    """`<Fm>CoAE+<arm>`: a CoAE checkpoint as the encoder of the sliding window, of the window embedder or of the tile-map search
-    (`COAE_READS`), its pooling a feature (`COAE_PARTS`; for the tile-map search one of `COAE_MAPS`)."""
+    """`<Fm>CoAE+<arm>`: a CoAE checkpoint as the encoder (`core/backbones/CoaeEncoder.py`) of the sliding window or of the window embedder
+    (`COAE_READS`), its pooling a usage (`COAE_PARTS`; for the sliding window also `COAE_CELL_MAPS`)."""
 
     def parse(self, name: str) -> Optional[Tuple[str, str]]:
         return coae_encoder(name)
 
-    def method_info(self, method: str) -> Optional[MethodInfo]:
-        return COAE_READS[method].info if method in COAE_READS else None
-
     def check(self, spec: Tuple[str, str], method: str, pooling: str, first: bool) -> None:
         if method not in COAE_READS or not first:
-            raise ArmSyntaxError('a CoAE encoder is read by the sliding window, the window embedder or the tile-map search, as an arm\'s first part: '
-                                 '`<Fm>CoAE+<arm>:SlidingWindow::<feature>+mean`, `<Fm>CoAE+<arm>:WinEmbed::<feature>`, '
-                                 f'`<Fm>CoAE+<arm>:PhaseTiles::{COAE_MAPS[0]}` (the methods: {", ".join(COAE_READS)})')
-        feature: str = pooling[:-len(MAIN_ONLY)] if pooling.endswith(MAIN_ONLY) else pooling
-        if feature not in COAE_READS[method].features:
-            raise ArmSyntaxError(f'a CoAE encoder read by {method} has no feature {feature!r}; it has {", ".join(COAE_READS[method].features)}')
+            raise ArmSyntaxError('a CoAE encoder is read by the sliding window or the window embedder, as an arm\'s first part: '
+                                 f'`<Fm>CoAE+<arm>:SlidingWindow::<usage>[{MOVE_TAG}<px>]+<score>`, `<Fm>CoAE+<arm>:WinEmbed::<usage>` '
+                                 f'(the methods: {", ".join(COAE_READS)})')
+        usage: str = split_pooling(pooling)[0]
+        if usage not in COAE_READS[method]:
+            raise ArmSyntaxError(f'a CoAE encoder read by {method} has no usage {usage!r}; it has {", ".join(COAE_READS[method])}')
 
-    def retriever_config(self, spec: Tuple[str, str], seg: 'Segment', common: Dict[str, Any]) -> Any:
+    def encoder_config(self, spec: Tuple[str, str], pooling: str) -> Any:
+        from locascope.core.backbones.CoaeEncoder import CoaeEncoderConfig                 # noqa: PLC0415
+        from locascope.core.backbones.TileEncoder import encoder_config                    # noqa: PLC0415
         fm, arm = spec
-        return COAE_READS[seg.method].config(fm, arm, seg, common)
+        # the batch the checkpoint's old retrievers ran with: a map is made COAE_MAP_BATCH tiles a forward, a vector usage as the FM's recipe
+        batch: int = COAE_MAP_BATCH if pooling in COAE_CELL_MAPS else encoder_config(fm).batch_size
+        return CoaeEncoderConfig(fm=fm, weights=coae_weights(arm, fm), pooling=pooling, batch_size=batch)
+
+
+#: The embedders of `WinEmbed` (its `+operation`, written or left out): operation -> the `<arch>` segment of the weights' name. '' is the trained
+#: `winembed`. `pca<N>`: a PCA to N dimensions fitted per slide level; `pca<N>all`: one fitted over every level; `rand<N>`: a seeded random
+#: projection. Not trained: `training/WinEmbed/fit_proj.py` writes the weights. `anc<N>`: the start of WinViT (`WinViTNet.py`) to N dimensions (a PCA of the
+#: pooled tiles and of the anchors' vector, nothing trained: `training/WinViT/fit_init.py`). The trained WinViT is not in this table: its operation is
+#: `vit<N>-<code>` (a pattern, `winembed_arch`; the code is the run's mechanisms, `training/WinViT/Mechanisms.py`), written by `training/WinViT/train.py`.
+WINEMBED_EMBEDDERS: Dict[str, str] = {'': 'winembed', 'pca512': 'pca512', 'pca1024': 'pca1024', 'pca512all': 'pca512all',
+                                      'pca1024all': 'pca1024all', 'rand512': 'rand512', 'rand1024': 'rand1024',
+                                      'anc512': 'anc512', 'anc1024': 'anc1024'}
+
+
+def winembed_arch(op: str) -> str:
+    """The `<arch>` segment of the weights' name of the `WinEmbed` operation `op`: the table's, or `op` itself for a trained WinViT's `vit<N>-<code>`.
+    ValueError for any other text."""
+    if op in WINEMBED_EMBEDDERS:
+        return WINEMBED_EMBEDDERS[op]
+    if not is_embedder(op):
+        raise ValueError(f'WinEmbed has no operation {op!r}')
+    return op
+
 
 
 #: Every method an arm may name. The operations of a retriever are the same choice the stage makes
-#: (`SlidingWindow` is `SlidingWinSimRot`'s window score; `min` is the bench's alone); a reranker's are
-#: either an algorithm (`CSLS`: `csls` | `rank`) or the output column the list is ordered by.
+#: (`SlidingWindow` is `SlidingWinSimRot`'s window score; `min` is the bench's alone). A method that reorders a
+#: list (`MethodInfo.reranker`) would take either an algorithm or the output column the list is ordered by as its
+#: operation; none is registered now.
 METHODS: Dict[str, MethodInfo] = {
     # first phase: they make the candidate list
-    'SlidingWindow': MethodInfo(ops=('mean', 'geomean', 'min')),
-    'BagOfTiles':    MethodInfo(ops=('gap', 'quad')),
-    'TileVote':      MethodInfo(ops=('exact', 'hnsw', 'ivf')),
-    'ClusterBow':    MethodInfo(),
-    'WinEmbed':      MethodInfo(),
+    'SlidingWindow': MethodInfo(ops=('mean', 'geomean', 'min', 'dmean'), moves=True, grows=True),
+    'WinEmbed':      MethodInfo(ops=tuple(k for k in WINEMBED_EMBEDDERS if k), op_optional=True, op_check=is_embedder, op_form='vit<width>-<code>',
+                                grows=True),
     'PhaseTiles':  MethodInfo(ops=('localphase', 'congruency'), raw=True),
-    # second phase: they reorder it
-    'Dual':      MethodInfo(ops=('dual', 'cos_main'), retriever=False, reranker=True),
-    'CSLS':      MethodInfo(ops=('csls', 'rank'), retriever=False, reranker=True),
-    'Corr':      MethodInfo(ops=('diag', 'contrast', 'mnn', 'sinkhorn'), retriever=False, reranker=True),
-    'CandGraph': MethodInfo(ops=('nbr_support', 'prominence', 'rot_margin'), raw=True, retriever=False, reranker=True),
-    'Shift':     MethodInfo(retriever=False, reranker=True),
-    'TokenMatch': MethodInfo(raw=True, retriever=False, reranker=True),
-    'TileGT':    MethodInfo(ops=('tilegt', 'tilegt_rot'), retriever=False, reranker=True),
-    'CorrNet':   MethodInfo(retriever=False, reranker=True),
-    'XEnc':      MethodInfo(retriever=False, reranker=True),
+    # second phase: it merges the windows of the list before it into boxes; `ops` are `MERGE_RECIPES`' keys (a test holds the two equal:
+    # RetrieverMergeBoxes imports torch, which this file does not)
+    'Merge':       MethodInfo(ops=('seed', 'nms', 'g1c4'), raw=True, retriever=False, reranker=True, encodes=False),
 }
-
-#: The names of the proposal (`proposal.md` §4, §5.2, §6.4, §11), spelt here so an arm's name needs no torch;
-#: `test_neural` holds them equal to `locascope/core/networks/GloRet.py`'s.
-CONTEXT_EN: Tuple[str, ...] = ('SelfAttn', 'GNN', 'SptSelfAttn', 'Identity', 'CLSTrans')
-GLOBAL_EN: Tuple[str, ...] = ('AttnPool', 'MaskedMean', 'CNN', 'GraphPool', 'Align', 'Identity')
-SEARCHES: Tuple[str, ...] = ('exact', 'hnsw', 'ivf')
-NO_MATCH: Tuple[str, ...] = ('dustbin', 'sinkhorn', 'sigmoid')
-
-
-def learned_combo(context: str, global_en: str, arch: int) -> bool:
-    """Whether `GloRet` (`arch` 1) or `LogLoRet` (2) has a method with this ContextEn and GlobalEn: `CLSTrans` goes
-    with `Identity` and only it, `GraphPool` with `GNN`, `Align` is Arch 1's alone (GloRet.combo_problem)."""
-    if (context == 'CLSTrans') != (global_en == 'Identity'):
-        return False
-    if global_en == 'GraphPool' and context != 'GNN':
-        return False
-    return not (global_en == 'Align' and arch != 1)
-
-
-def _learned_methods() -> Dict[str, MethodInfo]:
-    """`GloRet-{ContextEn}-{GlobalEn}` and `LogLoRet-{ContextEn}-{GlobalEn}`. Both can be the first part of an arm
-    (GloRet searches the slide's windows; LogLoRet is handed all of them) and can follow another (they score the
-    list they are given). GloRet's operation is how its window vectors are searched, none for `Align`, which has
-    none; LogLoRet's is the no-match option it was trained with."""
-    out: Dict[str, MethodInfo] = {}
-    for context in CONTEXT_EN:
-        for global_en in GLOBAL_EN:
-            if learned_combo(context, global_en, 1):
-                out[f'GloRet-{context}-{global_en}'] = MethodInfo(
-                    ops=() if global_en == 'Align' else SEARCHES, retriever=True, reranker=True)
-            if learned_combo(context, global_en, 2):
-                out[f'LogLoRet-{context}-{global_en}'] = MethodInfo(ops=NO_MATCH, retriever=True, reranker=True)
-    return out
-
-
-METHODS.update(_learned_methods())
 
 
 @dataclass(frozen=True)
@@ -326,9 +260,11 @@ class Segment:
     op: str = ''
     encoder: str = ''
     cut: int = 0                       # @K; 0: none
+    tile: int = DEFAULT_TILE           # @t<px> after the encoder: the tile the encoder reads (the retriever's alone)
 
     def text(self, show_encoder: bool = True) -> str:
-        head: str = f'{self.encoder}:' if self.encoder and show_encoder else ''
+        tag: str = f'{TILE_TAG}{self.tile}' if self.tile != DEFAULT_TILE else ''
+        head: str = f'{self.encoder}{tag}:' if self.encoder and show_encoder else ''
         spec: str = self.pooling + (f'+{self.op}' if self.op else '') + (f'@{self.cut}' if self.cut else '')
         return f'{head}{self.method}{SEP}{spec}'
 
@@ -371,10 +307,17 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
                              f'a retriever is {", ".join(m for m, i in METHODS.items() if i.retriever)}')
     if not first and not info.reranker:
         raise ArmSyntaxError(f'{method} finds windows and cannot follow another part of an arm; a part that can '
-                             f'is {", ".join(m for m, i in METHODS.items() if i.reranker)}')
-    enc_name: str = encoder or default_encoder
-    found: Optional[Tuple[EncoderFamily, Any]] = family_of(enc_name) if enc_name else None
-    info = (found[0].method_info(method) if found is not None else None) or info      # what the method takes when this encoder reads it
+                             f'is {", ".join(m for m, i in METHODS.items() if i.reranker) or "none (no method reorders a list)"}')
+    if split_tile(encoder)[1] != DEFAULT_TILE and not first:
+        raise ArmSyntaxError(f'{encoder!r}: {TILE_TAG}<px> is the retriever\'s alone; a part after it reads {DEFAULT_TILE} px tiles')
+    if encoder and not info.encodes:
+        raise ArmSyntaxError(f'{method} reads no tiles, so it takes no encoder: write `{method}{SEP}...`, not `{encoder}:{method}{SEP}...`')
+    enc_name, tile = split_tile(encoder or default_encoder)
+    encoder = split_tile(encoder)[0]
+    found: Optional[Tuple[EncoderFamily, Any]] = family_of(enc_name) if enc_name and info.encodes else None
+    if found is not None and tile != DEFAULT_TILE:
+        raise ArmSyntaxError(f'{enc_name}{TILE_TAG}{tile}: a learned encoder reads {DEFAULT_TILE} px tiles (it was trained on them); '
+                             f'{TILE_TAG}<px> is for an FM encoder (uni2, gigapath)')
     rest: str = spec_token
     cut: int = 0
     if '@' in rest:
@@ -385,24 +328,42 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
     pooling, plus, op = rest.partition('+')
     if not pooling:
         raise ArmSyntaxError(f'{method}{SEP}{spec_token}: a pooling is needed (`raw` for none)')
+    if found is not None:
+        found[0].check(found[1], method, pooling, first)
+    move: int = split_pooling(pooling)[1]
+    if move and not info.moves:
+        raise ArmSyntaxError(f'{method} has no tiles to move: write `{method}{SEP}{split_pooling(pooling)[0]}`, not {pooling!r}')
+    edge: int = split_pooling(pooling)[3]
+    if edge and not info.grows:
+        raise ArmSyntaxError(f'{method} has no boxes to grow: write `{method}{SEP}{split_pooling(pooling)[0]}`, not {pooling!r}')
+    if edge and split_pooling(pooling)[0] in MAP_SEARCH:
+        raise ArmSyntaxError(f'{pooling!r}: a map read ({", ".join(MAP_SEARCH)}) has its own growth (`MAP_SEARCH`), it takes no {EDGE_TAG}<px>')
+    if edge and edge % tile:
+        raise ArmSyntaxError(f'{pooling!r}: {EDGE_TAG}<px> must be a multiple of the tile ({tile} px)')
     if info.raw and pooling != RAW:
         raise ArmSyntaxError(f'{method} takes no pooling: write `{method}{SEP}{RAW}`, not {pooling!r}')
     if plus and not info.ops:
         raise ArmSyntaxError(f'{method} has no operation to choose; write `{method}{SEP}{pooling}`, not +{op}')
     if plus and op not in info.ops:
-        raise ArmSyntaxError(f'{method} has no operation {op!r}; it has {", ".join(info.ops)}')
-    if info.ops and not plus:
+        shaped: bool = False
+        if info.op_check is not None:
+            try:
+                shaped = info.op_check(op)
+            except ValueError as e:
+                raise ArmSyntaxError(f'{method} operation {op!r}: {e}') from e
+        if not shaped:
+            raise ArmSyntaxError(f'{method} has no operation {op!r}; it has {", ".join(info.ops + ((info.op_form,) if info.op_form else ()))}')
+    if info.ops and not plus and not info.op_optional:
         raise ArmSyntaxError(f'{method} needs one of its operations: {method}{SEP}{pooling}+{"|".join(info.ops)}')
-    if found is not None:
-        found[0].check(found[1], method, pooling, first)
-    return Segment(method=method, pooling=pooling, op=op, encoder=encoder or (default_encoder if first else ''),
-                   cut=cut)
+    return Segment(method=method, pooling=pooling, op=op, encoder=encoder or (enc_name if first else ''),
+                   cut=cut, tile=tile if first else DEFAULT_TILE)
 
 
 def _no_coae_after(seg: Segment) -> None:
-    """A part after the retriever reads tiles with an encoder of its own: a learned encoder (a family's) is the first part's alone."""
-    if seg.encoder and family_of(seg.encoder) is not None:
-        raise ArmSyntaxError('a part after a retriever with a learned encoder must name its own encoder (e.g. gigapath:Dual::cls_avg+dual)')
+    """A part after the retriever reads tiles with an encoder of its own: a learned encoder (a family's) is the first part's alone. A part
+    that reads no tiles (`MethodInfo.encodes`) has none to name."""
+    if METHODS[seg.method].encodes and seg.encoder and family_of(seg.encoder) is not None:
+        raise ArmSyntaxError('a part after a retriever with a learned encoder must name its own encoder (e.g. gigapath:<Method>::<pooling>)')
 
 
 def parse_arm(text: str, default_encoder: str = '') -> ArmSpec:
@@ -444,27 +405,24 @@ def expand(retrievers: List[ArmSpec], rerankers: List[Segment]) -> List[ArmSpec]
 
 # ── an arm as the config of the chain it names ────────────────────────────────
 
-#: The `<data>` segment of the weights `training/RerankHead` and `training/GloRet` write at their default training
+#: The `<data>` segment of the weights `training/WinEmbed` writes at its default training
 #: data (`--train-datasets @pure-train`; `Checkpoints.data_tag`).
 RERANK_DATA: str = 'pure-train'
 
 
 def weights_name(encoder: str, pooling: str, arch: str, data: str = RERANK_DATA) -> str:
-    """`RerankHead/weights/<data>--<encoder>--<pooling>--<arch>--best.pt`, where training writes them
+    """`WinEmbed/weights/<data>--<encoder>--<pooling>--<arch>--best.pt`, where training writes them
     (`Checkpoints.weights_name`, spelt here so an arm's config does not import torch)."""
-    return 'RerankHead/weights/' + '--'.join((data, encoder, pooling, arch, 'best')) + '.pt'
-
-
-def learned_weights(encoder: str, pooling: str, method: str, op: str = '', data: str = RERANK_DATA) -> str:
-    """`GloRet/weights/<data>--<encoder>--<pooling>--<method>[--<op>]--best.pt`. The operation is in the name when
-    it was trained in (LogLoRet's no-match option); GloRet's search is not."""
-    tail: Tuple[str, ...] = (method, op, 'best') if op and method.startswith('LogLoRet-') else (method, 'best')
-    return 'GloRet/weights/' + '--'.join((data, encoder, pooling, *tail)) + '.pt'
+    return 'WinEmbed/weights/' + '--'.join((data, encoder, pooling, arch, 'best')) + '.pt'
 
 
 def _encoder(seg: Segment, pooling: str) -> Any:
+    """The tile encoder the segment names reading the usage `pooling`: a learned encoder's own config (its family), else the FM's from the registry."""
+    found: Optional[Tuple[EncoderFamily, Any]] = family_of(seg.encoder)
+    if found is not None:
+        return found[0].encoder_config(found[1], pooling)
     from locascope.core.backbones.TileEncoder import encoder_config                     # noqa: PLC0415
-    return encoder_config(seg.encoder, pooling=pooling).with_model(dtype='fp16')
+    return encoder_config(seg.encoder, pooling=pooling).with_model(dtype='fp16').for_tile(seg.tile)
 
 
 def _offered(cfg: Any) -> Optional[Tuple[Any, ...]]:
@@ -473,7 +431,19 @@ def _offered(cfg: Any) -> Optional[Tuple[Any, ...]]:
     enc: Optional[Any] = getattr(cfg, 'encoder', None)
     if enc is None or not hasattr(cfg, 'overlap'):
         return None
-    return feature_key(enc, int(cfg.tile_size), bool(cfg.overlap))
+    return feature_key(enc, int(cfg.tile_size), bool(cfg.overlap), int(getattr(cfg, 'edge_px', 0)))
+
+
+def _merge_config(seg: Segment, topk_in: int) -> Any:
+    """The `Merge` recipe `seg.op` reading `topk_in` windows of the list before it."""
+    from dataclasses import replace                                                     # noqa: PLC0415
+    from locascope.core.stage2_retrieval.RetrieverMergeBoxes import MERGE_RECIPES       # noqa: PLC0415
+    return replace(MERGE_RECIPES[seg.op], topk_in=topk_in)
+
+
+#: The config of each method that follows another part and reads no pooling: method -> (segment, `topk_in`) -> config.
+#: Looked up before the pooling is looked at, since such a method's pooling is `raw`.
+RERANKER_CONFIGS: Dict[str, Callable[[Segment, int], Any]] = {'Merge': _merge_config}
 
 
 def segment_config(seg: Segment, *, first: bool, topk_in: int, raw_topk: int, min_sep_tiles: float,
@@ -481,85 +451,30 @@ def segment_config(seg: Segment, *, first: bool, topk_in: int, raw_topk: int, mi
     """The config of the retriever `seg` names. A first phase lists `raw_topk` windows separated by
     `min_sep_tiles`; a reranker reads `topk_in` of the list before it, and reuses the level features of a
     phase before it (`offered`) when they are the very features it would make (the same encoder, pooling,
-    tile and lattices). The other settings are each method's own defaults, the ones the bench has run with."""
-    from locascope.core.stage2_retrieval import RerankerEncode as RE, RerankerNeural as RN, RerankerScorers as RS   # noqa: PLC0415
-    pooling: str = seg.pooling
-    overlap: bool = True
-    if pooling.endswith(MAIN_ONLY):
-        pooling, overlap = pooling[:-len(MAIN_ONLY)], False
-    if pooling == RAW and seg.method not in ('CandGraph', 'TokenMatch'):
+    tile and lattices). The other settings are each method's own defaults, the ones the bench has run with.
+    A method in `RERANKER_CONFIGS` is made there."""
+    if not first and seg.method in RERANKER_CONFIGS:
+        return RERANKER_CONFIGS[seg.method](seg, topk_in)
+    pooling, move, main_only, written_edge = split_pooling(seg.pooling)
+    overlap: bool = not main_only
+    if pooling == RAW:
         raise NotImplementedError(f'{seg.text()}: the stage has no `raw` reading for {seg.method} yet')
     if pooling == 'attnpool':
         raise NotImplementedError(f'{seg.text()}: TilePool attnpool reads the patch tokens of every tile, which the '
                                   f'level features the stage keeps are not (they are pooled by the encoder)')
-    if seg.method.startswith(('GloRet-', 'LogLoRet-')):
-        weights: str = learned_weights(seg.encoder, pooling, seg.method, seg.op)
-        if seg.method.startswith('GloRet-') and first:
-            from locascope.core.stage2_retrieval.RetrieverGloRet import RetrieverGloRetConfig   # noqa: PLC0415
-            return RetrieverGloRetConfig(encoder=_encoder(seg, pooling), weights=weights, method=seg.method,
-                                         tile_size=256, overlap=overlap, raw_topk=raw_topk,
-                                         min_sep_tiles=min_sep_tiles, search=seg.op or 'exact', band=16)
-        from locascope.core.stage2_retrieval.Context import feature_key               # noqa: PLC0415
-        enc_l: Any = _encoder(seg, pooling)
-        reuse_l: Tuple[str, ...] = ('level_features',) if feature_key(enc_l, 256, overlap) in offered else ()
-        from locascope.core.stage2_retrieval import RetrieverGloRet as RG             # noqa: PLC0415
-        read: int = raw_topk if first else topk_in
-        if seg.method.startswith('GloRet-'):
-            return RG.RerankerGloRetConfig(encoder=enc_l, weights=weights, method=seg.method, tile_size=256,
-                                           overlap=overlap, topk_in=read, reuse=reuse_l, batch=256)
-        return RG.RerankerLogLoRetConfig(encoder=enc_l, weights=weights, method=seg.method, no_match=seg.op,
-                                         tile_size=256, overlap=overlap, topk_in=read, reuse=reuse_l, batch=64)
     if first:
-        family: Optional[Tuple[EncoderFamily, Any]] = family_of(seg.encoder)
-        if family is not None:
-            return family[0].retriever_config(family[1], seg, dict(tile_size=256, overlap=overlap, raw_topk=raw_topk,
-                                                                   min_sep_tiles=min_sep_tiles, pooling=pooling))
         enc: Any = _encoder(seg, pooling)
-        common: Dict[str, Any] = dict(encoder=enc, tile_size=256, overlap=overlap, raw_topk=raw_topk,
+        common: Dict[str, Any] = dict(encoder=enc, tile_size=seg.tile, overlap=overlap, raw_topk=raw_topk,
                                       min_sep_tiles=min_sep_tiles)
         if seg.method == 'SlidingWindow':
             from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig   # noqa: PLC0415
-            return RetrieverSlidingWinSimRotConfig(**common, score=seg.op)
-        if seg.method == 'BagOfTiles':
-            from locascope.core.stage2_retrieval.RetrieverBagOfTiles import RetrieverBagOfTilesConfig   # noqa: PLC0415
-            return RetrieverBagOfTilesConfig(**common, mode=seg.op, channels=256)
-        if seg.method == 'TileVote':
-            from locascope.core.stage2_retrieval.RetrieverTileVote import RetrieverTileVoteConfig   # noqa: PLC0415
-            return RetrieverTileVoteConfig(**common, backend=seg.op, m=64, tau=0.05, smooth=1, hnsw_m=32,
-                                           ef_search=128, nlist=1024, nprobe=16, chunk=8192)
-        if seg.method == 'ClusterBow':
-            from locascope.core.stage2_retrieval.RetrieverClusterBow import RetrieverClusterBowConfig   # noqa: PLC0415
-            return RetrieverClusterBowConfig(**common, k1=32, k2=64, iters=10, fit_tiles=200000, buckets=4096,
-                                             bigram_weight=0.5, seed=0, channels=256)
+            stride, edge = MAP_SEARCH.get(pooling, (0, written_edge))
+            return RetrieverSlidingWinSimRotConfig(**common, score=seg.op, move_px=move, query_stride=stride, edge_px=edge)
         if seg.method == 'WinEmbed':
             from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig   # noqa: PLC0415
-            return RetrieverWinEmbedConfig(**common, weights=weights_name(seg.encoder, pooling, 'winembed'),
-                                           band=256)
+            return RetrieverWinEmbedConfig(**common, weights=weights_name(seg.encoder, pooling, winembed_arch(seg.op)),
+                                           embedder=seg.op, band=256, edge_px=written_edge)
         raise ValueError(f'{seg.method} is not a first-phase retriever')
-    if seg.method == 'CandGraph':
-        return RS.RerankerCandGraphConfig(tile_size=256, topk_in=topk_in, on='in', radius=2.0, order_by=seg.op)
-    if seg.method == 'TokenMatch':
-        return RE.RerankerTokenMatchConfig(encoder=_encoder(seg, ''), tile_size=256, topk_in=topk_in)
-    enc = _encoder(seg, pooling)
-    from locascope.core.stage2_retrieval.Context import feature_key               # noqa: PLC0415
-    reuse: Tuple[str, ...] = ('level_features',) if feature_key(enc, 256, overlap) in offered else ()
-    shared: Dict[str, Any] = dict(encoder=enc, tile_size=256, overlap=overlap, topk_in=topk_in)
-    if seg.method == 'Dual':
-        return RS.RerankerDualConfig(**shared, order_by=seg.op, reuse=reuse)
-    if seg.method == 'CSLS':
-        return RS.RerankerCslsConfig(**shared, mode=seg.op, n_ref=20000, k=10, seed=0, chunk=8192, reuse=reuse)
-    if seg.method == 'Corr':
-        return RS.RerankerCorrConfig(**shared, tau=0.05, iters=20, order_by=seg.op, reuse=reuse)
-    if seg.method == 'Shift':
-        return RE.RerankerShiftConfig(**shared, stride_px=64, radius=1, reuse=reuse)
-    if seg.method == 'XEnc':
-        return RE.RerankerXEncConfig(encoder=enc, tile_size=256, topk_in=topk_in)
-    if seg.method == 'TileGT':
-        return RN.RerankerTileGTConfig(**shared, weights=weights_name(seg.encoder, pooling, 'tilegt'),
-                                       shift_loc=False, order_by=seg.op, batch=256, reuse=reuse)
-    if seg.method == 'CorrNet':
-        return RN.RerankerCorrNetConfig(**shared, weights=weights_name(seg.encoder, pooling, 'corrnet'),
-                                        batch=512, reuse=reuse)
     raise ValueError(f'{seg.method} is not a reranker')
 
 
@@ -596,7 +511,7 @@ def arm_topk(spec: ArmSpec) -> Optional[int]:
 
 
 def parse_segment(text: str) -> Segment:
-    """One reranker on its own (`CSLS::grid2x2+csls`, `gigapath:Dual::cls+dual@50`), for a list of them."""
+    """One reranker on its own (`[encoder:]Method::pooling[+op][@K]`), for a list of them."""
     tokens: List[str] = [t.strip() for t in text.strip().split(SEP)]
     if len(tokens) != 2:
         raise ArmSyntaxError(f'{text!r}: a reranker is `[encoder:]Method::pooling[+op]`')

@@ -1,6 +1,6 @@
 """Retrievers in a row: the output of each is the upstream of the next.
 
-    cfg = MULTIPHASES_RECIPES['uni2-avg-dual']        # the sliding window, then Dual on its list
+    cfg = MULTIPHASES_RECIPES['<name>']               # the sliding window, then a method that reorders its list
     r   = MultiPhases(cfg, device).build(wsi, mask)
     out = r.retrieve(est_mpp_result, shot_img)        # the last phase's RetrievalOutput
 
@@ -25,11 +25,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 
 from locascope.core.config.ConfigIdentity import register
-from locascope.core.backbones.TileEncoder import encoder_config
 from locascope.core.stage1_estimation.StageInterface import EstMppResult
-from locascope.core.stage2_retrieval.RerankerScorers import RerankerCslsConfig, RerankerDualConfig
 from locascope.core.stage2_retrieval.Retriever import EncoderPool, RetrievalOutput, Retriever, RetrieverConfig
-from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig
 from locascope.core.stage2_retrieval.StageInterface import CandidateSet
 
 
@@ -88,6 +85,29 @@ class MultiPhases(Retriever):
         """The first phase's `{level: (seconds, tiles)}`: the levels the chain encoded to search."""
         return dict(getattr(self.phases[0], 'level_encodes', {}) or {})
 
+    @property
+    def last_level_seconds(self) -> float:
+        """Seconds the last `retrieve` spent making the first phase's levels (0 when cached)."""
+        return float(getattr(self.phases[0], 'last_level_seconds', 0.0) or 0.0)
+
+    @property
+    def last_map_seconds(self) -> float:
+        """Seconds the last `retrieve` spent building maps, summed over the phases (each reports its own)."""
+        return sum(float(p.last_map_seconds) for p in self.phases)
+
+    @property
+    def last_map_bytes(self) -> int:
+        """Bytes of the maps the last `retrieve` built, summed over the phases."""
+        return sum(int(p.last_map_bytes) for p in self.phases)
+
+    def held_map_bytes(self) -> int:
+        """Bytes of every map the phases keep now."""
+        return sum(int(p.held_map_bytes()) for p in self.phases)
+
+    def forget_last_map(self) -> None:
+        for p in self.phases:
+            p.forget_last_map()
+
     def encoder_needs(self) -> Dict[str, Any]:
         out: Dict[str, Any] = {}
         for i, p in enumerate(self.phases):
@@ -109,6 +129,7 @@ class MultiPhases(Retriever):
         """The last phase's output. `cached(i, upstream)`, when given, is asked first for phase `i`'s list; a
         list it has is not made again. A phase handed an empty list hands it on (nothing to reorder)."""
         out: Any = upstream
+        self.forget_last_map()                                    # a phase read back from `cached` built no map this call
         for i, p in enumerate(self.phases):
             hit: Optional[CandidateSet] = cached(i, out) if cached is not None else None
             if hit is not None:
@@ -132,24 +153,8 @@ class MultiPhases(Retriever):
 
 
 #: Named chains, every field written out (test_config_identity's recipe lint); `--stage2 multiphases:<name>`.
-#: The reranker reads the sliding window's features (`reuse`): the same encoder, pooling and cut.
-MULTIPHASES_RECIPES: Dict[str, MultiPhasesConfig] = {
-    'uni2-avg-dual': MultiPhasesConfig(phases=(
-        RetrieverSlidingWinSimRotConfig(
-            encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
-            tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean'),
-        RerankerDualConfig(
-            encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
-            tile_size=256, overlap=True, topk_in=1000, order_by='dual', reuse=('level_features',)))),
-    'uni2-avg-csls': MultiPhasesConfig(phases=(
-        RetrieverSlidingWinSimRotConfig(
-            encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
-            tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean'),
-        RerankerCslsConfig(
-            encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
-            tile_size=256, overlap=True, topk_in=1000, mode='csls', n_ref=20000, k=10, seed=0, chunk=8192,
-            reuse=('level_features',)))),
-}
+#: None now: the chains of the reranker methods were deleted with them; an arm (`--stage2 arm:<arm>`) is the way to name one.
+MULTIPHASES_RECIPES: Dict[str, MultiPhasesConfig] = {}
 
 
 __all__ = ['MULTIPHASES_RECIPES', 'MultiPhases', 'MultiPhasesConfig']

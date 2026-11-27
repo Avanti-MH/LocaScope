@@ -25,6 +25,7 @@ where a window's tiles are.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
@@ -47,6 +48,12 @@ LATTICES: Tuple[str, str] = ('main', 'offset')
 # ══════════════════════════════════════════════════════════════════════════════
 #  a slide's levels: geometry, and the walk to a level that holds the query
 # ══════════════════════════════════════════════════════════════════════════════
+
+_LOG: logging.Logger = logging.getLogger(__name__)
+
+#: How many queries `encode_query` has refused for holding less than one whole tile since the process began (logged with each one).
+_TOO_SMALL_QUERIES: int = 0
+
 
 def query_array(query: Any) -> np.ndarray:
     """The query as an RGB array, whatever it came as (`QueryPatchContainer`, PIL image, array)."""
@@ -246,21 +253,23 @@ def nearest_window(frame: CandidateSet, dims: Tuple[int, int], x_l0: float, y_l0
 #  a level's features and a query's
 # ══════════════════════════════════════════════════════════════════════════════
 
-def feature_key(encoder_cfg: Any, tile_size: int, overlap: bool) -> Tuple[Any, ...]:
-    """What a level's features are, for the bridge lock: the encoder's trunk, the pooling, the tile size and
-    whether the offset lattice is there. The level is the one the candidates are in (their frame)."""
-    return (trunk_id(encoder_cfg), str(encoder_cfg.pooling), int(tile_size), bool(overlap))
+def feature_key(encoder_cfg: Any, tile_size: int, overlap: bool, edge_px: int = 0) -> Tuple[Any, ...]:
+    """What a level's features are, for the bridge lock and the bench's level store: the encoder's trunk, the pooling, the tile size,
+    whether the offset lattice is there, and how far each region's box is grown (`SlideLevels.edge_px`: a grown level has more tiles, so
+    it is never the level of a run that is not grown). The level is the one the candidates are in (their frame)."""
+    return (trunk_id(encoder_cfg), str(encoder_cfg.pooling), int(tile_size), bool(overlap), int(edge_px))
 
 
 def first_phase_output(cs: CandidateSet, level: Optional['LevelFeatures'], query: Optional['QueryFeatures'],
                        encoder: Any, tile_size: int, overlap: bool,
-                       scores: Dict[Tuple[int, int, str], torch.Tensor]) -> RetrievalOutput:
+                       scores: Dict[Tuple[int, int, str], torch.Tensor], edge_px: int = 0) -> RetrievalOutput:
     """The output of a first-phase retriever that scored every window of a level: the list, and as extras the
     features it was made from (`level_features`, a `GridSource`) and the score of every window
-    (`window_scores`, the whole ranking). No extras when no level could be searched."""
+    (`window_scores`, the whole ranking). No extras when no level could be searched. `edge_px` is the growth of the
+    level's region boxes (`SlideLevels.edge_px`), part of the features' key."""
     if not len(cs) or level is None or query is None:
         return RetrievalOutput(candidates=cs)
-    key: Tuple[Any, ...] = feature_key(encoder.cfg, tile_size, overlap)
+    key: Tuple[Any, ...] = feature_key(encoder.cfg, tile_size, overlap, edge_px)
     return RetrievalOutput(candidates=cs, extras={
         'level_features': Extra('level_features', key, GridSource(level, query, encoder.feature_pooling)),
         'window_scores': Extra('window_scores', key, scores)})
@@ -320,6 +329,7 @@ def encode_query(query: Any, encoder: Any, tile_size: int, overlap: bool,
                  rotations: Sequence[int] = ROTATIONS) -> QueryFeatures:
     """The query turned to each rotation, cut into tiles (and the offset lattice when `overlap`), encoded."""
     img: np.ndarray = query_array(query)
+    check_query_size(img, tile_size)
     containers: Dict[int, QueryPatchContainer] = {}
     features: Dict[int, FeaturesMap] = {}
     for rot in rotations:
@@ -328,6 +338,53 @@ def encode_query(query: Any, encoder: Any, tile_size: int, overlap: bool,
         containers[rot] = qc
         features[rot] = qc.to_features(encoder)
     return QueryFeatures(containers=containers, features=features)
+
+
+def check_query_size(img: np.ndarray, tile_size: int) -> None:
+    """Raise ValueError (and count it) when the query holds no whole tile."""
+    if min(int(img.shape[0]), int(img.shape[1])) < int(tile_size):
+        global _TOO_SMALL_QUERIES
+        _TOO_SMALL_QUERIES += 1
+        message: str = (f'query {img.shape[1]}x{img.shape[0]} px holds no whole {tile_size} px tile: it cannot be searched with this tile size')
+        _LOG.error('%s (%d such queries so far)', message, _TOO_SMALL_QUERIES)
+        raise ValueError(message)
+
+
+def encode_queries(queries: Sequence[Any], encoder: Any, tile_size: int, overlap: bool,
+                   rotations: Sequence[int] = ROTATIONS) -> List[QueryFeatures]:
+    """`encode_query` of each query, together: every query is put on the encoder's device once, turned there (`torch.rot90`, the
+    same turn as `rotate_query`) and cut into its tiles there; the tiles of all queries and rotations go through the encoder in one call
+    (its own batches), and the features are cut back to each query's containers. The tiles are the same pixels `encode_query` cuts; only the
+    batches the encoder sees differ, so the features can differ in the last digit."""
+    imgs: List[np.ndarray] = [query_array(q) for q in queries]
+    for img in imgs:
+        check_query_size(img, tile_size)
+    containers: List[Dict[int, QueryPatchContainer]] = []
+    tiles: List[torch.Tensor] = []
+    counts: List[Tuple[int, int]] = []                                          # (query, rotation) -> how many tiles, in `tiles` order
+    for img in imgs:
+        on_device: torch.Tensor = torch.from_numpy(np.ascontiguousarray(img)).to(encoder.device)
+        by_rot: Dict[int, QueryPatchContainer] = {}
+        for rot in rotations:
+            qc: QueryPatchContainer = QueryPatchContainer(rotate_query(img, rot))
+            qc.bind_grid(tile_size=tile_size, overlap=overlap)
+            assert qc.grid is not None
+            turned: torch.Tensor = torch.rot90(on_device, k=rot // 90, dims=(0, 1))
+            infos: List[Any] = list(qc.grid.iter_infos())
+            tiles.append(torch.stack([turned[i.y:i.y + i.size_px, i.x:i.x + i.size_px] for i in infos]))
+            counts.append((len(containers), len(infos)))
+            by_rot[rot] = qc
+        containers.append(by_rot)
+    encoded: torch.Tensor = encoder(torch.cat(tiles))
+    if encoded.ndim == 1:
+        encoded = encoded.unsqueeze(0)
+    out: List[QueryFeatures] = [QueryFeatures(containers=by_rot, features={}) for by_rot in containers]
+    at: int = 0
+    for (q, count), rot in zip(counts, [r for _ in imgs for r in rotations]):
+        grid: PatchGrid = containers[q][rot].grid               # type: ignore[assignment]
+        out[q].features[rot] = FeaturesMap(grid, encoded[at:at + count], source='')
+        at += count
+    return out
 
 
 class WindowSearch:
@@ -343,8 +400,9 @@ class WindowSearch:
 
     def __init__(self, encoder: Callable[[], Any], tile_size: int, overlap: bool, device: Any,
                  read_workers: int = 0, feature_store: Optional[Any] = None,
-                 query_encoder: Optional[Callable[[], Any]] = None) -> None:
+                 query_encoder: Optional[Callable[[], Any]] = None, edge_px: int = 0) -> None:
         self._encoder: Callable[[], Any] = encoder
+        self.edge_px: int = int(edge_px)
         self._query_encoder: Callable[[], Any] = query_encoder if query_encoder is not None else encoder
         self.tile_size: int = int(tile_size)
         self.overlap: bool = bool(overlap)
@@ -362,7 +420,7 @@ class WindowSearch:
     def build(self, wsi: Any, mask: Any) -> None:
         from locascope.core.slides.SlideReader import SlideReader                           # noqa: PLC0415
         self.reader = SlideReader(wsi, workers=self.read_workers)
-        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap)
+        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.edge_px)
         self._by_level = {}
         self.level_encodes = {}
 
@@ -798,37 +856,60 @@ def rotated_query_tiles(query: np.ndarray, rotation: int, tile_size: int
 #  the best windows of a set of score maps
 # ══════════════════════════════════════════════════════════════════════════════
 
+SEPARATED_BLOCK: int = 1024
+
+
 def separated(origin: np.ndarray, rotation: np.ndarray, min_sep: float, k: int) -> List[int]:
     """Indices of the candidates a best-first list keeps: the greedy pass that
     drops a candidate when one already kept AT ITS ROTATION has its window
     origin nearer than `min_sep` (level-0 px), and stops at `k`. `origin` is
     `[N, 2]` float64 level-0 origins, `rotation` `[N]`, both in rank order.
 
-    One pass over the list with the kept origins in arrays, so a retrieve of
-    k = 500 does not scan a Python list 500 long for each of its thousands of
-    raw candidates. It keeps what the list scan kept (a test holds it to that)."""
-    n_max: int = min(k, len(origin))
-    kept_x: np.ndarray = np.empty(max(n_max, 1), dtype=np.float64)
-    kept_y: np.ndarray = np.empty(max(n_max, 1), dtype=np.float64)
-    kept_rot: np.ndarray = np.empty(max(n_max, 1), dtype=np.int64)
+    The list goes through in blocks. A block first loses what an earlier kept
+    one drops (one array comparison against the kept ones). Inside the block a
+    candidate's fate depends only on the ones before it, so the block's keep
+    flags are iterated from "all kept" until they stop changing: after t rounds
+    the first t are right, and a flag vector that no longer changes IS the greedy
+    result. It keeps what the list scan kept (a test holds it to that)."""
+    n: int = len(origin)
     kept: List[int] = []
-    for i in range(len(origin)):
-        n: int = len(kept)
-        if n:
-            same: np.ndarray = kept_rot[:n] == rotation[i]
-            if same.any() and (np.hypot(kept_x[:n][same] - origin[i, 0],
-                                        kept_y[:n][same] - origin[i, 1]) < min_sep).any():
-                continue
-        kept_x[n], kept_y[n], kept_rot[n] = origin[i, 0], origin[i, 1], rotation[i]
-        kept.append(i)
-        if len(kept) == k:
-            break
+    kept_x: np.ndarray = np.empty(0, dtype=np.float64)
+    kept_y: np.ndarray = np.empty(0, dtype=np.float64)
+    kept_rot: np.ndarray = np.empty(0, dtype=np.int64)
+    for start in range(0, n, SEPARATED_BLOCK):
+        blk: np.ndarray = np.arange(start, min(start + SEPARATED_BLOCK, n))
+        bx: np.ndarray = origin[blk, 0]
+        by: np.ndarray = origin[blk, 1]
+        br: np.ndarray = rotation[blk]
+        if len(kept):
+            dropped: np.ndarray = ((br[:, None] == kept_rot[None, :])
+                                   & (np.hypot(bx[:, None] - kept_x[None, :], by[:, None] - kept_y[None, :]) < min_sep)).any(1)
+            alive: np.ndarray = ~dropped
+            blk, bx, by, br = blk[alive], bx[alive], by[alive], br[alive]
+        if not len(blk):
+            continue
+        conflict: np.ndarray = np.tril((br[:, None] == br[None, :])
+                                       & (np.hypot(bx[:, None] - bx[None, :], by[:, None] - by[None, :]) < min_sep), -1)
+        keep: np.ndarray = np.ones(len(blk), dtype=bool)
+        for _ in range(len(blk) + 1):
+            new: np.ndarray = ~(conflict & keep[None, :]).any(1)
+            if np.array_equal(new, keep):
+                break
+            keep = new
+        else:
+            raise RuntimeError('separated: the block did not settle')
+        kept.extend(blk[keep].tolist())
+        if len(kept) >= k:
+            return kept[:k]
+        kept_x = np.concatenate([kept_x, bx[keep]])
+        kept_y = np.concatenate([kept_y, by[keep]])
+        kept_rot = np.concatenate([kept_rot, br[keep]])
     return kept
 
 
-
 def top_candidates(maps: Dict[Tuple[int, int, str], torch.Tensor], frame: CandidateSet, k: int,
-                   min_sep_tiles: float, make: Callable[..., Candidate]) -> CandidateSet:
+                   min_sep_tiles: float, make: Callable[..., Candidate],
+                   shifts: Optional[Dict[Tuple[int, int, str], np.ndarray]] = None) -> CandidateSet:
     """The best `k` windows over score maps, as a `CandidateSet` in `frame`.
 
     `maps[(rotation, region, lattice)]` is `[rows, cols]`, the score of the window
@@ -837,30 +918,57 @@ def top_candidates(maps: Dict[Tuple[int, int, str], torch.Tensor], frame: Candid
     the top `k` of each map, best first, and a window dropped when a kept one at
     its rotation has its origin nearer than `min_sep_tiles`. `make(region,
     lattice, row, col, rotation, score)` builds the candidate (a subclass for a
-    method with something to say)."""
-    raw: List[Candidate] = []
-    for (rot, region, lattice), scores in maps.items():
+    method with something to say); it is called for the kept windows only.
+    `shifts[(rotation, region, lattice)]` is `[rows, cols, 2]` level px, the move
+    a pooled read gave each window (what `CandidateSet.origin_l0` adds).
+
+    The top k of every map is taken on the device and comes back in one transfer;
+    origins, order and the greedy pass are arrays."""
+    parts: List[Tuple[Tuple[int, int, str], int, torch.Tensor, torch.Tensor]] = []
+    for key, scores in maps.items():
         if scores.numel() == 0:
             continue
         flat: torch.Tensor = scores.reshape(-1)
         vals, idxs = torch.topk(flat, min(max(k, 1), flat.numel()))
-        n_cols: int = int(scores.shape[1])
-        for v, i in zip(vals.tolist(), idxs.tolist()):
-            r, c = divmod(int(i), n_cols)
-            raw.append(make(region, lattice, r, c, rot, float(v)))
-    if not raw:
+        parts.append((key, int(scores.shape[1]), vals, idxs))
+    if not parts:
         return frame
-    raw.sort(key=lambda c: -c.score)
+    vals_all: np.ndarray = torch.cat([p[2] for p in parts]).double().cpu().numpy()
+    idx_all: np.ndarray = torch.cat([p[3] for p in parts]).cpu().numpy().astype(np.int64)
+    total: int = len(vals_all)
+    row: np.ndarray = np.empty(total, dtype=np.int64)
+    col: np.ndarray = np.empty(total, dtype=np.int64)
+    rot_a: np.ndarray = np.empty(total, dtype=np.int64)
+    part_of: np.ndarray = np.empty(total, dtype=np.int64)
+    ox: np.ndarray = np.zeros(total, dtype=np.int64)
+    oy: np.ndarray = np.zeros(total, dtype=np.int64)
     min_sep: float = float(min_sep_tiles) * float(frame.grids[0].tile_size) * float(frame.ds)
+    a: int = 0
+    for n, ((rot, region, lattice), n_cols, vals, _) in enumerate(parts):
+        b: int = a + len(vals)
+        r_: np.ndarray = idx_all[a:b] // n_cols
+        c_: np.ndarray = idx_all[a:b] % n_cols
+        row[a:b], col[a:b], rot_a[a:b], part_of[a:b] = r_, c_, int(rot), n
+        if min_sep > 0:
+            xs, ys = frame.grids[region].lattice_origins_l0(lattice)
+            ox[a:b], oy[a:b] = xs[c_], ys[r_]
+            if shifts is not None and (int(rot), region, lattice) in shifts:
+                d: np.ndarray = shifts[(int(rot), region, lattice)][r_, c_]
+                ox[a:b] += np.rint(d[:, 0] * frame.ds).astype(np.int64)
+                oy[a:b] += np.rint(d[:, 1] * frame.ds).astype(np.int64)
+        a = b
+    order: np.ndarray = np.argsort(-vals_all, kind='stable')
     if min_sep <= 0:
-        return CandidateSet(candidates=tuple(raw[:k]), level=frame.level, ds=frame.ds, grids=frame.grids,
-                            irretrievable_lvl=frame.irretrievable_lvl, alter_lvl=frame.alter_lvl)
-    origin: np.ndarray = np.array([frame.origin_l0(c) for c in raw], dtype=np.float64)
-    rotation: np.ndarray = np.array([c.rotation for c in raw], dtype=np.int64)
-    keep: List[int] = separated(origin, rotation, min_sep, k)
-    return CandidateSet(candidates=tuple(raw[i] for i in keep), level=frame.level, ds=frame.ds,
-                        grids=frame.grids, irretrievable_lvl=frame.irretrievable_lvl,
-                        alter_lvl=frame.alter_lvl)
+        chosen: np.ndarray = order[:k]
+    else:
+        origin: np.ndarray = np.stack([ox, oy], axis=1)[order].astype(np.float64)
+        chosen = order[np.asarray(separated(origin, rot_a[order], min_sep, k), dtype=np.int64)]
+    made: List[Candidate] = []
+    for i in chosen.tolist():
+        (rot, region, lattice), _, _, _ = parts[int(part_of[i])]
+        made.append(make(region, lattice, int(row[i]), int(col[i]), int(rot), float(vals_all[i])))
+    return CandidateSet(candidates=tuple(made), level=frame.level, ds=frame.ds, grids=frame.grids,
+                        irretrievable_lvl=frame.irretrievable_lvl, alter_lvl=frame.alter_lvl)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1080,9 +1188,10 @@ class RerankFeatures:
     window or reads raw tokens."""
 
     def __init__(self, encoder: Callable[[], Any], encoder_cfg: Any, tile_size: int, overlap: bool,
-                 device: Any, reuse: bool, feature_store: Optional[Any] = None) -> None:
+                 device: Any, reuse: bool, feature_store: Optional[Any] = None, edge_px: int = 0) -> None:
         self._encoder: Callable[[], Any] = encoder
-        self.key: Tuple[Any, ...] = feature_key(encoder_cfg, tile_size, overlap)
+        self.edge_px: int = int(edge_px)                        # the growth of the first phase's regions: the frame this reranker's levels must be in
+        self.key: Tuple[Any, ...] = feature_key(encoder_cfg, tile_size, overlap, self.edge_px)
         self.tile_size: int = int(tile_size)
         self.overlap: bool = bool(overlap)
         self.device: Any = device
@@ -1096,7 +1205,7 @@ class RerankFeatures:
     def build(self, wsi: Any, mask: Any) -> None:
         from locascope.core.slides.SlideReader import SlideReader                           # noqa: PLC0415
         self.reader = SlideReader(wsi)
-        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap)
+        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.edge_px)
         self._by_level, self._tiles = {}, {}
 
     def uses(self) -> Tuple[Any, ...]:

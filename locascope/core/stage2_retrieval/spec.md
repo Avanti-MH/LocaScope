@@ -12,7 +12,7 @@ Stage 2 把一張 query 對到 WSI 上的候選視窗，分兩階段：
 config 就是同一個 cache entry。本文件以下講的是**方法本身**（演算法、損失、訓練、評估），仍然有效；
 講介面的段落（`RetrievalContext`、`ScoredReranker`、`TwoPhase`、`OutputPolicy`、`UnionRetriever`）
 是重構前的接法，已由 `Retriever.py` 開頭的 docstring 與 `blueprint.md` 第二、三節取代，留在下面只為了說明當初的設計理由。測試用
-`sbatch deploy/slurm/RerankHead/TestRerank.sh`。標〔待驗證〕的是還沒用資料或程式確認的假設。
+`sbatch deploy/slurm/WinEmbed/TestRerank.sh`。標〔待驗證〕的是還沒用資料或程式確認的假設。
 
 | 部分 | 在哪裡 | 測試 |
 |---|---|---|
@@ -22,10 +22,10 @@ config 就是同一個 cache entry。本文件以下講的是**方法本身**（
 | 第一階段：sliding window、F1 到 F4 | `RetrieverSlidingWinSimRot.py`、`RetrieverBagOfTiles.py`、`RetrieverTileVote.py`、`RetrieverClusterBow.py`、`RetrieverWinEmbed.py` | `test_context`、`test_rerank`、`test_neural` |
 | S0 Dual、S1 CSLS、S2 Corr、S6 CandGraph（`ColumnRanker`） | `RerankerScorers.py` | `test_rerank` |
 | S3 Shift、S4 TokenMatch、`xenc` | `RerankerEncode.py` | Shift 有；TokenMatch、`xenc` 需要 slide 與 encoder，由 bench 驗證 |
-| S5 TileGT、S2net、S7；網路與 checkpoint | `RerankerNeural.py`、`locascope/core/networks/RerankHeads.py`、`RerankChoices.py`、`common/Checkpoints.py` | `test_neural` |
+| S5 TileGT、S2net、S7；網路與 checkpoint | `RerankerNeural.py`、`locascope/core/networks/WinEmbedNet.py`、`WinEmbedChoices.py`、`common/Checkpoints.py` | `test_neural` |
 | 串接與 recipe | `MultiPhases.py`、`ArmSpec.config_of_arm` | `test_arm_spec`、`test_config_identity` |
 | 命名 | `Naming.py` | `test_naming` |
-| 標籤、損失、指標、visit、訓練、S7 擬合 | `training/RerankHead/` | `test_neural` |
+| 標籤、損失、指標、visit、訓練、S7 擬合 | `training/WinEmbed/` | `test_neural` |
 | 評估 | `locascope/cli/bench/RetrieverArms.py`、`ArmTables.py`、`bench_stage2_retriever.py` | `test_retriever_arms`、`test_arm_tables` |
 | mask 瘦身 | `TissueMask.py`（`SlideMask.save`／`load`，`packbits+zlib`） | — |
 | 巢狀 config 的 tuple | `ConfigIdentity.py` | `test_config_identity` |
@@ -36,7 +36,7 @@ config 就是同一個 cache entry。本文件以下講的是**方法本身**（
 
 ## 新的架構與統一訓練框架（`proposal.md`，2026-10-26）
 
-`proposal.md` 在本文件的方法之外提出**兩個架構**和**一個訓練框架**。它們不取代上面的第一、二階段方法，而是把 F3 `WinEmbed`（學習式視窗 embedding）和 S5 `TileGT`／S2 `CorrNet`（學習式重排）推廣、並用同一套訓練流程訓練；`training/RerankHead` 仍在，目前 bench 裡的 `winembed`、`tilegt`、`corrnet` arm 讀的是它的權重。
+`proposal.md` 在本文件的方法之外提出**兩個架構**和**一個訓練框架**。它們不取代上面的第一、二階段方法，而是把 F3 `WinEmbed`（學習式視窗 embedding）和 S5 `TileGT`／S2 `CorrNet`（學習式重排）推廣、並用同一套訓練流程訓練；`training/WinEmbed` 仍在，目前 bench 裡的 `winembed`、`tilegt`、`corrnet` arm 讀的是它的權重。
 
 | proposal | 對應本文件 | 做什麼 | 位置 |
 |---|---|---|---|
@@ -70,7 +70,7 @@ config 就是同一個 cache entry。本文件以下講的是**方法本身**（
 ### 狀態
 
 - 已實作並通過測試：兩個架構、統一的 item／role／top-p、每個 head 自己的旗標、Gradient Cache 與拆窗、lazy 層（階段 B）、decoder 輔助 loss。
-- 在真實資料上量過：`ExpGloRetFull`（整層 softmax 的速度與記憶體，見 `proposal.md` §9.5）；`RerankHead` 的 `winembed`／`tilegt`／`corrnet`（舊流程）。
+- 在真實資料上量過：`ExpGloRetFull`（整層 softmax 的速度與記憶體，見 `proposal.md` §9.5）；`WinEmbed` 的 `winembed`／`tilegt`／`corrnet`（舊流程）。
 - 還在跑、未下結論：`ExpGloRetScreen` 第 1 與第 4 輪、`ExpGloRetAttnPool`。
 - 尚未實作：`hnsw`／`ivf` 搜尋（`RetrieverGloRet.run_wsi` 有 TODO）、KoLeo 均勻性（`proposal.md` §9.3 b）、LogLoRet 的多個名單來源。
 
@@ -161,7 +161,7 @@ query、shot 見 `bench_stage2_retriever.py` 開頭的 VOCABULARY；pool、rank�
 reranker 鏈只重排給定的名單，名單外的視窗沒有分數，所以只有 production 模式。
 sliding window 同時有兩種 arm：全排序（`cls_avg+mean`，pooling arm）與 top-K 名單（`slidewin:cls_avg+mean:k500`，含 NMS，是 stage 實際交給下游的）。
 
-**IoU 命中只用在訓練標籤**（`training/RerankHead/Labels.py`：IoU ≥ `pos_iou` **且**旋轉對才是正例）。報表不用。
+**IoU 命中只用在訓練標籤**（`training/WinEmbed/Labels.py`：IoU ≥ `pos_iou` **且**旋轉對才是正例）。報表不用。
 
 **旋轉是硬要求。** Stage 3 要求旋轉正確，所以答案視窗取的是 `matching_rotation` 那個旋轉的視窗，名次也只認這個旋轉；位置對、旋轉錯不算命中。
 - 訓練時，旋轉錯的位置是負例（旋轉難負例），並有輔助的 `L_rot`；不需要 `rot_weight`，也不需要先量測 stage 3 對錯誤旋轉的容忍度。
@@ -469,7 +469,7 @@ S6 的警告：通用紋理區會形成一整片高分平台，真位置反而�
 - 難負例比例從 0.2 線性升到 1.0（CVNet 式課程）。
 - 沒有 pos 的 FoV（真值不在 K 內）不進訓練，但保留在評估的分母。
 
-## 訓練框架與資料準備（`training/RerankHead`）
+## 訓練框架與資料準備（`training/WinEmbed`）
 
 ### P0：先瘦身 mask（前置，所有後續工作的前提）
 
@@ -500,7 +500,7 @@ S6 的警告：通用紋理區會形成一整片高分平台，真位置反而�
 - 平行度：訓練不用 DDP。多 GPU 節點上用 `--shard I/N` 把 visit 切給 N 個行程，各自訓練獨立的 run（沿用 `PrototypicalRoutingHead.sh` 的 `PARALLEL` 做法）；slide 的讀圖與渲染用 CPU worker。
 - 最佳化：AdamW，lr 3e-4（S5）/ 1e-3（CorrNet）/ 1e-4（F3），weight decay 1e-2，cosine 排程，bf16 autocast，梯度裁剪 1.0；epoch 30。
 - 驗證與選擇：`val` slide，選 `R@K′`（對訓練設定的 (K, K′)）最高者，另存 `last`。
-- 檔名由 `Checkpoints.weights_name` 與 `data_tag(args.train_datasets)` 組成（`locascope/training/RerankHead/train.py`）；超參數（含 `pos_iou`、`hit_iou`）記在 `ckpt['args']`，評估時不符就拒絕。
+- 檔名由 `Checkpoints.weights_name` 與 `data_tag(args.train_datasets)` 組成（`locascope/training/WinEmbed/train.py`）；超參數（含 `pos_iou`、`hit_iou`）記在 `ckpt['args']`，評估時不符就拒絕。
 - 紀錄：wandb 與 `Runtime.py` 沿用 `PrototypicalRoutingHead`。
 
 ### 資料切分
@@ -592,12 +592,12 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 | `stage2_retrieval/RerankerNeural.py` | 載入權重的 S2net、S5、S7 |
 | `stage2_retrieval/MultiPhases.py` | 串接與 recipe 表 |
 | `stage2_retrieval/Naming.py` | entry 的名稱 |
-| `locascope/core/networks/RerankHeads.py` | `TileGT`、`CorrNet`、`CandidateContext`、`TileGTContext`、`WinEmbedder`、`StackNet` |
-| `locascope/core/networks/RerankChoices.py` | 架構 registry |
+| `locascope/core/networks/WinEmbedNet.py` | `TileGT`、`CorrNet`、`CandidateContext`、`TileGTContext`、`WinEmbedder`、`StackNet` |
+| `locascope/core/networks/WinEmbedChoices.py` | 架構 registry |
 | `locascope/core/networks/Checkpoints.py` | 新增 `save_rerank_checkpoint` / `build_rerank_from_checkpoint`（只新增函式） |
-| `training/RerankHead/` | `Labels.py`、`Visits.py`（visit）、`Embed.py`、`Losses.py`、`Metrics.py`、`Steps.py`、`Usage.py`、`Runtime.py`、`cli/{train,fit_stack}.py` |
+| `training/WinEmbed/` | `Labels.py`、`Visits.py`（visit）、`Embed.py`、`Losses.py`、`Metrics.py`、`Steps.py`、`Usage.py`、`Runtime.py`、`cli/{train,fit_stack}.py` |
 | `locascope/cli/bench/RetrieverArms.py`、`bench_stage2_retriever.py` | 評估（每個 arm 有 whole 與 production 兩種模式） |
-| `deploy/slurm/RerankHead/*.sh` | `RerankHead.sh`（訓練）、`FitStack.sh`、`TestRerank.sh`；沒有 Prepare job：P1 到 P3 現做現用 |
+| `deploy/slurm/WinEmbed/*.sh` | `WinEmbed.sh`（訓練）、`FitStack.sh`、`TestRerank.sh`；沒有 Prepare job：P1 到 P3 現做現用 |
 | `tests/TestRerank/` | 測試 |
 
 ## 基礎模組改動

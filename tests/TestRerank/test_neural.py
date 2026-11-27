@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tests for the learned part of stage 2: the networks (`locascope/core/networks/RerankHeads.py`), their
-checkpoints, the retrievers that load them (`RerankerNeural.py`: TileGT, CorrNet, Stack;
-`RetrieverWinEmbed.WindowEmbeddings`), and the training code's pieces (`training/RerankHead`: labels, losses,
+"""Tests for the learned part of stage 2: the networks (`locascope/core/networks/WinEmbedNet.py`), their
+checkpoints, the retriever that loads them (`RetrieverWinEmbed.WindowEmbeddings`), the tensors a network is given
+(`RetrieverNeuralHead.py`), and the training code's pieces (`training/WinEmbed`: labels, losses,
 metrics, steps, the embedding's loss).
 
     python tests/TestRerank/test_neural.py
@@ -16,6 +16,7 @@ thing a toy example offers: a planted window whose tiles equal the query's.
 
 from __future__ import annotations
 
+import math
 import os
 import sys
 import tempfile
@@ -28,28 +29,32 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 import numpy as np                                               # noqa: E402
 import torch                                                     # noqa: E402
 
-from tests.TestRerank.test_context import cset, make_source, unit                 # noqa: E402
-from tests.TestRerank.test_rerank import ENC, QUERY, REUSE, bound, planted, ported_upstream, random_candidates   # noqa: E402
-from locascope.core.networks.Checkpoints import build_rerank_from_checkpoint, save_rerank_checkpoint   # noqa: E402
-from locascope.core.networks.RerankChoices import build_rerank                           # noqa: E402
-from locascope.core.stage2_retrieval import RerankerNeural as RN, RerankerScorers as RS   # noqa: E402
-from locascope.core.stage2_retrieval.Context import GridSource, ScoreTable, WindowBatch, top_candidates   # noqa: E402
-from locascope.core.stage2_retrieval.RerankerNeural import (N_GLOBAL, N_PAIR, N_SCALAR, NeuralInputs,   # noqa: E402
-                                             neural_inputs, pair_features, stack_features)
-from locascope.core.stage2_retrieval.RetrieverWinEmbed import WindowEmbeddings                           # noqa: E402
-from locascope.core.stage2_retrieval.StageInterface import (Candidate, CandidateSet, RerankedCandidate,   # noqa: E402
-                                             ShiftedCandidate)
+from types import SimpleNamespace                                                    # noqa: E402
 
-from locascope.training.RerankHead.Embed import EmbedFov, EmbedVisit, embed_loss, window_labels  # noqa: E402
-from locascope.training.RerankHead.Labels import (Boxes, LabelConfig, Labels, choose_subset,        # noqa: E402
+from tests.TestRerank.test_context import cset, make_source, unit                 # noqa: E402
+from tests.TestRerank.test_rerank import random_candidates                        # noqa: E402
+from locascope.core.networks.Checkpoints import build_rerank_from_checkpoint, save_rerank_checkpoint   # noqa: E402
+from locascope.core.networks.WinEmbedChoices import build_rerank                           # noqa: E402
+from locascope.core.networks.WinEmbedNet import ProjCfg, WinProjector                       # noqa: E402
+from locascope.training.WinEmbed.fit_proj import CovAccumulator, covariance, principal_rows, random_rows   # noqa: E402
+from locascope.core.stage2_retrieval.Context import (GridSource, LevelFeatures, MemorySource, QueryFeatures,   # noqa: E402
+                                      WindowBatch, top_candidates)
+from locascope.core.stage2_retrieval.RetrieverNeuralHead import (N_GLOBAL, N_PAIR, N_SCALAR, NeuralInputs,   # noqa: E402
+                                                  neural_inputs, pair_features)
+from locascope.core.stage2_retrieval.RetrieverWinEmbed import WindowEmbeddings                           # noqa: E402
+from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet   # noqa: E402
+
+from locascope.training.WinEmbed.Embed import EmbedFov, EmbedVisit, VisitPrep, embed_loss, prepare_visit, window_labels  # noqa: E402
+from locascope.training.WinEmbed.Labels import (Boxes, LabelConfig, Labels, choose_subset,        # noqa: E402
                                         label_windows)
-from locascope.training.RerankHead.Losses import (bce_loss, listwise_loss, loc_loss, pool_softmax_loss,   # noqa: E402
+from locascope.training.WinEmbed.Losses import (bce_loss, listwise_loss, loc_loss, pool_softmax_loss,   # noqa: E402
                                         rerank_loss, rot_loss, topk_hinge_loss)
-from locascope.training.RerankHead.Metrics import first_hit_rank, recall_at                         # noqa: E402
-from locascope.training.RerankHead.train import prefetch                                        # noqa: E402
-from locascope.training.RerankHead.Runtime import broadcast_parameters, sync_gradients              # noqa: E402
-from locascope.training.RerankHead.Steps import build_head, forward_list, idle_step, train_step     # noqa: E402
-from locascope.training.RerankHead.Visits import FovData                                            # noqa: E402
+from locascope.training.WinEmbed.Metrics import first_hit_rank, recall_at                         # noqa: E402
+from locascope.training.WinEmbed.train import prefetch                                        # noqa: E402
+from locascope.training.WinEmbed.Runtime import broadcast_parameters, sync_gradients              # noqa: E402
+from locascope.training.WinEmbed.Steps import grads_finite, idle_step, scaled_lr                  # noqa: E402
+from locascope.training import Resume                                                             # noqa: E402
+from locascope.training.WinEmbed.train import HeadRun, HeadsState, ensure_model                   # noqa: E402
 
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 
@@ -68,8 +73,26 @@ DIM = 16
 TILES = 20
 
 
-def small_head(arch: str, dropout: float = 0.0) -> torch.nn.Module:
-    return build_head(arch, DIM, TILES, dim=32, layers=1, attn_heads=4, dropout=dropout, device='cpu')
+def grid_source(src: MemorySource, ref: Dict[Tuple[int, str], torch.Tensor], n_regions: int = 2) -> GridSource:
+    """`src`'s reference and query grids as a first phase offers them."""
+    qmaps: Dict[int, object] = {
+        rot: SimpleNamespace(main_feature_grid=lambda rot=rot: src.queries[(rot, 'main')],
+                             overlap_feature_grid=lambda rot=rot: src.queries[(rot, 'offset')])
+        for rot in (0, 90, 180, 270)}
+    return GridSource(LevelFeatures(level=1, ds=2.0, regions=[], grids=[], features=None,
+                                    tensors=[(ref[(r, 'main')], ref[(r, 'offset')]) for r in range(n_regions)]),
+                      QueryFeatures(containers={}, features=qmaps), src.pooling)
+
+
+def planted(dim: int = 16) -> Tuple[MemorySource, Dict[Tuple[int, str], torch.Tensor], GridSource]:
+    """One region; the query (rotation 0) is a block of the main grid, so that window is a perfect match."""
+    src, ref = make_source(dim=dim, n_regions=1)
+    ref[(0, 'main')] = unit(40, 40, dim, seed=50)
+    ref[(0, 'offset')] = unit(39, 39, dim, seed=52)
+    src.queries[(0, 'main')] = ref[(0, 'main')][3:7, 4:9].clone()
+    src.queries[(0, 'offset')] = unit(3, 4, dim, seed=51)
+    src.reference = ref
+    return src, ref, grid_source(src, ref, n_regions=1)
 
 
 def inputs_of(src, cands: List[Candidate], pooling: str = 'cls') -> NeuralInputs:
@@ -104,70 +127,45 @@ def t_neural_inputs_are_the_windows_tiles_in_order() -> str:
     return '24 windows, both shapes, tile i of query and window aligned'
 
 
-def t_pair_and_stack_features() -> str:
+def t_pair_features() -> str:
     centres: torch.Tensor = torch.tensor([[0.0, 0.0], [512.0, 0.0], [9000.0, 0.0]])
     rot: torch.Tensor = torch.tensor([0, 90, 0])
     p: torch.Tensor = pair_features(centres, rot, 512.0)
     assert p.shape == (3, 3, N_PAIR)
     assert p[0, 1, 0] == 1.0 / 8.0 and p[0, 1, 2] == 0.0 and p[0, 1, 3] == 1.0
     assert p[0, 2, 0] == 1.0 and p[0, 2, 2] == 1.0 and p[0, 2, 3] == 0.0, 'clipped, same rotation, far'
-    t: ScoreTable = ScoreTable(4)
-    t.put('a', torch.tensor([3.0, 1.0, 2.0, 4.0]))
-    f: torch.Tensor = stack_features(t, ['a'])
-    assert f.shape == (4, 2) and np.allclose(f[:, 0].tolist(), [2 / 3, 0.0, 1 / 3, 1.0]), f[:, 0].tolist()
-    assert abs(float(f[:, 1].mean())) < 1e-6
-    return 'pairs and ranks'
+    return 'pairs'
 
 
-# ── the networks ─────────────────────────────────────────────────────────────
+# ── the network ──────────────────────────────────────────────────────────────
 
-def t_every_head_runs_and_has_a_gradient() -> str:
-    src, ref = make_source(dim=DIM, n_regions=1)
-    cands: List[Candidate] = random_candidates(ref, 12, seed=12, regions=1)
-    ni: NeuralInputs = inputs_of(src, cands)
-    centres: torch.Tensor = torch.rand(12, 2) * 4000
-    pair: torch.Tensor = pair_features(centres, torch.tensor([c.rotation for c in cands]), 512.0)
-    for arch in ('tilegt', 'tilegt_ctx', 'corrnet'):
-        model: torch.nn.Module = small_head(arch)
-        out: Dict[str, torch.Tensor] = forward_list(arch, model, ni, pair)
-        assert out['logit'].shape == (12,) and torch.isfinite(out['logit']).all(), arch
-        if arch != 'corrnet':
-            assert out['rot'].shape == (12,) and out['loc'].shape == (12, 2)
-        out['logit'].sum().backward()
-        grads: List[torch.Tensor] = [p.grad for p in model.parameters() if p.grad is not None]
-        assert grads and all(torch.isfinite(g).all() for g in grads) and any(g.abs().sum() > 0 for g in grads), arch
-    return 'tilegt, tilegt_ctx, corrnet'
+def t_a_model_in_training_passes_the_checks_a_saved_file_passes() -> str:
+    # 848935: the faked checkpoint of the training's validation lacked `extra`, which WindowEmbeddings.loaded reads
+    from locascope.training.WinEmbed.Embed import seeded_state                       # noqa: PLC0415
+    emb = build_rerank('winembed', dict(in_dim=DIM, dim=24, shapes=((4, 5), (5, 4))))
+    with tempfile.TemporaryDirectory() as d:
+        p: str = save_rerank_checkpoint(os.path.join(d, 'e.pt'), model=emb, arch='winembed', pooling='cls',
+                                        encoder='uni2', epoch=0, val={}, run_args={}, extra={}).as_posix()
+        _, saved = build_rerank_from_checkpoint(p, 'cpu')
+    state: Dict[str, Any] = seeded_state(emb, 'cls')
+    faked: Dict[str, Any] = state['embeddings'].ckpt
+    missing: List[str] = [k for k in ('pooling', 'extra') if k in saved and k not in faked]
+    assert not missing, f'the faked checkpoint lacks {missing}'
+    assert state['embeddings'].loaded('cpu', 'cls') is emb
+    return 'seeded_state passes WindowEmbeddings.loaded; pooling and extra as a saved file has them'
 
 
 def t_a_checkpoint_rebuilds_the_network() -> str:
-    src, ref = make_source(dim=DIM, n_regions=1)
-    cands: List[Candidate] = random_candidates(ref, 8, seed=13, regions=1)
-    ni: NeuralInputs = inputs_of(src, cands)
-    pair: torch.Tensor = torch.rand(8, 8, N_PAIR)
     with tempfile.TemporaryDirectory() as d:
-        for arch in ('tilegt', 'tilegt_ctx', 'corrnet'):
-            model: torch.nn.Module = small_head(arch)
-            path: str = save_rerank_checkpoint(os.path.join(d, f'{arch}.pt'), model=model, arch=arch, pooling='cls',
-                                               encoder='uni2', epoch=3, val={'R@30': 0.5}, run_args={'x': 1},
-                                               extra={'note': 'a'}).as_posix()
-            back, ckpt = build_rerank_from_checkpoint(path, 'cpu')
-            assert ckpt['arch'] == arch and ckpt['pooling'] == 'cls' and ckpt['extra'] == {'note': 'a'}
-            model.eval()
-            a = forward_list(arch, model, ni, pair)['logit']
-            b = forward_list(arch, back, ni, pair)['logit']
-            assert torch.allclose(a, b, atol=1e-6), arch
         emb = build_rerank('winembed', dict(in_dim=DIM, dim=24, shapes=((4, 5), (5, 4))))
         p2: str = save_rerank_checkpoint(os.path.join(d, 'e.pt'), model=emb, arch='winembed', pooling='cls',
-                                         encoder='uni2', epoch=1, val={}, run_args={}, extra={}).as_posix()
-        back_e, _ = build_rerank_from_checkpoint(p2, 'cpu')
+                                         encoder='uni2', epoch=3, val={'R@30': 0.5}, run_args={'x': 1},
+                                         extra={'note': 'a'}).as_posix()
+        back_e, ckpt = build_rerank_from_checkpoint(p2, 'cpu')
+        assert ckpt['arch'] == 'winembed' and ckpt['pooling'] == 'cls' and ckpt['extra'] == {'note': 'a'}
         grid: torch.Tensor = unit(9, 10, DIM, seed=1)
         assert torch.allclose(emb.eval().windows(grid, (4, 5)), back_e.windows(grid, (4, 5)), atol=1e-6)
-        stack = build_rerank('stack', dict(n_features=4, hidden=8, dropout=0.0))
-        p3: str = save_rerank_checkpoint(os.path.join(d, 's.pt'), model=stack, arch='stack', pooling='cls',
-                                         encoder='uni2', epoch=1, val={}, run_args={},
-                                         extra={'columns': ['first', 'dual']}).as_posix()
-        assert build_rerank_from_checkpoint(p3, 'cpu')[1]['extra']['columns'] == ['first', 'dual']
-    return 'tilegt, tilegt_ctx, corrnet, winembed, stack'
+    return 'winembed'
 
 
 def t_a_window_of_the_slide_and_a_query_embed_alike() -> str:
@@ -184,82 +182,178 @@ def t_a_window_of_the_slide_and_a_query_embed_alike() -> str:
     return 'windows(grid)[r, c] == query(grid[r:r+a, c:c+b])'
 
 
-# ── the rerankers and the retriever that load them ───────────────────────────
+# ── the window vectors nothing is trained for (WinProjector, fit_proj) ───────
 
-def t_the_learned_rerankers_order_by_their_column_and_a_stacker_reads_the_chains_columns() -> str:
-    src, ref = make_source(dim=DIM, n_regions=1)
-    cands: List[Candidate] = random_candidates(ref, 20, seed=14, regions=1)
-    up = ported_upstream(src, ref, cset(cands, n_regions=1), n_regions=1)
-    with tempfile.TemporaryDirectory() as d:
-        paths: Dict[str, str] = {}
-        for arch in ('tilegt', 'tilegt_ctx', 'corrnet'):
-            paths[arch] = save_rerank_checkpoint(os.path.join(d, f'{arch}.pt'), model=small_head(arch).eval(),
-                                                 arch=arch, pooling='cls', encoder='uni2', epoch=1, val={},
-                                                 run_args={}, extra={}).as_posix()
-        stack = build_rerank('stack', dict(n_features=4, hidden=8, dropout=0.0)).eval()
-        paths['stack'] = save_rerank_checkpoint(os.path.join(d, 's.pt'), model=stack, arch='stack', pooling='cls',
-                                                encoder='uni2', epoch=1, val={}, run_args={},
-                                                extra={'columns': ['first', 'dual']}).as_posix()
-        done: List[str] = []
-        for new, col, kind in (
-                (RN.RerankerTileGT(RN.RerankerTileGTConfig(encoder=ENC, weights=paths['tilegt'], shift_loc=False,
-                                                           batch=7, reuse=REUSE), 'cpu'), 'tilegt', RerankedCandidate),
-                (RN.RerankerTileGT(RN.RerankerTileGTConfig(encoder=ENC, weights=paths['tilegt'], shift_loc=False,
-                                                           order_by='tilegt_rot', batch=7, reuse=REUSE), 'cpu'),
-                 'tilegt_rot', RerankedCandidate),
-                (RN.RerankerTileGT(RN.RerankerTileGTConfig(encoder=ENC, weights=paths['tilegt_ctx'], shift_loc=True,
-                                                           batch=7, reuse=REUSE), 'cpu'), 'tilegt', ShiftedCandidate),
-                (RN.RerankerCorrNet(RN.RerankerCorrNetConfig(encoder=ENC, weights=paths['corrnet'], batch=7,
-                                                             reuse=REUSE), 'cpu'), 'corrnet', RerankedCandidate)):
-            out = bound(new).retrieve(up, QUERY)
-            v: List[float] = out.extras['columns'].value.cols[col]
-            assert len(v) == 20 and np.isfinite(v).all(), col
-            assert [c.score for c in out.candidates] == sorted(v, reverse=True), col
-            assert all(type(c) is kind for c in out.candidates), (col, kind)
-            done.append(f'{col}{" (shift_loc)" if kind is ShiftedCandidate else ""}')
-        dual = bound(RS.RerankerDual(RS.RerankerDualConfig(encoder=ENC, order_by='dual', reuse=REUSE), 'cpu'))
-        stacker = bound(RN.RerankerStack(RN.RerankerStackConfig(weights=paths['stack']), 'cpu'))
-        after = dual.retrieve(up, QUERY)
-        out = stacker.retrieve(after, QUERY)
-        with torch.no_grad():
-            want = stack(stack_features_of(after, ['first', 'dual'])).flatten().tolist()
-        assert np.allclose(sorted(want, reverse=True), [c.score for c in out.candidates], atol=1e-5)
-        done.append('dual -> stack')
+PROJ_SHAPES: Tuple[Tuple[int, int], ...] = ((4, 4), (4, 5), (5, 4))
+
+
+def u_of(tiles: torch.Tensor) -> torch.Tensor:
+    """`[a, b, F]` tiles -> `u`: unit tiles concatenated row-major over sqrt(a * b), the definition written out."""
+    a, b = int(tiles.shape[0]), int(tiles.shape[1])
+    return torch.nn.functional.normalize(tiles, dim=-1).reshape(-1) / float(a * b) ** 0.5
+
+
+def t_a_projected_window_and_a_query_are_one_function_per_level_and_pooled() -> str:
+    f: int = 6
+    levels: Tuple[int, ...] = (0, 2)
+    torch.manual_seed(0)
+    per_level: WinProjector = WinProjector(ProjCfg(f, 10, PROJ_SHAPES, 'pca', levels))
+    pooled: WinProjector = WinProjector(ProjCfg(f, 10, PROJ_SHAPES, 'rand'))
+    for shape in PROJ_SHAPES:
+        width: int = shape[0] * shape[1] * f
+        for level in levels:
+            per_level.set_basis(shape, torch.randn(10, width), torch.randn(width), level)
+        pooled.set_basis(shape, torch.randn(10, width), None)
+    grid: torch.Tensor = unit(9, 10, f, seed=3)
+    for model, at_levels in ((per_level, levels), (pooled, (0, 1, 7))):
+        for level in at_levels:
+            bound: Any = model.for_level(level)
+            for shape in PROJ_SHAPES:
+                w: torch.Tensor = bound.windows(grid, shape)
+                assert w.shape == (9 - shape[0] + 1, 10 - shape[1] + 1, 10), (shape, w.shape)
+                for r, c in ((0, 0), (3, 4), (9 - shape[0], 10 - shape[1])):
+                    q: torch.Tensor = bound.query(grid[r:r + shape[0], c:c + shape[1]])
+                    assert torch.allclose(w[r, c], q, atol=1e-4), (level, shape, r, c)
+    assert not torch.allclose(per_level.for_level(0).windows(grid, (4, 4)), per_level.for_level(2).windows(grid, (4, 4))), \
+        'two levels have two projections'
+    for bad in (lambda: per_level.for_level(1).windows(grid, (4, 4)), lambda: per_level.for_level(0).windows(grid, (3, 3)),
+                lambda: per_level.windows(grid, (4, 4))):
         try:
-            bound(RN.RerankerStack(RN.RerankerStackConfig(weights=paths['stack']), 'cpu')).retrieve(up, QUERY)
-            raise AssertionError('a stacker ran with no reranker before it')
+            bad()
+            raise AssertionError('a projection that was not fitted was used')
         except KeyError:
-            done.append('no dual: refused')
-    return ', '.join(done)
+            pass
+    return 'windows(grid)[r, c] == query(...) for 3 shapes; a level or shape not fitted is a KeyError'
 
 
-def stack_features_of(out: Any, columns: List[str]) -> torch.Tensor:
-    """The stacker's input for the list `out` hands on, built by hand: its incoming table and the columns the
-    rerankers upstream wrote, by window."""
-    from locascope.core.stage2_retrieval.Context import incoming_table                              # noqa: PLC0415
-    table: ScoreTable = incoming_table(out.candidates)
-    keys = [c.key() for c in out.candidates.candidates]
-    for name in columns:
-        if name not in table:
-            table.put(name, torch.tensor(out.extras['columns'].value.column(name, keys), dtype=torch.float32))
-    return stack_features(table, columns)
+def t_the_pca_vector_is_the_centred_concatenation_of_the_unit_tiles() -> str:
+    f: int = 6
+    shape: Tuple[int, int] = (2, 2)
+    width: int = 2 * 2 * f
+    grid: torch.Tensor = unit(7, 8, f, seed=4)
+    pick: List[Tuple[int, int]] = [(r, c) for r in range(0, 6) for c in range(0, 7)]
+    u: torch.Tensor = torch.stack([u_of(grid[r:r + 2, c:c + 2]) for r, c in pick]).double()
+    assert abs(float(u[0].norm()) - 1.0) < 1e-5, 'u is a unit vector when the tiles are'
+    acc: CovAccumulator = CovAccumulator(width, 'cpu', compute=torch.float64)
+    acc.add(u)
+    mean: torch.Tensor
+    cov: torch.Tensor
+    mean, cov = covariance(acc.total, acc.gram, float(acc.n))
+    rows: torch.Tensor
+    evals: torch.Tensor
+    rows, evals = principal_rows(cov, width)
+    model: WinProjector = WinProjector(ProjCfg(f, width, (shape,), 'pca'))
+    model.set_basis(shape, rows.float(), mean.float())
+    for (r, c), (r2, c2) in (((0, 0), (3, 4)), ((1, 2), (5, 6)), ((2, 2), (2, 2))):
+        v_q: torch.Tensor = model.query(grid[r:r + 2, c:c + 2])
+        v_r: torch.Tensor = model.query(grid[r2:r2 + 2, c2:c2 + 2])
+        want: float = float((u_of(grid[r:r + 2, c:c + 2]).double() - mean) @ (u_of(grid[r2:r2 + 2, c2:c2 + 2]).double() - mean))
+        assert abs(float(v_q @ v_r) - want) < 1e-4, (float(v_q @ v_r), want)
+    assert bool((evals[:-1] >= evals[1:]).all()), 'eigenvalues largest first'
+    peaks: torch.Tensor = rows[torch.arange(width), rows.abs().argmax(dim=1)]
+    assert bool((peaks > 0).all()), 'the largest element of each row is positive'
+    return 'v_q . v_r == (u_q - mu) . (u_r - mu) with every direction kept'
 
 
-def t_a_learned_reranker_refuses_features_it_was_not_trained_on() -> str:
-    src, ref = make_source(dim=DIM, n_regions=1)
-    up = ported_upstream(src, ref, cset(random_candidates(ref, 6, seed=15, regions=1), n_regions=1), n_regions=1)
+def t_the_random_projection_is_seeded_not_centred_and_keeps_the_inner_product() -> str:
+    f: int = 6
+    shape: Tuple[int, int] = (2, 2)
+    width: int = 2 * 2 * f
+    again: bool = torch.equal(random_rows(64, width, 7, shape), random_rows(64, width, 7, shape))
+    assert again, 'the same seed, shape and dim give the same matrix'
+    assert not torch.equal(random_rows(64, width, 7, shape), random_rows(64, width, 8, shape))
+    assert not torch.equal(random_rows(64, width, 7, shape), random_rows(64, width, 7, (2, 3))[:, :width])
+    model: WinProjector = WinProjector(ProjCfg(f, 4096, (shape,), 'rand'))
+    model.set_basis(shape, random_rows(4096, width, 7, shape), None)
+    assert float(model.bias_2x2.abs().max()) == 0.0, 'no centring'
+    grid: torch.Tensor = unit(7, 8, f, seed=5)
+    for (r, c), (r2, c2) in (((0, 0), (3, 4)), ((1, 2), (5, 6)), ((2, 2), (2, 2))):
+        v_q: torch.Tensor = model.query(grid[r:r + 2, c:c + 2])
+        v_r: torch.Tensor = model.query(grid[r2:r2 + 2, c2:c2 + 2])
+        want: float = float(u_of(grid[r:r + 2, c:c + 2]) @ u_of(grid[r2:r2 + 2, c2:c2 + 2]))
+        assert abs(float(v_q @ v_r) - want) < 0.1, (float(v_q @ v_r), want)
+    return 'seeded; bias 0; |v_q . v_r - u_q . u_r| < 0.1 at 4096 dims'
+
+
+def t_the_covariance_accumulated_in_batches_is_the_population_covariance() -> str:
+    x: np.ndarray = np.random.default_rng(1).normal(size=(500, 7)) * np.arange(1, 8)
+    acc: CovAccumulator = CovAccumulator(7, 'cpu', compute=torch.float64, batch=64)
+    for i in range(0, 500, 130):
+        acc.add(torch.from_numpy(x[i:i + 130]))
+    assert acc.n == 500
+    mean: torch.Tensor
+    cov: torch.Tensor
+    mean, cov = covariance(acc.total, acc.gram, float(acc.n))
+    assert float(np.abs(cov.numpy() - np.cov(x.T, bias=True)).max()) < 1e-8
+    assert float(np.abs(mean.numpy() - x.mean(axis=0)).max()) < 1e-8
+    other: CovAccumulator = CovAccumulator(7, 'cpu', compute=torch.float64)
+    other.add(torch.from_numpy(x[:200]))
+    rest: CovAccumulator = CovAccumulator(7, 'cpu', compute=torch.float64)
+    rest.add(torch.from_numpy(x[200:]))
+    other.absorb(rest)
+    assert other.n == 500 and float((other.gram - acc.gram).abs().max()) < 1e-8, 'absorb is a sum'
+    return 'batches == np.cov (population), absorb adds'
+
+
+def t_a_smaller_pca_is_the_first_rows_of_a_larger_one() -> str:
+    f: int = 6
+    shape: Tuple[int, int] = (2, 2)
+    width: int = 2 * 2 * f
+    x: torch.Tensor = torch.randn(300, width, generator=torch.Generator().manual_seed(2)).double()
+    acc: CovAccumulator = CovAccumulator(width, 'cpu', compute=torch.float64)
+    acc.add(x)
+    mean: torch.Tensor
+    cov: torch.Tensor
+    mean, cov = covariance(acc.total, acc.gram, float(acc.n))
+    rows: torch.Tensor = principal_rows(cov, 16)[0]
+    small: WinProjector = WinProjector(ProjCfg(f, 8, (shape,), 'pca'))
+    large: WinProjector = WinProjector(ProjCfg(f, 16, (shape,), 'pca'))
+    small.set_basis(shape, rows[:8].float(), mean.float())
+    large.set_basis(shape, rows.float(), mean.float())
+    assert torch.equal(small.kernel_2x2, large.kernel_2x2[:8]) and torch.allclose(small.bias_2x2, large.bias_2x2[:8], atol=1e-6)
+    again: torch.Tensor = principal_rows(cov, 8)[0]
+    assert torch.equal(again, rows[:8]), 'the fit of 8 directions is the first 8 of the fit of 16'
+    assert float((rows @ rows.T - torch.eye(16, dtype=torch.float64)).abs().max()) < 1e-9, 'orthonormal rows'
+    return 'prefix'
+
+
+def t_a_projection_checkpoint_rebuilds_and_the_retriever_refuses_another_embedder_or_level() -> str:
+    src, ref, source = planted(dim=DIM)
+    shapes: Tuple[Tuple[int, int], ...] = ((4, 5), (5, 4))
+    model: WinProjector = WinProjector(ProjCfg(DIM, 12, shapes, 'pca', (1,)))
+    for shape in shapes:
+        model.set_basis(shape, torch.randn(12, shape[0] * shape[1] * DIM), torch.randn(shape[0] * shape[1] * DIM), 1)
     with tempfile.TemporaryDirectory() as d:
-        path: str = save_rerank_checkpoint(os.path.join(d, 'a.pt'), model=small_head('tilegt').eval(), arch='tilegt',
-                                           pooling='cls_avg', encoder='uni2', epoch=1, val={}, run_args={},
-                                           extra={}).as_posix()
+        path: str = save_rerank_checkpoint(os.path.join(d, 'p.pt'), model=model, arch='winproj', pooling='cls', encoder='uni2',
+                                           epoch=0, val={}, run_args={}, extra={'embedder': 'pca512'}).as_posix()
+        back, ckpt = build_rerank_from_checkpoint(path, 'cpu')
+        assert ckpt['arch'] == 'winproj' and ckpt['extra']['embedder'] == 'pca512'
+        assert isinstance(back, WinProjector) and back.cfg == model.cfg, back.cfg
+        grid: torch.Tensor = unit(9, 10, DIM, seed=1)
+        assert torch.equal(model.for_level(1).windows(grid, (4, 5)), back.for_level(1).windows(grid, (4, 5)))
+        loaded: torch.nn.Module = WindowEmbeddings(path, 7, 'pca512').loaded('cpu', 'cls')
+        assert isinstance(loaded, WinProjector)
+        for wrong in ('', 'pca1024', 'pca512all'):
+            try:
+                WindowEmbeddings(path, 7, wrong).loaded('cpu', 'cls')
+                raise AssertionError(f'a file of pca512 was taken for {wrong!r}')
+            except ValueError as e:
+                assert 'holds the embedder' in str(e), e
+        maps = WindowEmbeddings(path, 7, 'pca512').window_maps(source, 1, 1)
+        assert maps, 'the level that was fitted is searched'
         try:
-            bound(RN.RerankerTileGT(RN.RerankerTileGTConfig(encoder=ENC, weights=path, batch=8, reuse=REUSE),
-                                    'cpu')).retrieve(up, QUERY)
-        except ValueError as e:
-            assert 'cls_avg' in str(e)
-            return 'the message names the pooling'
-    raise AssertionError('a checkpoint trained on cls_avg scored cls features')
+            WindowEmbeddings(path, 7, 'pca512').window_maps(source, 1, 2)
+            raise AssertionError('a level that was not fitted was searched')
+        except KeyError:
+            pass
+        trained: WindowEmbeddings = WindowEmbeddings(save_rerank_checkpoint(
+            os.path.join(d, 'e.pt'), model=build_rerank('winembed', dict(in_dim=DIM, dim=24, shapes=shapes)), arch='winembed',
+            pooling='cls', encoder='uni2', epoch=1, val={}, run_args={}, extra={'shapes': [list(s) for s in shapes]}).as_posix(), 7)
+        assert trained.loaded('cpu', 'cls') is not None, 'a trained winembed file has no embedder and the default asks for none'
+    return 'winproj round trip; embedder mismatch and an unfitted level are refused; a trained file still loads'
 
+
+# ── the retriever that loads the network ─────────────────────────────────────
 
 def t_the_embedding_scores_are_dot_products_and_banding_is_exact() -> str:
     src, ref, source = planted(dim=DIM)
@@ -339,7 +433,7 @@ def t_choose_subset_keeps_every_positive_the_nearest_near_windows_and_the_hardes
     neg: np.ndarray = ~(pos | near)
     soft: np.ndarray = np.where(near, 0.3 - 0.01 * np.arange(k), 0.0)                      # the earlier, the nearer
     lab: Labels = Labels(iou=np.zeros(k), pos=pos, near=near, neg=neg, rot_ok=np.ones(k, bool), loc=np.zeros((k, 2)),
-                         loc_mask=neg, hit=pos, soft=soft, covers=pos | near)
+                         loc_mask=neg, hit=pos, soft=soft, covers=pos | near, overlap=np.zeros(k), ignore=np.zeros(k, dtype=bool))
     sel: np.ndarray = choose_subset(lab, 64, 1.0, rng, n_loc=2)
     assert sel.tolist() == sorted(set(sel.tolist())) and len(sel) <= 64
     assert {7, 90} <= set(sel.tolist()), 'every positive'
@@ -467,7 +561,7 @@ class _LevelMap:
 
 def t_a_slides_levels_are_kept_on_the_host_and_found_again_only_when_they_are_the_same() -> str:
     from types import SimpleNamespace                                             # noqa: PLC0415
-    from locascope.training.RerankHead.Visits import MemoryFeatureStore                     # noqa: PLC0415
+    from locascope.training.WinEmbed.Visits import MemoryFeatureStore                     # noqa: PLC0415
     store: MemoryFeatureStore = MemoryFeatureStore()
     regions = [SimpleNamespace(x=0, y=0, w=100, h=50, index=0), SimpleNamespace(x=200, y=0, w=80, h=80, index=1)]
     geo = dict(ds=4.0, level=1, tile_size=256, overlap=True)
@@ -485,7 +579,7 @@ def t_a_slides_levels_are_kept_on_the_host_and_found_again_only_when_they_are_th
 
 def t_a_level_kept_in_fp16_is_scored_in_fp32_within_a_thousandth_and_a_non_finite_one_is_refused() -> str:
     from types import SimpleNamespace                                             # noqa: PLC0415
-    from locascope.training.RerankHead.Visits import MemoryFeatureStore                     # noqa: PLC0415
+    from locascope.training.WinEmbed.Visits import MemoryFeatureStore                     # noqa: PLC0415
     torch.manual_seed(0)
     store: MemoryFeatureStore = MemoryFeatureStore(who='slide')
     regions = [SimpleNamespace(x=0, y=0, w=100, h=50, index=0), SimpleNamespace(x=200, y=0, w=80, h=80, index=1)]
@@ -550,14 +644,14 @@ def t_prefetch_makes_the_items_ahead_in_order_raises_their_error_and_stops_when_
 
 def t_the_trainer_reports_host_memory_and_a_process_that_fails_leaves_at_once() -> str:
     import subprocess                                                              # noqa: PLC0415
-    from locascope.training.RerankHead import train as rh_train                          # noqa: PLC0415
+    from locascope.training.WinEmbed import train as rh_train                          # noqa: PLC0415
     text: str = rh_train.host_memory()
     assert 'host RSS' in text and '/dev/shm' in text, text
     # with several processes (torchrun sets WORLD_SIZE) an error ends the process now, with the traceback and exit 1;
     # alone it is raised as it always was
     code: str = ('import sys, os\n'
                  f'sys.path[:0] = {[p for p in sys.path if p]!r}\n'
-                 'from locascope.training.RerankHead import train as t\n'
+                 'from locascope.training.WinEmbed import train as t\n'
                  'def boom():\n    raise ValueError("planted")\n'
                  't.main = boom\n'
                  'try:\n    t.run()\nexcept ValueError:\n    print("RAISED")\n    sys.exit(0)\n')
@@ -575,45 +669,6 @@ def t_metrics() -> str:
     r = recall_at([1.0, 3.0, 40.0, float('inf')], ks=(1, 5, 100))
     assert r['R@1'] == 0.25 and r['R@5'] == 0.5 and r['R@100'] == 0.75 and r['ceiling'] == 0.75 and r['n'] == 4
     return 'rank, ties, ceiling'
-
-
-def planted_list(n_other: int = 29, seed: int = 20) -> FovData:
-    """A list whose first candidate is the query itself (its tiles equal the
-    window's) and the rest are random windows: a head can learn `cos_ii`."""
-    src, ref, _ = planted(dim=DIM)
-    rng: np.random.Generator = np.random.default_rng(seed)
-    cands: List[Candidate] = [Candidate(0, 'main', 3, 4, 0, 1.0)]
-    while len(cands) < n_other + 1:
-        rot: int = int(rng.choice([0, 90, 180, 270]))
-        qr, qc = (4, 5) if rot in (0, 180) else (5, 4)
-        c: Candidate = Candidate(0, 'main', int(rng.integers(0, 40 - qr + 1)), int(rng.integers(0, 40 - qc + 1)), rot, 0.5)
-        if c.key() not in {x.key() for x in cands}:
-            cands.append(c)
-    ni: NeuralInputs = inputs_of(src, cands)
-    k: int = len(cands)
-    pos: torch.Tensor = torch.zeros(k, dtype=torch.bool)
-    pos[0] = True
-    return FovData(ni=ni, pos=pos, neg=~pos, covers=pos.clone(), rot_ok=torch.ones(k, dtype=torch.bool),
-                   loc=torch.zeros(k, 2), loc_mask=pos.clone(), near=torch.zeros(k, dtype=torch.bool),
-                   near_target=torch.zeros(k), pair=torch.zeros(k, k, N_PAIR), slide='s', level=0, index=0, n_total=k)
-
-
-def t_a_head_learns_the_planted_window() -> str:
-    torch.manual_seed(0)
-    lists: List[FovData] = [planted_list(seed=s) for s in range(4)]
-    weights: Dict[str, float] = dict(topk=0.5, bce=0.1, rot=0.0, loc=0.0)
-    for arch in ('tilegt', 'corrnet'):
-        model: torch.nn.Module = small_head(arch)
-        opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
-        first: float = train_step(arch, model, opt, lists, weights, 1.0, 5, 1.0, 5.0, 1.0)['list']
-        for _ in range(60):
-            last: float = train_step(arch, model, opt, lists, weights, 1.0, 5, 1.0, 5.0, 1.0)['list']
-        assert last < 0.5 * first, (arch, first, last)
-        with torch.no_grad():
-            d: FovData = lists[0]
-            logit: torch.Tensor = forward_list(arch, model.eval(), d.ni, d.pair)['logit']
-        assert int(logit.argmax()) == 0, (arch, 'the planted window is not on top')
-    return 'tilegt and corrnet: listwise loss falls by half, the planted window ranks first'
 
 
 def t_the_embedding_loss_learns_the_planted_block() -> str:
@@ -637,10 +692,12 @@ def t_the_embedding_loss_learns_the_planted_block() -> str:
     cfg: LabelConfig = LabelConfig()
     model = build_rerank('winembed', dict(in_dim=f_dim, dim=24, shapes=((4, 5), (5, 4))))
     opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
-    first: float = float(embed_loss(model, visit, [fov], cfg, 0.1))
+    visit.fovs = [fov]
+    prep: VisitPrep = prepare_visit(visit, cfg)
+    first: float = float(embed_loss(model, prep, [0], 0.1)[0])
     for _ in range(80):
         opt.zero_grad()
-        loss: torch.Tensor = embed_loss(model, visit, [fov], cfg, 0.1)
+        loss: torch.Tensor = embed_loss(model, prep, [0], 0.1)[0]
         loss.backward()
         opt.step()
     assert float(loss) < 0.5 * first, (first, float(loss))
@@ -650,6 +707,152 @@ def t_the_embedding_loss_learns_the_planted_block() -> str:
     row, col = divmod(top, int(w.shape[1]))
     assert (row, col) == (3, 4), (row, col)                         # the answer itself, not a window near it
     return f'loss {first:.2f} -> {float(loss):.3f}; the best window of the pool is the planted block'
+
+
+def t_a_step_of_several_fovs_is_the_list_loss_of_each() -> str:
+    torch.manual_seed(3)
+    f_dim, tile_l0, temperature = DIM, 400.0, 0.1
+    shapes_of_grids: Dict[Tuple[int, str], Tuple[int, int]] = {(0, 'main'): (12, 13), (0, 'offset'): (11, 12), (1, 'main'): (4, 9)}
+    grids: Dict[Tuple[int, str], torch.Tensor] = {k: unit(r, c, f_dim, seed=90 + i) for i, (k, (r, c)) in enumerate(shapes_of_grids.items())}
+    origin: Dict[Tuple[int, str], Tuple[torch.Tensor, torch.Tensor]] = {}
+    for k, (r, c) in shapes_of_grids.items():
+        shift: float = tile_l0 / 2 if k[1] == 'offset' else 0.0
+        origin[k] = (torch.arange(c, dtype=torch.float64) * tile_l0 + shift, torch.arange(r, dtype=torch.float64) * tile_l0 + shift)
+    visit: EmbedVisit = EmbedVisit(grids=grids, origin=origin, tile_l0=tile_l0, fovs=[])
+    cfg: LabelConfig = LabelConfig()
+    fovs: List[EmbedFov] = []
+    for i, (rot, row, col) in enumerate(((0, 3, 4), (90, 2, 5), (180, 40, 50))):            # the last one's answer is outside every grid: no positive
+        shape_rot: Tuple[int, int] = (4, 5) if rot in (0, 180) else (5, 4)
+        queries: Dict[int, torch.Tensor] = {r: unit(*((4, 5) if r in (0, 180) else (5, 4)), f_dim, seed=100 + 4 * i + j) for j, r in enumerate((0, 90, 180, 270))}
+        centre: Tuple[float, float] = (float(col * tile_l0 + shape_rot[1] * tile_l0 / 2), float(row * tile_l0 + shape_rot[0] * tile_l0 / 2))
+        box: np.ndarray = np.array([centre[0] - 900, centre[1] - 600, centre[0] + 900, centre[1] + 600])
+        where: Boxes = Boxes(truth=box, fov=box, rotation=rot, centre=centre, answers=(((0, 'main', row, col, rot), (int(box[0]), int(box[1]))),))
+        fovs.append(EmbedFov(queries=queries, where=where, slide='s', level=0, index=i))
+    visit.fovs = fovs
+    model = build_rerank('winembed', dict(in_dim=f_dim, dim=24, shapes=((4, 5), (5, 4))))
+    # the reference: each FoV alone, from the parts that are tested on their own
+    losses: List[torch.Tensor] = []
+    for fov in fovs:
+        logits: List[torch.Tensor] = []
+        pos: List[torch.Tensor] = []
+        near: List[torch.Tensor] = []
+        target: List[torch.Tensor] = []
+        for rot in (0, 90, 180, 270):
+            q: torch.Tensor = fov.queries[rot]
+            a, b = int(q.shape[0]), int(q.shape[1])
+            e_q: torch.Tensor = model.query(q)
+            for k, g in grids.items():
+                if g.shape[0] < a or g.shape[1] < b:
+                    continue
+                w_emb: torch.Tensor = model.windows(g, (a, b))
+                xs, ys = origin[k]
+                p, n, t = window_labels(xs[:w_emb.shape[1]], ys[:w_emb.shape[0]], b * tile_l0, a * tile_l0, k, rot, fov.where, tile_l0, cfg)
+                logits.append((w_emb @ e_q).reshape(-1))
+                pos.append(p.reshape(-1))
+                near.append(n.reshape(-1))
+                target.append(t.reshape(-1).float())
+        every: torch.Tensor = torch.ones(sum(len(x) for x in logits), dtype=torch.bool)
+        losses.append(pool_softmax_loss(torch.cat(logits), torch.cat(pos), every, temperature, torch.cat(near), torch.cat(target)))
+    want: torch.Tensor = torch.stack(losses).mean()
+    prep: VisitPrep = prepare_visit(visit, cfg)
+    assert prep.label_shape == [(4, 5), (5, 4), (4, 5)]
+    got: torch.Tensor = embed_loss(model, prep, [0, 1, 2], temperature)[0]
+    assert abs(float(got) - float(want)) < 1e-5, (float(got), float(want))
+    g_got: List[torch.Tensor] = list(torch.autograd.grad(got, list(model.parameters()), allow_unused=True))
+    g_want: List[torch.Tensor] = list(torch.autograd.grad(want, list(model.parameters()), allow_unused=True))
+    for a_, b_ in zip(g_got, g_want):
+        assert (a_ is None) == (b_ is None)
+        if a_ is not None:
+            assert float((a_ - b_).abs().max()) < 1e-5
+    # the FoV with no positive is 0 with a zero gradient, alone
+    alone: torch.Tensor = embed_loss(model, prep, [2], temperature)[0]
+    assert float(alone) == 0.0 and float(losses[2]) == 0.0
+    grads: List[Optional[torch.Tensor]] = list(torch.autograd.grad(alone, list(model.parameters()), allow_unused=True))
+    assert all(g is None or float(g.abs().max()) == 0.0 for g in grads)
+    stack: torch.Tensor = torch.stack([fovs[0].queries[0], fovs[1].queries[0]])
+    for i in range(2):
+        assert float((model.queries(stack)[i] - model.query(stack[i])).abs().max()) < 1e-6
+    return 'a step of 3 FoVs (2 shapes, 3 grids, one with no positive) == the mean of the list losses, gradients to 1e-5; queries(stack)[i] == query(tile i)'
+
+
+def t_grads_finite_reads_the_loss_and_every_gradient_at_once() -> str:
+    lin: torch.nn.Linear = torch.nn.Linear(3, 2)
+    loss: torch.Tensor = lin(torch.ones(1, 3)).sum()
+    loss.backward()
+    assert grads_finite(lin, loss)
+    lin.weight.grad[0, 0] = float('nan')
+    assert not grads_finite(lin, loss)
+    lin.weight.grad[0, 0] = 0.0
+    assert not grads_finite(lin, torch.tensor(float('inf')))
+    assert abs(scaled_lr(1e-4, 'sqrt', 16, 8) - 4e-4) < 1e-12 and abs(scaled_lr(1e-4, 'sqrt', 16, 16) - 4e-4 * 2 ** 0.5) < 1e-12
+    assert scaled_lr(1e-4, 'none', 16, 16) == 1e-4 and abs(scaled_lr(1e-4, 'linear', 2, 8) - 2e-4) < 1e-12
+    return 'finite -> True; a NaN gradient or an inf loss -> False; the learning rate rule'
+
+
+def t_a_saved_state_restores_the_heads_and_a_changed_setting_is_a_fine_tune() -> str:
+    import tempfile                                                                                  # noqa: PLC0415
+    args: SimpleNamespace = SimpleNamespace(world=1, embed_lr=1e-3, lr_scale='none', fovs_per_step=8, weight_decay=0.01, epochs=4, embed_dim=16)
+    cpu: torch.device = torch.device('cpu')
+
+    def build(dim: int, epochs: int = 4, lr: float = 1e-3) -> HeadRun:
+        a: SimpleNamespace = SimpleNamespace(**{**vars(args), 'embed_dim': dim, 'epochs': epochs, 'embed_lr': lr})
+        run: HeadRun = HeadRun(arch='winembed')
+        ensure_model(run, a, 6, 20, ((4, 5), (5, 4)), cpu)           # type: ignore[arg-type]
+        return run
+
+    run: HeadRun = build(16)
+    assert run.model is not None and run.opt is not None and run.sched is not None
+    loss: torch.Tensor = sum((p ** 2).sum() for p in run.model.parameters())                         # type: ignore[assignment]
+    loss.backward()
+    run.opt.step()
+    run.sched.step()
+    rng: np.random.Generator = np.random.default_rng(5)
+    rng.random(3)
+    saved_args: Dict[str, Any] = {'epochs': 4, 'embed_lr': 1e-3, 'seed': 42, 'rank': 0, 'device': 'cpu'}
+    with tempfile.TemporaryDirectory() as tmp:
+        path: str = os.path.join(tmp, 'state', 'x--resume.pt')
+        Resume.save(path, HeadsState(epoch_done=1, rng=[Resume.rng_state(rng, cpu)], world=1, code='winembed', args=saved_args, wandb_id=None, how='fresh',
+                                     heads={'winembed': dict(spec=run.spec, model=run.model.state_dict(), optimizer=run.opt.state_dict(),
+                                                             scheduler=run.sched.state_dict(), best=0.3, best_epoch=1)}))
+        assert not os.path.exists(path + '.tmp')
+        state: HeadsState = Resume.load(path, HeadsState)
+    assert Resume.state_file('/o/weights/n.pt') == '/o/state/n.pt'
+    # the same run: a pure resume, everything back
+    again: HeadRun = build(16)
+    assert again.model is not None and again.opt is not None and again.sched is not None
+    report: Resume.ResumeReport = Resume.compare_run(state, 1, 'winembed', {**saved_args, 'rank': 3, 'device': 'cuda:3'},
+                                                     {'winembed': state.heads['winembed']['model']}, {'winembed': again.model.state_dict()})
+    assert report.kind == 'resume' and not report.warnings and report.keep_rng
+    again.model.load_state_dict(state.heads['winembed']['model'])
+    assert Resume.restore_optimizer(again.opt, again.sched, state.heads['winembed']['optimizer'], state.heads['winembed']['scheduler']) is None
+    for p, q in zip(run.model.parameters(), again.model.parameters()):
+        assert torch.equal(p, q) and torch.equal(run.opt.state[p]['exp_avg'], again.opt.state[q]['exp_avg'])
+    assert again.sched.last_epoch == run.sched.last_epoch == 1 and abs(again.opt.param_groups[0]['lr'] - run.opt.param_groups[0]['lr']) < 1e-12
+    rng2: np.random.Generator = np.random.default_rng(99)
+    Resume.restore_rng(rng2, state.rng[0], cpu)
+    assert np.array_equal(rng2.random(4), rng.random(4)) and state.heads['winembed']['best'] == 0.3 and state.how == 'fresh'
+    # other settings: warnings with old -> new, the NEW learning rate and length, the saved moments and position
+    other: HeadRun = build(16, epochs=8, lr=2e-3)
+    assert other.model is not None and other.opt is not None and other.sched is not None
+    report = Resume.compare_run(state, 2, 'winembed', {**saved_args, 'epochs': 8, 'embed_lr': 2e-3}, {'winembed': state.heads['winembed']['model']},
+                                {'winembed': other.model.state_dict()})
+    text: str = '\n'.join(report.lines('p', 1, 8))
+    assert report.kind == 'fine-tune' and not report.keep_rng and 'FINE-TUNE' in text
+    assert 'embed_lr: 0.001 -> 0.002' in text and 'epochs: 4 -> 8' in text and 'world (processes): 1 -> 2' in text, text
+    assert Resume.restore_optimizer(other.opt, other.sched, state.heads['winembed']['optimizer'], state.heads['winembed']['scheduler']) is None
+    assert other.sched.last_epoch == 1 and other.sched.T_max == 8 and other.opt.param_groups[0]['lr'] <= 2e-3 + 1e-12 and other.opt.param_groups[0]['weight_decay'] == 0.01
+    assert abs(other.opt.param_groups[0]['lr'] - 2e-3 * (1 + math.cos(math.pi * 1 / 8)) / 2) < 1e-9, other.opt.param_groups[0]['lr']
+    p0: torch.nn.Parameter = next(other.model.parameters())
+    assert torch.equal(other.opt.state[p0]['exp_avg'], state.heads['winembed']['optimizer']['state'][0]['exp_avg'])
+    # another architecture is the only refusal
+    wide: HeadRun = build(24)
+    assert wide.model is not None
+    try:
+        Resume.compare_run(state, 1, 'winembed', saved_args, {'winembed': state.heads['winembed']['model']}, {'winembed': wide.model.state_dict()})
+        raise AssertionError('another architecture was accepted')
+    except ValueError as exc:
+        assert 'architecture' in str(exc) and '->' in str(exc), str(exc)
+    return 'a pure resume restores parameters, moments, schedule, rng; changed settings are warnings (old -> new) with the new lr/length; another architecture is refused'
 
 
 def t_the_embedding_pool_labels_are_the_list_labels_by_broadcasting() -> str:
@@ -678,13 +881,11 @@ def t_the_embedding_pool_labels_are_the_list_labels_by_broadcasting() -> str:
 
 def t_the_retrievers_name_the_extra_their_features_are_in_and_only_the_trainers_store_is_theirs_alone() -> str:
     from locascope.core.stage2_retrieval.Retriever import Retriever                         # noqa: PLC0415
-    from locascope.core.stage2_retrieval.RetrieverCoae import RetrieverCoae                 # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRot   # noqa: PLC0415
-    from locascope.training.RerankHead.Visits import MemoryFeatureStore                     # noqa: PLC0415
+    from locascope.training.WinEmbed.Visits import MemoryFeatureStore                     # noqa: PLC0415
     assert MemoryFeatureStore.single_retriever is True
     assert Retriever.FEATURES == 'level_features' and RetrieverSlidingWinSimRot.FEATURES == 'level_features'
-    assert RetrieverCoae.FEATURES == 'tile_features'
-    return 'level_features / tile_features (CoAE)'
+    return 'level_features'
 
 
 def t_the_trainers_first_phase_is_the_arm_grammars_sliding_window() -> str:
@@ -692,21 +893,21 @@ def t_the_trainers_first_phase_is_the_arm_grammars_sliding_window() -> str:
     from locascope.core.stage2_retrieval import retriever_class                             # noqa: PLC0415
     from locascope.core.stage2_retrieval.ArmSpec import phase_configs                       # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig   # noqa: PLC0415
-    from locascope.training.RerankHead.train import retriever_arm                           # noqa: PLC0415
+    from locascope.training.WinEmbed.train import retriever_arm                           # noqa: PLC0415
     made: Any = phase_configs(retriever_arm('gigapath', 'cls_avg'), raw_topk=1000, min_sep_tiles=1.0)[0]
     by_hand: RetrieverSlidingWinSimRotConfig = RetrieverSlidingWinSimRotConfig(
         encoder=encoder_config('gigapath', pooling='cls_avg').with_model(dtype='fp16'),
         tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean')
     assert made == by_hand and made.identity_id() == by_hand.identity_id(), 'the grammar makes the config the trainer wrote by hand'
     coae: Any = phase_configs(retriever_arm('GigaCoAE+RN3', 'latent'), raw_topk=1000, min_sep_tiles=1.0)[0]
-    assert type(coae).__name__ == 'RetrieverCoaeConfig' and coae.feature == 'latent'
-    assert retriever_class(coae).FEATURES == 'tile_features', 'the trainer reads the CoAE features through the retriever\'s own name'
-    return 'gigapath cls_avg: the same config and id; GigaCoAE+RN3 latent: RetrieverCoae'
+    assert type(coae).__name__ == 'RetrieverSlidingWinSimRotConfig' and coae.encoder.pooling == 'latent'
+    assert retriever_class(coae).FEATURES == 'level_features', 'a CoAE encoder offers its tile features like any encoder'
+    return 'gigapath cls_avg: the same config and id; GigaCoAE+RN3 latent: the same retriever, a CoAE encoder'
 
 
 def t_real_photo_figures_are_observed_and_never_select() -> str:
-    from locascope.training.RerankHead import train as T                                    # noqa: PLC0415
-    from locascope.training.RerankHead.RealPhotos import OBSERVE                            # noqa: PLC0415
+    from locascope.training.WinEmbed import train as T                                    # noqa: PLC0415
+    from locascope.training.WinEmbed.RealPhotos import OBSERVE                            # noqa: PLC0415
 
     def fig(r30: float) -> Dict[str, float]:
         return {'R@1': r30 / 2, 'R@30': r30, 'ceiling': 1.0, 'n': 10}
@@ -732,7 +933,10 @@ def t_real_photo_figures_are_observed_and_never_select() -> str:
     assert f'{OBSERVE}/missed/winembed/R@30' in both
     val_of: Callable[[Dict[str, float]], Dict[str, float]] = lambda m: {k: v for k, v in m.items() if k.startswith('val/')}                 # noqa: E731
     assert val_of(both) == val_of(both2) == alone and alone, 'the validation keys and values do not move with the real figures'
-    assert T.parse_args([]).real_val == ''
+    from locascope.training.WinEmbed.real_val.make_list import real_val_of                # noqa: PLC0415
+    default_encoder: str = T.parse_args([]).encoder
+    assert T.parse_args([]).real_val == real_val_of(default_encoder), 'auto: the list of the encoder\'s FM'
+    assert T.parse_args(['--real-val', '']).real_val == '', "'' is off"
     try:
         T.parse_args(['--real-val', 'nosuch'])
     except SystemExit:
@@ -743,7 +947,7 @@ def t_real_photo_figures_are_observed_and_never_select() -> str:
 
 
 def t_a_real_photos_place_and_turn_come_from_its_homography() -> str:
-    from locascope.training.RerankHead.RealPhotos import RealPhoto, placed, upright         # noqa: PLC0415
+    from locascope.training.WinEmbed.RealPhotos import RealPhoto, placed, upright         # noqa: PLC0415
     h_img, w_img = 1024, 1440
     idx: np.ndarray = np.stack(np.meshgrid(np.arange(w_img), np.arange(h_img)), axis=-1).astype(np.float64)   # idx[v, u] = (u, v)
     scale: float = 0.9

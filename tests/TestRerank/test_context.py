@@ -60,8 +60,8 @@ import torch.nn.functional as F                                  # noqa: E402
 from locascope.cli.bench.BenchCommon import stored_candidates                        # noqa: E402
 from locascope.core.stage2_retrieval.Context import (GridSource, LevelFeatures, MemorySource,   # noqa: E402
                                       OnDemandTiles, QueryFeatures, SlideLevels, WindowBatch,
-                                      box_area, gather_windows, iou_matrix, nearest_window,
-                                      separated, window_boxes)
+                                      box_area, encode_queries, encode_query, gather_windows, iou_matrix, nearest_window,
+                                      separated, top_candidates, window_boxes)
 from locascope.core.stage2_retrieval.Retriever import (BridgeError, EncoderPool, Extra, RetrievalOutput,   # noqa: E402
                                         Retriever, Uses, check_encoder, take, trunk_id)
 from locascope.core.stage2_retrieval.StageInterface import (Candidate, CandidateSet,  # noqa: E402
@@ -104,6 +104,11 @@ class _Grid:
     def tile_origin_l0(self, lattice: str, row: int, col: int) -> Tuple[int, int]:
         x, y = self.tile_origin(lattice, row, col)
         return self.origin[0] + int(round(x * self.ds)), self.origin[1] + int(round(y * self.ds))
+
+    def lattice_origins_l0(self, lattice: str) -> Tuple[np.ndarray, np.ndarray]:
+        xs: np.ndarray = np.array([self.tile_origin_l0(lattice, 0, c)[0] for c in range(64)], dtype=np.int64)
+        ys: np.ndarray = np.array([self.tile_origin_l0(lattice, r, 0)[1] for r in range(64)], dtype=np.int64)
+        return xs, ys
 
 
 def cset(cands: List[Candidate], ds: float = 2.0, n_regions: int = 2) -> CandidateSet:
@@ -281,6 +286,36 @@ class _Encoder:
         return torch.zeros(len(images), 5, 3)
 
 
+class _PixelEncoder:
+    '''A function of the pixels of a tile (its mean colour), for a list of tiles or a uint8 batch alike.'''
+    device: torch.device = torch.device('cpu')
+
+    def __call__(self, images: Any) -> torch.Tensor:
+        batch: torch.Tensor = images if isinstance(images, torch.Tensor) else torch.from_numpy(np.stack(list(images)))
+        return batch.float().mean(dim=(1, 2))
+
+
+def t_queries_encoded_together_are_the_queries_encoded_one_by_one() -> str:
+    rng: np.random.Generator = np.random.default_rng(3)
+    imgs: List[np.ndarray] = [rng.integers(0, 256, size=(h, w, 3), dtype=np.uint8) for h, w in ((600, 520), (530, 780))]
+    enc: _PixelEncoder = _PixelEncoder()
+    together: List[QueryFeatures] = encode_queries(imgs, enc, 256, True)
+    for img, got in zip(imgs, together):
+        want: QueryFeatures = encode_query(img, enc, 256, True)
+        for rot in (0, 90, 180, 270):
+            assert len(got.containers[rot].grid) == len(want.containers[rot].grid), rot
+            assert torch.equal(got.features[rot].features, want.features[rot].features), rot
+            assert np.array_equal(got.containers[rot].img, want.containers[rot].img), rot
+            assert torch.equal(got.features[rot].main_feature_grid(), want.features[rot].main_feature_grid()), rot
+            assert np.array_equal(got.containers[rot][3], want.containers[rot][3]), 'a tile read from the lazy container is the cut tile'
+    try:
+        encode_queries([np.zeros((100, 300, 3), dtype=np.uint8)], enc, 256, True)
+        raise AssertionError('a query with no whole tile was accepted')
+    except ValueError:
+        pass
+    return '2 queries x 4 turns: tiles, features, grids equal to encode_query; a too small query refused'
+
+
 def t_a_tile_asked_for_twice_is_encoded_once() -> str:
     reader, enc = _Reader(), _Encoder()
     tiles: OnDemandTiles = OnDemandTiles(reader, enc, level=1, ds=2.0, tile_size=TILE, capacity=100)
@@ -394,6 +429,54 @@ def t_separated_is_per_rotation() -> str:
     assert separated(origin, rotation, 256.0, 2) == [0, 2]
     assert separated(np.zeros((0, 2)), np.zeros(0, dtype=np.int64), 256.0, 5) == []
     return 'the same spot at another rotation is another hypothesis'
+
+
+def _scan_top(maps: Dict[Tuple[int, int, str], torch.Tensor], shifts: Dict[Tuple[int, int, str], np.ndarray],
+              frame: CandidateSet, k: int, min_sep: float) -> List[Tuple[Any, ...]]:
+    """The old pass, one object per raw window and a scan of the kept list: top k of each map, stable sort by score, nearer than
+    `min_sep` at one rotation drops."""
+    raw: List[Candidate] = []
+    for (rot, region, lattice), m in maps.items():
+        vals, idxs = torch.topk(m.reshape(-1), min(max(k, 1), m.numel()))
+        for v, i in zip(vals.tolist(), idxs.tolist()):
+            r, c = divmod(i, m.shape[1])
+            d: np.ndarray = shifts[(rot, region, lattice)][r, c]
+            raw.append(ShiftedCandidate(region, lattice, r, c, rot, v, shift=(int(d[0]), int(d[1]))))
+    raw.sort(key=lambda c: -c.score)
+    kept: List[Candidate] = []
+    for c in raw:
+        if min_sep > 0 and any(o.rotation == c.rotation and math.hypot(*(np.subtract(frame.origin_l0(o), frame.origin_l0(c)))) < min_sep
+                               for o in kept):
+            continue
+        kept.append(c)
+        if len(kept) == k:
+            break
+    return [(c.key(), c.score, c.shift) for c in kept]
+
+
+def t_top_candidates_array_version_lists_what_the_scan_listed() -> str:
+    rng: np.random.Generator = np.random.default_rng(5)
+    frame: CandidateSet = cset([])
+    n_cases: int = 0
+    for trial in range(6):
+        maps: Dict[Tuple[int, int, str], torch.Tensor] = {}
+        shifts: Dict[Tuple[int, int, str], np.ndarray] = {}
+        for rot in (0, 90, 180, 270):
+            for region in (0, 1):
+                for lattice, (nr, nc) in (('main', (9 + region, 11)), ('offset', (8 + region, 10))):
+                    maps[(rot, region, lattice)] = torch.from_numpy(rng.integers(0, 40, size=(nr, nc)) / 8.0).float()
+                    shifts[(rot, region, lattice)] = rng.integers(-60, 60, size=(nr, nc, 2))
+        for k, min_sep_tiles in ((5, 1.0), (30, 2.0), (500, 1.0), (40, 0.0), (7, 0.5)):
+            got: CandidateSet = top_candidates(
+                maps, frame, k, min_sep_tiles,
+                lambda region, lattice, row, col, rot, score: ShiftedCandidate(
+                    region, lattice, row, col, rot, score,
+                    shift=(int(shifts[(rot, region, lattice)][row, col][0]), int(shifts[(rot, region, lattice)][row, col][1]))),
+                shifts=shifts)
+            want: List[Tuple[Any, ...]] = _scan_top(maps, shifts, frame, k, min_sep_tiles * TILE * frame.ds)
+            assert [(c.key(), c.score, c.shift) for c in got.candidates] == want, (trial, k, min_sep_tiles)
+            n_cases += 1
+    return f'{n_cases} cases: ties, shifts, k reached and not'
 
 
 # ── Retriever.py: the interface ───────────────────────────────────────────────
@@ -638,8 +721,9 @@ def t_a_grid_source_reads_what_a_memory_source_holding_the_same_tensors_reads() 
 
 def t_the_sliding_window_scores_every_window_by_its_tile_cosines_and_lists_the_best() -> str:
     from locascope.core.backbones.TileEncoder import encoder_config                   # noqa: PLC0415
-    from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (GEOMEAN_FLOOR,   # noqa: PLC0415
-                                                            RetrieverSlidingWinSimRotConfig, list_windows)
+    from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import GEOMEAN_FLOOR   # noqa: PLC0415
+    from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (                 # noqa: PLC0415
+        RetrieverSlidingWinSimRotConfig, list_windows)
     mem, ref = make_source(dim=16)
     tensors: List[Tuple[torch.Tensor, torch.Tensor]] = [(ref[(r, 'main')], ref[(r, 'offset')]) for r in range(2)]
     qmaps: Dict[int, Any] = {rot: SimpleNamespace(main_feature_grid=lambda rot=rot: mem.queries[(rot, 'main')])
@@ -677,6 +761,74 @@ def t_the_sliding_window_scores_every_window_by_its_tile_cosines_and_lists_the_b
                         pa, pb = cset([]).origin_l0(listed[a]), cset([]).origin_l0(listed[b])
                         assert math.hypot(pa[0] - pb[0], pa[1] - pb[1]) >= sep, 'kept apart at one rotation'
     return f'{checked} window scores against the loops; lists best first, separated per rotation'
+
+
+def t_window_tiles_one_stack_gives_what_the_loop_over_the_units_gave() -> str:
+    from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (                 # noqa: PLC0415
+        grid_offsets, move_max, window_tiles)
+    gen: torch.Generator = torch.Generator().manual_seed(7)
+    checked: int = 0
+    for rows, cols, move, dtype in ((2, 3, 0, torch.float32), (3, 3, 1, torch.float32), (1, 4, 2, torch.float16)):
+        h: int = 11 + 2 * move
+        w: int = 13 + 2 * move
+        maps: torch.Tensor = torch.randn(rows * cols, h, w, generator=gen).to(dtype)
+        offsets: np.ndarray = grid_offsets(rows, cols)
+        ho: int = h - 2 * move - (rows - 1)
+        wo: int = w - 2 * move - (cols - 1)
+        moved: torch.Tensor = move_max(maps, move)
+        old: torch.Tensor = maps.new_empty(ho, wo, rows, cols)               # the loop this replaced
+        for r in range(rows):
+            for c in range(cols):
+                y, x = int(offsets[r, c, 0]), int(offsets[r, c, 1])
+                old[:, :, r, c] = moved[r * cols + c, move + y:move + y + ho, move + x:move + x + wo]
+        new: torch.Tensor = window_tiles(maps, offsets, move, (ho, wo))
+        assert new.dtype == old.dtype and new.shape == old.shape and new.is_contiguous()
+        assert torch.equal(new, old), (rows, cols, move)
+        checked += 1
+    return f'{checked} shapes (move 0..2, fp32 and fp16): bit-identical to the loop'
+
+
+def t_map_bytes_is_the_sum_of_every_tensor_and_array_the_map_keeps() -> str:
+    from locascope.core.stage2_retrieval.StageInterface import map_bytes      # noqa: PLC0415
+    a: torch.Tensor = torch.zeros(3, 4, 5, dtype=torch.float16)                # 60 x 2
+    b: torch.Tensor = torch.zeros(7, dtype=torch.float32)                      # 7 x 4
+    c: np.ndarray = np.zeros((2, 6), dtype=np.float64)                         # 12 x 8
+    d: torch.Tensor = torch.zeros(5, dtype=torch.int64)                        # 5 x 8
+    held: Dict[str, Any] = {'main': [a, (b, c)], 'meta': {'offset': d, 'name': 'x', 'n': 3}, 'none': None}
+    by_hand: int = 60 * 2 + 7 * 4 + 12 * 8 + 5 * 8
+    assert map_bytes(held) == by_hand, (map_bytes(held), by_hand)
+    assert map_bytes([]) == 0 and map_bytes({}) == 0 and map_bytes(None) == 0
+    return f'{by_hand} bytes over tensors, an array, lists, tuples and dicts'
+
+
+class _Mapper(Retriever):
+    """A first-phase retriever that builds one map tensor on its first query, as a level map is built on first use."""
+    UPSTREAM = (_Est,)
+
+    def __init__(self) -> None:
+        super().__init__(SimpleNamespace(raw_topk=5), 'cpu')
+        self.kept: List[torch.Tensor] = []
+
+    def map_tensors(self) -> List[Any]:
+        return list(self.kept)
+
+    def run(self, upstream: Any, query: Any) -> RetrievalOutput:
+        if not self.kept:
+            self.kept.append(torch.zeros(4, 8, 8, dtype=torch.float16))
+        return RetrievalOutput(candidates=cset([]))
+
+
+def t_a_retriever_reports_the_bytes_of_the_map_it_just_built() -> str:
+    r: _Mapper = _Mapper()
+    r.build(_Slide(), None)
+    assert r.last_map_bytes == 0 and r.last_map_seconds == 0.0
+    r.retrieve(_Est(), None)
+    assert r.last_map_bytes == 4 * 8 * 8 * 2 > 0, r.last_map_bytes
+    assert r.held_map_bytes() == r.last_map_bytes
+    r.retrieve(_Est(), None)
+    assert r.last_map_bytes == 0, 'the map was there: nothing built'
+    assert r.held_map_bytes() == 4 * 8 * 8 * 2, 'and still held'
+    return 'built 512 bytes, then 0 built and 512 held'
 
 
 _TESTS = [t for n, t in sorted(globals().items(), key=lambda kv: kv[0])

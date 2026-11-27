@@ -444,7 +444,7 @@ $$
 | Loss | 定義 | 用於 |
 |---|---|---|
 | Multi-positive listwise | $\mathcal{L}=-\log\dfrac{\sum_{c\in\mathcal{P}}e^{s_c}}{\sum_{c\in\mathcal{P}\cup\mathcal{N}}e^{s_c}}$ | Arch 1、Arch 2 |
-| 近鄰軟目標（`--w-geo` 大於 0；`--soft-target`；`--sigma` 1 tile） | 開啟時，ignore 方框內、正確旋轉、不是 positive 的窗不再被排除，而是 near 窗，進入 softmax 的分母，答案的目標為 1。`gaussian`（`--near-alpha` 0.3）：近鄰窗的目標 $t_c=w\cdot\alpha e^{-d_c^2/2\sigma^2}$（$d_c$：窗中心到答案中心的距離，單位 tile），不是機率分佈，$\mathcal{L}=\big(\mathcal{L}_{\text{list}}-\sum_c t_c\log p_c\big)/\big(1+\sum_c t_c\big)$（RerankHead 的 WinEmbed 用的形式）。`exponential`：目標是機率分佈 $\propto e^{-d/\sigma}$（沒有平方），在正確旋轉、在 softmax 裡的窗上正規化，$\mathcal{L}=\mathcal{L}_{\text{list}}+w\,\mathrm{CE}(\text{target},\mathrm{softmax})$。錯旋轉的窗不拿軟目標 | Arch 1、Arch 2 |
+| 近鄰軟目標（`--w-geo` 大於 0；`--soft-target`；`--sigma` 1 tile） | 開啟時，ignore 方框內、正確旋轉、不是 positive 的窗不再被排除，而是 near 窗，進入 softmax 的分母，答案的目標為 1。`gaussian`（`--near-alpha` 0.3）：近鄰窗的目標 $t_c=w\cdot\alpha e^{-d_c^2/2\sigma^2}$（$d_c$：窗中心到答案中心的距離，單位 tile），不是機率分佈，$\mathcal{L}=\big(\mathcal{L}_{\text{list}}-\sum_c t_c\log p_c\big)/\big(1+\sum_c t_c\big)$（WinEmbed 訓練用的形式）。`exponential`：目標是機率分佈 $\propto e^{-d/\sigma}$（沒有平方），在正確旋轉、在 softmax 裡的窗上正規化，$\mathcal{L}=\mathcal{L}_{\text{list}}+w\,\mathrm{CE}(\text{target},\mathrm{softmax})$。錯旋轉的窗不拿軟目標 | Arch 1、Arch 2 |
 | Correspondence | positive pair 上 $-\overline{\log A_{F\to W}[i,i]}$（雙向） | Arch 2 |
 | Cycle consistency | $-\overline{\log\,(A_{F\to W}A_{W\to F})[i,i]}$ | Arch 2 |
 
