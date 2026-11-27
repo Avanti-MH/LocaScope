@@ -71,3 +71,23 @@ export WANDB_DIR="${WANDB_DIR:-${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$PWD")}}"
 # root: jobs are submitted from the checkout) on sys.path; the tests are still started by path
 # (`python tests/test_x.py`), which puts only the test's own directory there, so the repo root stays here.
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
+
+
+# One log per job: merge_pieces (ranks, shards) and the array-task EXIT trap that appends a task's log to the main log. See _logs.sh.
+source "$(dirname "${BASH_SOURCE[0]}")/_logs.sh"
+# ---------------------------------------------------------------------------
+# PRETEST: the tests a job needs, run INSIDE the job before its work (user, 2026-11-24)
+# ---------------------------------------------------------------------------
+# `PRETEST="config,rerank" sbatch deploy/slurm/RealTest.sh` runs `tests/suites.py --tests "$PRETEST"` first, in this job, under this job's
+# name and log; a failure ends the job (exit 1) before any work. One job instead of a TestSuite job + a dependency: no extra job slot, no
+# GPU idling between them, no waiting. Array jobs: every task runs it (keep PRETEST to quick suites, minutes). TestSuite.sh itself
+# ignores it (it runs TESTS).
+if [ -n "${PRETEST:-}" ] && [ "${SLURM_JOB_NAME:-}" != "TestSuite" ]; then
+  echo "======== pretest: $PRETEST (job ${SLURM_JOB_ID:-?} ${SLURM_JOB_NAME:-?}${SLURM_ARRAY_TASK_ID:+ task $SLURM_ARRAY_TASK_ID}) ========"
+  _repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"          # the checkout this _env.sh belongs to, whatever the job cd-ed into
+  if ! (cd "$_repo" && python -u tests/suites.py --tests "$PRETEST"); then
+    echo "======== pretest FAILED: the job's work is not run ========"
+    exit 1
+  fi
+  echo "======== pretest ALL PASS: the job's work starts ========"
+fi

@@ -1,4 +1,4 @@
-.PHONY: help merge-logs clean clean-results clean-logs clean-pycache clean-job clean-smoke list-jobs list-smoke lint wandb-plan wandb-prune
+.PHONY: help merge-logs clean clean-results clean-logs clean-pycache clean-job clean-smoke clean-test list-jobs list-smoke list-test lint wandb-plan wandb-prune
 
 # =============================================================================
 #  HOW TO USE THIS MAKEFILE
@@ -8,7 +8,9 @@
 #   make list-jobs        every job name on disk (log side + result side)
 #   make list-smoke       the Smoke* leftovers clean-smoke would remove, with sizes (a dry run)
 #   make clean-smoke      remove every Smoke* log, result and cache (see SMOKE below)
-#   make merge-logs JOB=X merge the per-task logs log/X_<n> of an array job into log/X.merged
+#   make list-test        the Test* leftovers clean-test would remove, with sizes (a dry run)
+#   make clean-test       remove every Test* log, result and cache (TestSuite, TestCoae, ...; see TEST below)
+#   make merge-logs JOB=X only for OLD pieces (from before 2026-11-26): the per-task logs log/X_<n> into log/X.merged. New runs merge their own pieces into one log (deploy/slurm/_logs.sh)
 #   make clean-job JOB=X  remove one real job's log and result (JOB="A B" for several)
 #   make clean-results    the png/jpg/html at the top of result/
 #   make clean-logs       every SLURM log at the top of log/
@@ -126,6 +128,23 @@ clean-smoke:
 	  done; \
 	done; true
 
+# ---- test -------------------------------------------------------------------
+# The test jobs (TestSuite, TestCoae, TestLocaScopeStages, ...) under the same three roots: the Test* PREFIX only --
+# never *Test, which would take RealTest and ExpRealTest.
+list-test:
+	for d in $(SMOKE_ROOTS); do \
+	  for p in "$$d"/Test*; do \
+	    [ -e "$$p" ] && du -sh "$$p"; \
+	  done; \
+	done; true
+
+clean-test:
+	for d in $(SMOKE_ROOTS); do \
+	  for p in "$$d"/Test*; do \
+	    [ -e "$$p" ] && rm -rf "$$p" && echo "removed $$p"; \
+	  done; \
+	done; true
+
 # ---- wandb ------------------------------------------------------------------
 # An arm is a run name inside a project; of each the newest KEEP runs stay (locascope/cli/wandb_prune.py). The plan
 # changes nothing and reaches wandb over the network only to read; wandb-prune deletes on the server, for good,
@@ -134,7 +153,7 @@ clean-smoke:
 #
 #   make wandb-plan                                         the projects of your entity
 #   make wandb-plan  WANDB_PROJECTS="prototypical-routing-head"
-#   make wandb-prune WANDB_PROJECTS="prototypical-routing-head classifying-routing-head rerank-head" WANDB_DROP="mpp-routing-head gloret"
+#   make wandb-prune WANDB_PROJECTS="prototypical-routing-head classifying-routing-head winembed" WANDB_DROP="mpp-routing-head"
 #   (WANDB_PROJECTS: the newest formal run of each arm stays, smoke / test runs go; WANDB_DROP: every run goes;
 #    FORMAL= (empty) keeps the smoke runs in the arms)
 WANDB_PROJECTS ?=
