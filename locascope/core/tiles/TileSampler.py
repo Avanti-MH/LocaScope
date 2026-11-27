@@ -1350,6 +1350,14 @@ class TileSampler:
         return any(x0 >= r.x and y0 >= r.y and x0 + reserve <= r.x + r.w and y0 + reserve <= r.y + r.h
                    for r in self._regions(plan))
 
+    def fits(self, x: int, y: int, plan: RungPlan) -> bool:
+        """`_reserve_fits` for a caller outside the sampler: may a FoV of `plan` be placed at (x, y), the footprint's top-left in level-0 px,
+        where the sampler allows a position (the scanned rectangle, and one region with `cfg.reserve_in_region`)? Needs the mask, which a
+        sampler `cached` gave back does not hold."""
+        if self.mask is None:
+            raise RuntimeError('fits() needs the tissue mask: this sampler was read from the cache without one')
+        return self._reserve_fits(int(x), int(y), plan)
+
     def _rate(self, xy: np.ndarray, plan: RungPlan):
         """Score and bucket a set of positions. One door for every caller.
 

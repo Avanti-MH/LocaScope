@@ -32,9 +32,9 @@
 #       sbatch --array=0-3 deploy/slurm/BuildMaskStore.sh        # PARTS is the array's size, set it alike: PARTS=4
 #
 # ---------------- the recipe ----------------
-SEG="${SEG:-hest}"                 # none | hsv | hest | uni2_pca   (TissueMaskConfig.MASK_RECIPES)
+SEG="${SEG:-hest}"                 # none | hsv | hest | hest_ft | uni2_pca   (TissueMaskConfig.MASK_RECIPES; hest_ft = the fine-tuned HEST, once its recipe is there)
 MASK_DS="${MASK_DS-}"              # the segmentation ds of a plane recipe; "" = 4 for hest (its training scale: at ds 1 it calls a third of the tissue, ExpCheckDsTissue 2026-11-10) and 1 for hsv / none. Not for uni2_pca*
-[ -z "$MASK_DS" ] && case "$SEG" in hest) MASK_DS=4 ;; uni2_pca*) ;; *) MASK_DS=1 ;; esac
+[ -z "$MASK_DS" ] && case "$SEG" in hest|hest_ft) MASK_DS=4 ;; uni2_pca*) ;; *) MASK_DS=1 ;; esac
 DATASETS="${DATASETS:-}"           # AccessDatasets ids, registered or virtual (@name), space separated; "" = every registered dataset
 NAMES="${NAMES:-}"                 # or slide names (a smoke: NAMES="S1100333,G7E,110105"); with these and no DATASETS, only these are made
 CACHE_JOB="${CACHE_JOB:-Masks}"    # whose cache the masks go to: result/cache/<CACHE_JOB>/

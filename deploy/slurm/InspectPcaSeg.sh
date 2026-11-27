@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=InspectPcaSeg          # -> log/%x, result/%x/
-#SBATCH --partition=dev               # Partition
+#SBATCH --partition=8gpus               # Partition
 #SBATCH --time=02:00:00                   # measured: 3.5-6 min per slide at level 0
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes

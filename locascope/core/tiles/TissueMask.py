@@ -187,6 +187,25 @@ class SlideMask:
     def shape(self) -> Tuple[int, int]:
         return tuple(np.asarray(self.mask).shape[:2])
 
+    def tissue_bbox(self) -> Optional[Tuple[int, int, int, int]]:
+        """The tissue's bounding box (x0, y0, x1, y1), level-0 integers: the mask cells that hold tissue, placed through the mask's origin and span; None where the
+        mask holds none. The one definition the grid's cells (`grid_cells`) and the windows' region (`FullScanWindows.windows`) start from."""
+        mask: np.ndarray = np.asarray(self.mask)
+        rows: int
+        cols: int
+        rows, cols = mask.shape[:2]
+        ox: int
+        oy: int
+        ox, oy = self.origin
+        ds_x: float = self.span[0] / cols
+        ds_y: float = self.span[1] / rows
+        cols_on: np.ndarray = np.nonzero(mask.any(axis=0))[0]
+        rows_on: np.ndarray = np.nonzero(mask.any(axis=1))[0]
+        if len(cols_on) == 0 or len(rows_on) == 0:
+            return None
+        return (int(round(ox + cols_on[0] * ds_x)), int(round(oy + rows_on[0] * ds_y)),
+                int(round(ox + (cols_on[-1] + 1) * ds_x)), int(round(oy + (rows_on[-1] + 1) * ds_y)))
+
     def geometry(self) -> dict:
         """Everything but the arrays -- what a sidecar records, so a reader can
         check placement without loading the mask."""
@@ -304,6 +323,10 @@ class TissueMask:
         self.tissue_regions: List[TissueRegion] = self._search_tissue_regions(
             main_mask, self.mask_ds_x, self.mask_ds_y,
             origin_x=self.origin_x, origin_y=self.origin_y)
+        #: The summed-area table of main_mask, made on first use. A list so that
+        #: the views `_with` copies (which never change main_mask) share THIS one:
+        #: whichever of them asks first fills it for all.
+        self._integral: List[Tuple[np.ndarray, int]] = []
 
     def __len__(self):
         return len(self.tissue_regions)
@@ -558,7 +581,7 @@ class TissueMask:
         lookups. Decimated by `step` above _INTEGRAL_DECIMATE_ABOVE_PX, so every
         lookup afterwards has to be in decimated coordinates -- which is why the
         stride comes back with the table."""
-        if getattr(self, '_integral_cache', None) is None:
+        if not self._integral:
             step = 1
             while ((self.main_mask.shape[0] // step)
                    * (self.main_mask.shape[1] // step)
@@ -568,8 +591,8 @@ class TissueMask:
             table = np.zeros((small.shape[0] + 1, small.shape[1] + 1),
                              dtype=np.int32)
             table[1:, 1:] = small.astype(np.int32).cumsum(0).cumsum(1)
-            self._integral_cache = (table, step)
-        return self._integral_cache
+            self._integral.append((table, step))
+        return self._integral[0]
 
     def white_fractions(self, xy: np.ndarray, level: int,
                         tile: int) -> np.ndarray:

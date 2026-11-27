@@ -16,7 +16,7 @@ from __future__ import annotations
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
 try:
     import torch
@@ -193,6 +193,8 @@ class PatchGrid:
         #: so it cannot give back the level-0 point a read is anchored at.
         self.origin_l0: Optional[Tuple[float, float]] = None
         self.ds: Optional[float] = None
+        #: `lattice_origins_l0`'s answers, one per lattice, made on first use.
+        self._lattice_origins: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
     # ── Factory ───────────────────────────────────────────────────────────────
 
     @staticmethod
@@ -335,6 +337,23 @@ class PatchGrid:
         half = self._half(lattice)
         return self.local_to_l0(self._main_col_starts[col] + half,
                                 self._main_row_starts[row] + half)
+
+    def lattice_origins_l0(self, lattice: str) -> Tuple[np.ndarray, np.ndarray]:
+        '''`(xs, ys)`, int64: `tile_origin_l0`'s x for every column and y for
+        every row of one lattice (`xs[col]`, `ys[row]`; x depends on the column
+        only, y on the row only). The same numbers as the per-tile call, made in
+        one array pass and kept on the grid.'''
+        if lattice not in self._lattice_origins:
+            if self.origin_l0 is None:
+                raise ValueError('lattice_origins_l0 needs a grid made by for_region')
+            half: int = self._half(lattice)
+            rows, cols = self.lattice_dims(lattice)
+            lx: np.ndarray = np.asarray(self._main_col_starts[:cols], dtype=np.float64) + half
+            ly: np.ndarray = np.asarray(self._main_row_starts[:rows], dtype=np.float64) + half
+            xs: np.ndarray = np.rint(self.origin_l0[0] + lx * self.ds).astype(np.int64)
+            ys: np.ndarray = np.rint(self.origin_l0[1] + ly * self.ds).astype(np.int64)
+            self._lattice_origins[lattice] = (xs, ys)
+        return self._lattice_origins[lattice]
 
     def local_to_l0(self, lx: float, ly: float) -> Tuple[int, int]:
         '''Level-0 (x, y) of a point `(lx, ly)` level px from the region's
@@ -865,7 +884,7 @@ class PatchContainerBase(ABC):
     def __init__(self, source: Optional[Union[str, openslide.OpenSlide, Image.Image, np.ndarray]] = None):
         self.source = source
         self.grid: Optional[PatchGrid] = None
-        self.patches: List[Any] = []
+        self.patches: Sequence[Any] = []
         # img_origin: 目前 self.img[0,0] 在 level-N global 座標的位置
         # QPC / TPC 未 crop 時預設 (0, 0)；TPC(is_crop=True) 會 override
         self.img_origin_x: int = 0
@@ -876,7 +895,7 @@ class PatchContainerBase(ABC):
     def source_type(self) -> str:
         '''Return ``'query'`` or ``'wsi'``.'''
 
-    def _bind(self, grid: PatchGrid, patches: List[Any]) -> PatchContainerBase:
+    def _bind(self, grid: PatchGrid, patches: Sequence[Any]) -> PatchContainerBase:
         if len(patches) != len(grid):
             raise ValueError(
                 f'patch count {len(patches)} != grid length {len(grid)}'
@@ -994,3 +1013,25 @@ class QueryPatchContainer(PatchContainerBase):
         grid = PatchGrid.from_size(self.width, self.height, tile_size, overlap=overlap)
         patches = [self._cut_patch(info) for info in grid.iter_infos()]
         return self._bind(grid, patches)
+
+    def bind_grid(self, tile_size: int, overlap: bool = True) -> QueryPatchContainer:
+        '''`extract_all` without cutting a tile: the grid is bound and a tile is copied out of `img` only when asked for. For a caller
+        that encodes the tiles itself, from the image on the device (`Context.encode_queries`).'''
+        grid = PatchGrid.from_size(self.width, self.height, tile_size, overlap=overlap)
+        return self._bind(grid, _LazyTiles(self, list(grid.iter_infos())))
+
+
+class _LazyTiles(Sequence):
+    '''The tiles of a `QueryPatchContainer` as a sequence that cuts each one when it is read (the same copy as `_cut_patch`).'''
+
+    def __init__(self, container: QueryPatchContainer, infos: List[PatchInfo]) -> None:
+        self._container: QueryPatchContainer = container
+        self._infos: List[PatchInfo] = infos
+
+    def __len__(self) -> int:
+        return len(self._infos)
+
+    def __getitem__(self, index: Any) -> Any:
+        if isinstance(index, slice):
+            return [self._container._cut_patch(info) for info in self._infos[index]]
+        return self._container._cut_patch(self._infos[index])

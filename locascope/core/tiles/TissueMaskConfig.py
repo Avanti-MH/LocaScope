@@ -220,6 +220,7 @@ class MaskMaker:
 #:           whole-slide search, where blank glass loses on its own merits.
 #: hsv       colour thresholds at ds 4.
 #: hest      DeepLabV3 at ds 4. The baseline.
+#: hest_ft   the same network fine-tuned by training/HestFt (its weights only).
 #: uni2_pca  a slide segmenter; its resolution is UNI2's patch grid (ds 14).
 #:
 #: Every field of every config is written out (test_config_identity's recipe
@@ -242,6 +243,17 @@ MASK_RECIPES: Dict[str, TissueMaskConfig] = {
             read_chunk_px=4_000_000, stitch_overlap=128,
             model=ModelConfig(source='torchvision', arch=HEST_ARCH,
                               dtype='fp32', weights=None)),
+        min_region_ratio=0.01, merge=True),
+    # HEST fine-tuned on HEST + anchored uni2_pca labels (training/HestFt, run hestft-dcf7c6d2dc724020 = recipe v2: the A-D teacher,
+    # the user's hand-painted ink, crops at ds 4, 8, 16; 100 @pure-train slides, 9000 steps; best.pt = ckpt_8100 copied to model_weights
+    # 2026-11-23; v1-fix retired). Same network, read and ds as `hest`;
+    # only the weights differ, so its seg_id differs by the weights' content.
+    'hest_ft': TissueMaskConfig(
+        seg=HestSegConfig(
+            method='hest', limit_bounds=True, ds=4.0, seg_chunk_px=4_000_000,
+            read_chunk_px=4_000_000, stitch_overlap=128,
+            model=ModelConfig(source='torchvision', arch=HEST_ARCH,
+                              dtype='fp32', weights='/work/u26130998/model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt')),
         min_region_ratio=0.01, merge=True),
     # UNI2-PCA, the one recipe (2026-11-11; the plain stratified fit with every tile encoded was retired: on Ki67 MRXS it
     # fitted PC1 to the scanner's camera frames, 28-33 % "tissue", IoU 0.08-0.17 with HEST ds 4):
