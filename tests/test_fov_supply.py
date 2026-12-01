@@ -3,7 +3,7 @@
 
     python tests/test_fov_supply.py --wsi <slide> [--level 1]
 
-Run through `deploy/slurm/TestReadPath.sh`, which resolves slide names and loops.
+Run through `TESTS=readpath sbatch deploy/slurm/TestSuite.sh`, which resolves slide names and loops.
 
 `equiv` pins FovSupply over a PlanSpec against a frozen one-camera FovSupply
 and the `camera_plan` it drew over: given that rung as a PlanSpec, the same

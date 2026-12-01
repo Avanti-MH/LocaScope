@@ -52,7 +52,7 @@ def to_input(x_u8: torch.Tensor, mean: torch.Tensor, std: torch.Tensor) -> torch
 def validate(model: torch.nn.Module, bank: CropBank, device: torch.device, mean: torch.Tensor, std: torch.Tensor,
              loss_fn: MaskedCE, batch: int = 16) -> Dict[str, float]:
     """The validation crops in fp32 (as deployed): the masked loss per scale (`val_loss_ds<ds>`) and `val_loss` = the mean of those, the number
-    best.pt is picked by (the user, 2026-11-23: the mean over the scales), and per stain the recall on added cells, HEST retention and
+    best.pt is picked by (the mean over the scales), and per stain the recall on added cells, HEST retention and
     background false positives (all scales together)."""
     model.eval()
     scales: List[float] = sorted(set(bank.scale.tolist()))

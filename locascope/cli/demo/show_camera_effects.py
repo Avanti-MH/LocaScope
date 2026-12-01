@@ -4,7 +4,7 @@ together, on a slide crop and on a checkerboard.
 
     python -m locascope.cli.demo.show_camera_effects --wsi BRACS_1003694
     python -m locascope.cli.demo.show_camera_effects            # the checkerboard only
-    sbatch deploy/slurm/ShowCameraEffects.sh
+    sbatch deploy/slurm/Demo/ShowCameraEffects.sh
 
 The effects are `query_sim/pipeline._apply_params`'s own, run through that function (the same
 order, the same lens margin, the same sensor crop) with a parameter set that is neutral except for

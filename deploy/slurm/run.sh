@@ -50,12 +50,6 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 #   --draw-figures -1
 
 
-# cd /work/u26130998/LocaScope
-# python tests/test_EoMT.py \
-#     --tile-figure /work/u26130998/prov-gigapath/images/01581x_25327y.png \
-#                   /work/u26130998/prov-gigapath/images/01581x_25583y.png \
-#     --wsi /work/u26130998/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test/Group_AT/Type_ADH/BRACS_1003691.svs \
-#           /work/u26130998/datasets/Ki67_with_photo/S1103520_G7E_110126_mrxs/S1103520,G7E,110126.mrxs
 
 # python tests/test_cache.py
 # python tests/test_tissue_mask.py
@@ -64,9 +58,4 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 # python tests/test_patching_lib.py
 # python -m locascope.cli.build_cache.make_dataset --catalog --recipe pure legacy
 # python tests/test_store.py
-# python tests/TestSuperPathPoint/test_superpathpoint.py
-# sbatch deploy/slurm/SuperPathPointJobs/TestSuperPathPoint.sh
-# # once those pass, a small real extraction (it prints the corpus key at the top of the log):
-# N=20 DS="1 2 4 8 16" WSI=/work/u26130998/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test/Group_BT/Type_N/BRACS_1598.svs CACHE_JOB=ExtractPreTilesSmoke sbatch deploy/slurm/SuperPathPointJobs/ExtractPreTiles.sh
-# sbatch deploy/slurm/PatchingLibTest.sh
-# sbatch deploy/slurm/TissueMaskTest.sh
+# TESTS=patching,store,tissuemask sbatch deploy/slurm/TestSuite.sh

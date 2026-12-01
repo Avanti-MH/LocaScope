@@ -1,6 +1,6 @@
 #!/bin/bash
 #SBATCH --job-name=WinEmbed             # Job name -> log/<name>, result/<name>/
-#SBATCH --partition=16gpus                # Partition: 2 nodes x 8 GPUs by default (the user, 2026-11-19)
+#SBATCH --partition=16gpus                # Partition: 2 nodes x 8 GPUs by default
 #SBATCH --time=48:00:00                   # partition 16gpus caps at 2 days
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=2                         # Number of nodes: on 1 node x 8 GPUs every rank holds twice the levels; job 810920 ran
@@ -47,7 +47,7 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 HEADS="${HEADS:-winembed}"
 ENCODER="${ENCODER:-uni2}"              # the sliding window's encoder: uni2 | gigapath | GigaCoAE+<arm> (POOLING a usage; winembed only)
 POOLING="${POOLING:-cls_avg}"
-EPOCHS="${EPOCHS:-5}"                   # defaults = the Uni2CoAE+RN3 latent winembed (job 812791, its checkpoint's saved args; user 2026-11-23)
+EPOCHS="${EPOCHS:-5}"                   # defaults = the Uni2CoAE+RN3 latent winembed (job 812791, its checkpoint's saved args)
 TAG="${TAG:-}"
 SELECT_K="${SELECT_K:-30}"
 N_TRAIN_WSI="${N_TRAIN_WSI:-50}"         # slides per training dataset (@pure-train: 2 datasets -> 100 slides); 0 = all

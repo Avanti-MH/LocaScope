@@ -2,7 +2,6 @@
 #SBATCH --job-name=Stage1MppBench             # -> log/%x, result/%x/
 #SBATCH --partition=8gpus                     # Partition
 #SBATCH --time=48:00:00                       # 13+ methods, one encoder resident at a time
-#   ran 2026-10-10 (val): sbatch --time=08:00:00 --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn006 ...
 #SBATCH --account=MST114560                   # Account
 #SBATCH --nodes=1                             # Number of nodes
 #SBATCH --gpus-per-node=1                     # GPUs per node (不要設0)
@@ -43,13 +42,13 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # Smoke: LIMIT=5 N_WSI=1 (the first 5 FoVs of each slide; recorded in the
 # entries, so a full run does not take them for its own).
 
-DATASETS="${DATASETS:-@pure-half-test}"   # ran 2026-10-10 on @legacy-val, the val split then
-N_WSI="${N_WSI:-5}"            # per dataset; val and test must match.  ran 2026-10-10: N_WSI=10
+DATASETS="${DATASETS:-@pure-half-test}"
+N_WSI="${N_WSI:-5}"            # per dataset; val and test must match
 FOV="${FOV:-bench}"            # locascope/core/query_sim/FovSupply.FOV_RECIPES
 PER_LEVEL="${PER_LEVEL:-}"     # replaces the recipe's n_per_rung when set
 SEG="${SEG:-hest}"             # the mask the reference banks are drawn on
 STAGE1="${STAGE1:-knn:gigapath knn:uni2 classic:default}"    # recipe methods; STAGE1=none for no one of them
-#   ran 2026-10-10: STAGE1="knn:gigapath knn:uni2 classifier:gigapath-arcface prototype:uni2-mean-cosine-tau classic:default"
+#   e.g. STAGE1="knn:gigapath knn:uni2 classifier:gigapath-arcface prototype:uni2-mean-cosine-tau classic:default"
 # Trained checkpoints, each a method: directories (their *.pt), globs or files. All of them are: 33 prototype files (11 trainings x 6rung/best/native) and 132 classifier files (44 trainings x
 # best/best_unweighted/last). A method takes ~10-14 min over the 20 slides, so one job for all of them
 # would take more than a day: split them over jobs by a glob each (CHECKPOINTS=..., STAGE1=none), e.g.
@@ -75,8 +74,7 @@ P=$R/PrototypicalRoutingHead/weights
 # CKPT_SET picks the default CHECKPOINTS (CHECKPOINTS=... overrides it):
 #   best (default)  every `--best.pt` of both weights directories: each training's val-picked epoch. Shard it
 #                   with CHECKPOINTS when it is too long for one job. A shortlist picked on val (not test) replaces
-#                   it once this round's trainings are scored; the previous round's (2026-10-12) is in
-#                   backup/split-era-20261020/ with the weights it named.
+#                   it once the trainings are scored.
 #   all             every file of both weights directories
 CKPT_SET="${CKPT_SET:-best}"
 if [ "$CKPT_SET" = "all" ]; then
@@ -88,7 +86,7 @@ CHECKPOINTS="${CHECKPOINTS:-$DEFAULT_CHECKPOINTS}"
 LIMIT="${LIMIT:-0}"
 MASK_CACHE_JOB="${MASK_CACHE_JOB:-Masks}"
 EXTRA="${EXTRA:-}"
-#   ran 2026-10-10: EXTRA="--draw-cache-job BenchLocaScope --render-cache-job BenchLocaScope"
+#   e.g. EXTRA="--draw-cache-job BenchLocaScope --render-cache-job BenchLocaScope"
 #   (the FoV draws and photos are the pipeline bench's cache job's, so the same photos; the stage-1
 #   entries stay under this job, result/cache/Stage1MppBench/)
 

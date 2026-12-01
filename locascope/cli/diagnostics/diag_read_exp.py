@@ -36,7 +36,7 @@ of them can be measured before and after against the same numbers:
               --mask-cache-job. Writes phase.csv.
 Each is run --repeats times and the best kept. Apart from pca and s1photo, nothing is
 compared with anything: the correctness of each path is its tests'
-(TestReadPath.sh).
+(the readpath suite of deploy/slurm/TestSuite.sh).
 """
 
 from __future__ import annotations

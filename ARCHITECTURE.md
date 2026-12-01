@@ -12,7 +12,7 @@ A 決定位置（只是座標）
   A1 隨機：在組織內，並預留相機要讀的範圍（mask + CameraSpec）
   A2 有序：grid（main + offset 格點）
   A3 指定：manifest、pipeline 候選、手動
-  （A4 連續供應——一批用完再抽下一批、抽完就重複——2026-10-06 隨舊的 batch CLI 刪除；
+  （沒有 A4 連續供應（一批用完再抽下一批、抽完就重複）；
    FovSupply 現在只是 A1 → B → C 的串接，抽一次、每個位置拍一張）
   A5 mask：決定「組織內」在哪裡（位置的輸入）
 
@@ -37,7 +37,7 @@ D 下游（不屬於讀取）
   D3 快取 / 存檔：sampler cache、feature store、pre-tile store
 ```
 
-## 架構（2026-10-03 起）
+## 架構
 
 ### 架構
 
@@ -125,7 +125,7 @@ PatchGrid（有序格點）────────┤   ├─ read(pos, spec, 
 座標一律是 level-0；倍率一律是 ds（相對 level 0）。mpp 只在呼叫端換算一次（`ds = mpp / base_mpp`）。
 
 ```python
-# ── locascope/core/slides/ReadGeometry.py（ReadSpec 改名，其餘不動）───────────────────
+# ── locascope/core/slides/ReadGeometry.py（ReadSpec）───────────────────
 @dataclass(frozen=True)
 class ReadSpec:                      # 原 CameraSpec，欄位與行為不變
     sensor_w: int; sensor_h: int     # 輸出像素
@@ -187,8 +187,8 @@ def degrade_resolution(img, ds, out_side) -> np.ndarray  # 原 Render.py
 def rotates_for(cfg, rotation=None) -> bool             # 不動
 def read_margin(cfg, sensor, rotation=None) -> int     # 這次曝光會取樣到的範圍（pipeline.read_reach）換成多讀的 px
 def render_spec(cfg, sensor, rotation=None) -> ReadSpec  # rotates_for + read_margin
-def photo_rng(*key) -> random.Random                  # 一張照片的 rng，由它自己的身分決定（2026-10-06）
-#   不旋轉的 tile（參考、pre-tile）直接 ReadSpec(t, t, margin_out=m)；tile_spec 於 2026-10-06 刪除
+def photo_rng(*key) -> random.Random                  # 一張照片的 rng，由它自己的身分決定
+#   不旋轉的 tile（參考、pre-tile）直接 ReadSpec(t, t, margin_out=m)
 
 class Render:                        # 實例名 camera
     def __init__(self, reader: SlideReader, sensor: (w, h), cfg: DomainGapConfig = None, *,
@@ -204,14 +204,14 @@ class Render:                        # 實例名 camera
     def output_to_level0(...) / output_tile_origins(...)   # 不動
     # 沒有 read()：不要效果就直接 reader.read(x, y, ReadSpec(...), ds)
 
-# ── query_sim/FovSupply.py（2026-10-06：只把基礎 module 串起來）──────────────
+# ── query_sim/FovSupply.py（只把基礎 module 串起來）──────────────
 class FovSupply:                     # PlanSpec 抽一次 → 各 rung 的物鏡讀 → Render 拍
     def __init__(self, microscope: Render, plan: PlanSpec, cfg=None, mask=None)
     @classmethod cached(microscope, plan, cfg, sampler_root, *, masks, report_dir=None)
     def camera_for(self, ds) -> Render                # microscope.at(ds)
     def photo(self, meta) -> (image, params)        # stack=meta.stack_kind；rng = photo_rng(seed, x, y, ds, 0)
     def __iter__(self) -> (meta, image, params)
-#   plan 必填、可以跨好幾個 rung；fov_plan_of、camera_plan 於 2026-10-06 刪除
+#   plan 必填、可以跨好幾個 rung
 
 # ── training/ClassifyingRoutingHead/Datasets.py（CameraBank：只換建構方式）─────────────
 class CameraBank:
@@ -248,18 +248,6 @@ pipeline 參考      格點    → reader.read_grid            → 無      → 
 stage 3           候選    → reader.read（臨時 ReadSpec） → 無      → SIFT
 真實照片           —                                     —         → 切 tile → stage 1/2/3
 ```
-
-### 2026-10-03 這次怎麼改的
-
-先在 `diag_read_exp.py` 把要改的部分完整寫一遍，和當時的正式程式並排跑過
-（566/566 次讀取逐像素相同、14/14 項速度不變慢，`result/DiagReadExp/DiagReadExp/`），才搬進正式檔案。
-
-| 動作 | 對象 |
-|---|---|
-| 新增 | `locascope/core/slides/SlideReader.py`、`test_slide_reader.py`（read + grid） |
-| 大改 | `Camera` → `Render`：不自己讀圖，向 SlideReader 拿原始像素，只負責效果、可重現性和 GT |
-| 改名 | `CameraSpec` → `ReadSpec`；`camera_spec` → `render_spec`；`Corpora.pretile_camera` → `pretile_spec` |
-| 不動 | TileSampler（只拿掉 degrade 的再匯出）、DsLadder、PatchGrid、TissueMask、ReadGeometry 的規則、augment、TileEncoder、CpuBudget、Store |
 
 讀取模組現在只有 `Render`、`SlideReader` 兩個。
 
@@ -298,7 +286,7 @@ stage 2 的特徵經 `stage2_retrieval/Context.py` 用 `read_grid`，stage 3 用
 │   │                            RetrieverSlidingWinSimRot / WinEmbed / PhaseTiles（神經網路 head 共用的輸入在 RetrieverNeuralHead.py），
 │   │                            MultiPhases 串接（reranker 的共用做法是 RerankerScorers.ColumnRanker，目前沒有方法用它）
 │   │                            retrieve(上游, query) → RetrievalOutput(.candidates = CandidateSet)
-│   └─ stage 3  定位            PointLocalizer（sift／loftr／aliked-lightglue）；SuperPathPoint (未實作)
+│   └─ stage 3  定位            PointLocalizer（sift／loftr／aliked-lightglue）
 │   每個 stage 方法在自己的 config 指定 encoder、head、pooling；不同 stage 可以用不同 encoder
 │   stage 2 的兩段式設計見 stage2_retrieval/spec.md
 ├─ training/ClassifyingRoutingHead/{train,evaluate}.py  啟動時套用 CpuBudget
@@ -332,7 +320,7 @@ window bench
 └─ 每張照片：stage 1 → stage 2（4 個旋轉）→ stage 3（SlideReader 讀候選窗的 crop，level-0 記帳）
 ```
 
-## 量測依據（2026-10-03 的量測；之後的量測用 `diag_read_exp.py`）
+## 量測依據（`diag_read_exp.py` 可重量）
 
 | 流程 | 改前 | 改後原型 | 數字是否不變 |
 |---|---|---|---|
@@ -359,7 +347,6 @@ config 的值只寫在一個地方：基礎模組裡的 RECIPES 表。每個 ent
 | `MASK_RECIPES` | `locascope/core/tiles/TissueMaskConfig.py` | `none`、`hsv`、`hest`、`uni2_pca`（`--seg`） |
 | `SAMPLER_RECIPES` | `locascope/core/tiles/TileSampler.py` | `lattice`（class 預設寫出來，給 diagnostic 當起點）、`reference-bank`（stage 1 的參考庫、tile bench 的參考 store） |
 | `FOV_RECIPES` | `query_sim/FovSupply.py` | `bench`（四個 bench 共用，`--fov`）、`bench-real`（`bench` 但 gap 取自 ki67_with_photo 的真實顯微鏡照片：較暗、無暗角、較銳利、放大 1.12 倍）、`plain`（class 預設寫出來）、`routing-query`、`routing-support-native`（ClassifyingRoutingHead 的兩個相機模板） |
-| `RECIPES` | `training/SuperPathPoint/common/Corpora.py` | `stageA` |
 | `KNN_RECIPES` | `stage1_estimation/KnnEstMpp.py` | `gigapath`、`uni2`（`--stage1 knn:<名>`） |
 | `CLASSIFIER_RECIPES` | `stage1_estimation/ClassifierEstMpp.py` | `uni2-mlp-ord-b`；一個 checkpoint 一個 entry，由使用者決定列哪些 |
 | `PROTOTYPE_RECIPES` | `stage1_estimation/PrototypeEstMpp.py` | `uni2-attn-set-transformer-attn-score-cross-on` |
@@ -454,7 +441,6 @@ Masks/slide=<stem>/mask/                                   所有 trainer 和 be
             ├── draw/                                      TileSampler.cached（index_<sampler>.csv）
             └── draw=<sampler>/
                 ├── features/                              參考庫、tile bench 參考的特徵
-                ├── pretile=f<k>/ds=<d>/{tiles/, labels/}  SuperPathPoint 的 pre-tile、keypoint labels
                 ├── render/                                FovSupply.cached（render_<gap>.csv，選用 photos_<gap>/）
                 └── render=<gap>/
                     ├── features/                          tile bench 的 query 與答案 tile

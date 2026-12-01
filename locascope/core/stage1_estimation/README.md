@@ -136,4 +136,3 @@ class anchor，要在目標 WSI 上現場抽並編碼 reference bank（相當於
 - **介面**：`ClassicEstMpp(CLASSIC_RECIPES['default']).build(wsi, mask=None).estimate(query)`（`ClassicEstMppConfig(tile, samples, k, min_std, seed, seg, sampler_cfg)`；pipeline 用 `--stage1 classic:default`），回傳 `ClassicEstMppResult(EstMppResult)`，多兩個欄位 `query_fingerprint`、`neighbour_levels`。`bench_stage1_mpp --classic` 用它和其他方法在同一批 FoV 上比較。
 - **建置**：每個原生層由 TileSampler 在 tissue mask 內放 `samples` 個位置、SlideReader 讀出，灰階標準差低於 `min_std` 的不計，兩個指紋各取中位數。
 - **估計**：query 中央裁切 `tile`（不縮放）算指紋，兩維 z-score 後做距離加權 KNN，在 log-mpp 上平均。
-- 2026-10-05 前是只有 CLI 的腳本：在整層上無種子地隨機抽位置、自己 read_region，單一指紋的版本只 print 不回傳。

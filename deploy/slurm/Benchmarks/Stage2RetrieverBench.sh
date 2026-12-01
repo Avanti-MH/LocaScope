@@ -81,7 +81,7 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 # tissue regions; a level-0 BRACS region is 6.58 Gpx, which is 19.7 GB of uint8
 # before the tile list copies it again -- that is what --mem 256G is for, and it
 # is the cost this bench deliberately accepted rather than reading tile by tile
-# the way bench_offgrid_score does.
+# the way a per-tile bench would.
 #
 # So MODE=smoke runs one slide per dataset (--n-wsi 1: the first of each dataset DATASETS
 # draws from, in its recorded order) and the two finest

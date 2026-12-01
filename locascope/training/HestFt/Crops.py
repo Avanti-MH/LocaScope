@@ -8,7 +8,7 @@ WHERE A CROP IS CENTRED is a strategy (`SAMPLERS`, named by the config): `added-
 added to HEST, `mix[1]` on HEST's own edge, the rest uniformly over the scanned rectangle wherever the label is not ignored. A pool that is empty
 gives its share to the uniform draw.
 
-HOW IT IS READ is the deployed read: the level and rectangle of `plane_geometry` for each of `cfg.scales` (the user, 2026-11-23: ds 4, 8, 16; every scale
+HOW IT IS READ is the deployed read: the level and rectangle of `plane_geometry` for each of `cfg.scales` (ds 4, 8, 16; every scale
 gets `n_per_slide` crops, the ds 4 labels pooled to it by `Labels.coarsen`) and the base recipe's limit_bounds, and
 `SlideReader.read` at the level's ds with the level forced -- the call `PlaneSegmenter._segment_plane` makes -- so the pixels a crop holds are
 the pixels the network sees at inference. A label plane that is not the shape of that plane is an error.

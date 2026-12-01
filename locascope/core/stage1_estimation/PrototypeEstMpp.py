@@ -461,7 +461,7 @@ class PrototypeEstMpp(IdentifiedBuild):
 #: and building refuses a field the checkpoint disagrees with
 #: (`PrototypeEstMpp.__init__`).
 PROTOTYPE_RECIPES: Dict[str, PrototypeEstMppConfig] = {
-    # The best of PrototypicalRoutingHead's combinations (job 614352, 2026-10-26): uni2, `attn` pooling, set_transformer +
+    # The best of PrototypicalRoutingHead's combinations (job 614352): uni2, `attn` pooling, set_transformer +
     # attn_score, trained with --cross-domain (Ki67 on one side, HE on the other), 40 epochs; test K x K 0.8916 (Ki67 0.9095,
     # BRACS 0.8736). The same combination WITHOUT --cross-domain (`...cross_off...`, job 614553) is what to set this against,
     # on Ki67 above all.

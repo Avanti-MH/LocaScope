@@ -182,7 +182,7 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
         rungs='native', max_ds=16.0,
         stages=FOV_STAGES, developer='device'),
     # `bench` with the gap of the real microscope photos of ki67_with_photo as `locascope/cli/diagnostics/diag_domain_gap.py`
-    # measured it (2026-10-26, 212 photos of 16 slides, against the scan's own crop of the same tissue): the background
+    # measured it (212 photos of 16 slides, against the scan's own crop of the same tissue): the background
     # 0.25 darker (p10..p90 0.21..0.35), the vignette nearly absent (corner / centre 0.98), as sharp as the scan (0.99), the
     # white point not tinted (R/B 1.015), noise about +0.2 grey levels, and every photo 0.893 of its level's pixel in
     # footprint -- 1.12 times zoomed in, within +-1 per cent, not a 5 per cent jitter around 1 (which would also REPLACE
@@ -191,7 +191,7 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
     # mean (`c` near `-b / (1 + b)`): the two together are close to a plain lowering, which is what the photos show (their
     # contrast is the scan's, 1.03). What is NOT measured is kept as `bench` has it: the lens distortion, the stage shift,
     # the angle (the photos' residual is 0.9 degrees, inside +-3) and the rotations.
-    # Second estimate (2026-10-26, after the first diagnostic): the contrast stretch also raised the saturation (1.75 against
+    # Second estimate (after the first diagnostic): the contrast stretch also raised the saturation (1.75 against
     # the photos' 1.33) and the sharpness (1.49 against 0.99), and the noise was 0.54 against 0.19 grey levels, so
     # `saturation` 0.78, `noise_sigma` 0.5 (noise is added after the contrast, linear in sigma); `defocus_radius` 1 was too soft (sharpness 0.54 against 0.99, the radius is an integer), so 0 and `noise_sigma` 0.8.
     'bench-real': FovRecipe(

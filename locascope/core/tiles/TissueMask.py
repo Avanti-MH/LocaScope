@@ -89,7 +89,7 @@ MASK_RAW: str = 'raw'
 #: ... of a file whose `mask` tensor is `zlib.compress(np.packbits(mask))`, a
 #: 1-D uint8 of bytes; `rows` and `cols` in the metadata give the shape back.
 MASK_PACKED: str = 'packbits+zlib'
-#: 1, not 6 (2026-11-10): the raster is long runs of 0, which level 1 already shrinks to a few MB at
+#: 1, not 6: the raster is long runs of 0, which level 1 already shrinks to a few MB at
 #: ds 1, and level 6 spent tens of seconds of one core per slide on the last few percent. What is
 #: stored decompresses to the same array either way; only the file bytes differ.
 _MASK_ZLIB_LEVEL: int = 1

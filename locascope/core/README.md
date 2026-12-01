@@ -1,7 +1,6 @@
 # Utilities — Design Document
 
 這份文件記錄 `locascope/core/` 裡 **mask 與 patch 兩塊**的設計決策，供下次對話繼續討論用。
-2026-11-02 依現在的程式重寫過：原本寫的 `TissuesRegionsMask`、`RegionPatchMap`、`WsiPatchContainer` 沒有照那個設計實作（見最後一節）。
 細節以程式為準：`TissueMask.py`、`TissueMaskConfig.py`、`PatchingLib.py` 的開頭都有說明。
 
 其他模組這份沒有涵蓋：`SlideReader`（含 `read_grid`）、`SafeSlide`、`ReadGeometry`、`DsLadder`、`TileSampler`、`Store`、`Cache`、`ConfigIdentity` / `ConfigArgs`、`AccessDatasets`、`SlideWinSift`、`LocaScopePipeline`、`cli/`。

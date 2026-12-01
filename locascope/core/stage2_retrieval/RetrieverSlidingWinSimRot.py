@@ -73,7 +73,7 @@ from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateS
 #: Cosines of L2-normalised features live in [-1, 1] and log is undefined at or
 #: below zero. Raising this floor pulls geomean towards the arithmetic mean,
 #: because it stops the worst tile from dominating -- it is a parameter, not a
-#: guard. Same value as bench_offgrid_score, so the benches agree.
+#: guard.
 GEOMEAN_FLOOR: float = 1e-3
 
 
@@ -1064,7 +1064,7 @@ class ExactRead:
 class PooledRead:
     """The cells are finer than half a lattice step: every lattice window takes the best window score within half a tile of its centre and the
     shift to it; one sheet read by both lattices; on the CPU; `PooledCandidate`; windows that never fit (-inf) are not candidates. The dense
-    +-half pooling runs on the GPU (on the CPU it was 73 % of stage 2: ExpProfilePhaseTiles, 2026-11-07)."""
+    +-half pooling runs on the GPU (on the CPU it is 73 % of stage 2: ExpProfilePhaseTiles)."""
 
     tables: Tuple[str, ...] = ()
     keep_finite: bool = True

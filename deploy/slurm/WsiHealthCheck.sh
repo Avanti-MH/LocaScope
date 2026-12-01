@@ -25,8 +25,7 @@ RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
 # =============================================================================
 # One SLURM job, every WSI diagnostic, in funnel order -- routed through
 # locascope/cli/diagnostics/wsi_health_check.py rather than calling
-# scan_wsi_holes.py alone the way this jobscript (formerly WsiHoles.sh) used
-# to. See that script's own docstring for why the order is
+# scan_wsi_holes.py alone. See that script's own docstring for why the order is
 # metadata -> holes -> mask -> yield, with scale running alongside rather
 # than in the funnel.
 #

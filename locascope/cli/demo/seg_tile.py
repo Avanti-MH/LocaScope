@@ -37,7 +37,7 @@ tissue). So each tile needs to know which slide it came from.
 
 That slide name is recovered automatically from the tile's own folder, IF it
 follows the `{slide}__ds{ds}__t{tile}__{hash}` convention
-(`training/FewShotEoMT/Dataset.py`'s/`cli/infer.py`'s own tile cache layout)
+(the tile cache layout)
 -- so a batch of tiles from several different slides fits each slide's basis
 once (cached and reused across every tile from that slide) without the
 caller having to say which tile belongs to which slide. `--wsi-name` is a
@@ -89,10 +89,7 @@ from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES                  
 
 
 #: `{slide}__ds{ds}__t{tile}__{hash}` -- the tile cache folder-naming
-#: convention (`training/FewShotEoMT/Dataset.py`'s/`cli/infer.py`'s
-#: `_TILE_FOLDER_RE`, duplicated here rather than imported: that file lives
-#: under `training/FewShotEoMT/`, a different package, and this is a two-line
-#: regex, not a shared abstraction worth a cross-package import for.
+#: convention. A two-line regex, not a shared abstraction.
 _TILE_FOLDER_RE = re.compile(
     r'^(?P<slide>.+)__ds(?P<ds>[\d.]+)__t(?P<tile>\d+)__[0-9a-fA-F]+$')
 

@@ -24,20 +24,17 @@ the region search, the origin bookkeeping, `mask_ds` from the shape.
 `__call__` survives as the base-class contract and as an escape hatch for a
 caller holding a fitted basis and one level-0 plane. It is not the path.
 
-Ported from `tests/test_EoMT.py`, which took it from
-prov-gigapath's own `demo/gigapath_pca_visualization_timm.ipynb`. That file is a
-spike and says so; this is the half of it that works.
+It follows prov-gigapath's own `demo/gigapath_pca_visualization_timm.ipynb`
+(the notebook path).
 
-WHICH HALF OF test_EoMT.py THIS IS, AND WHICH HALF IT IS NOT
--------------------------------------------------------------
-That file has two paths that produce a mask and only one of them means anything:
+WHY PCA AND NOT EoMT's MASK HEAD
+---------------------------------
+There are two ways to get a mask out of a ViT here and only one of them means
+anything:
 
-    segment()          test_EoMT.py:218   EoMT's mask + class heads. The heads
-                       are randomly initialised and nothing in the repo trains
-                       them, which the file states at :40-42 -- "every mask is
-                       noise". Not ported.
-    slide_pca_mask()   test_EoMT.py:504   PCA on UNI2 patch features,
-                       mask = PC1 vs a threshold. Ported here.
+    EoMT's mask + class heads   randomly initialised, nothing in the repo
+                                trains them, so every mask is noise. Not used.
+    PCA on UNI2 patch features  mask = PC1 vs a threshold. This is it.
 
 The distinction is not a preference. EoMT's queries, class head and mask head
 are trained JOINTLY with a backbone; every released weight is for DINOv2 or
@@ -53,12 +50,12 @@ tissue against glass. The sign of a principal component is arbitrary, so the
 polarity really is a coin toss -- but here it is an explicit, hashed config
 field (`larger_pca_as_fg`) rather than an initialisation.
 
-ALIGNED WITH test_EoMT.encode_batch, NOT WITH TileEncoder.spatial()
+ALIGNED WITH THE NOTEBOOK PATH, NOT WITH TileEncoder.spatial()
 --------------------------------------------------------------------
 `spatial()` (`TileEncoder.py:913`) is this project's dense-feature exit and
 would be the obvious reuse. It is deliberately NOT used, because it differs from
-the notebook path -- which `test_EoMT.encode_batch:302` follows and whose masks
-are the ones anyone here has actually looked at -- in two places. Everything
+the notebook path -- whose masks are the ones anyone here has actually looked
+at -- in two places. Everything
 else is the same call:
 `forward_intermediates(indices=1, output_fmt='NCHW', intermediates_only=True)`.
 
@@ -69,8 +66,8 @@ else is the same call:
 
    At any other tile size it does, and not subtly: a single-int `Resize` scales
    the SHORTER SIDE keeping aspect, and the centre crop takes a square out of
-   the middle. `test_EoMT.py:250-253` records the same hazard in its milder
-   form -- the notebook's `Resize(256) + CenterCrop(224)` is a 1.14x zoom
+   the middle. The same hazard exists in its milder form in the notebook's
+   `Resize(256) + CenterCrop(224)`, which is a 1.14x zoom
    discarding the outer 12 percent, and "the discarded border of every tile is
    the interior of its neighbour, so the stitched mask would be missing a band
    along every seam."
@@ -82,8 +79,7 @@ else is the same call:
 2. THE FINAL LAYERNORM. `_vit_spatial_forward:965` hard-codes `norm=True`; the
    notebook path passes `norm=False`. That docstring names the discrepancy
    itself -- "prov-gigapath's own PCA notebook takes the default and gets the
-   un-normed version" -- and `test_EoMT.patch_features` says from the other side
-   that it "is not a free choice".
+   un-normed version" -- so whether to apply the norm is not a free choice.
 
    It is not cosmetic. timm's `self.norm` is a LayerNorm per token across the
    1536 channels, so it removes the two quantities PC1 is most likely to be
@@ -95,7 +91,7 @@ else is the same call:
 
    So it is subtracting the candidate signal before the PCA looks for it.
    `feature_norm` is a config field defaulting to False, which is
-   `encode_batch`'s value; True reproduces what `spatial()` would have returned,
+   the notebook path's value; True reproduces what `spatial()` would have returned,
    for whoever wants to measure the difference rather than argue about it.
 
 WHAT IS STILL TAKEN FROM THE ENCODER LAYER
@@ -155,8 +151,7 @@ from locascope.core.backbones.TissueSeg import (TissueSegConfig, TissueSegmenter
 #: The algorithm has no opinion about magnification: a WSI comes in, it is cut
 #: into `tile` squares, each becomes `(tile / patch)^2` feature cells, 1000
 #: tiles' worth of cells fit a PCA, and every tile is projected and stitched.
-#: Nowhere in that does a level appear. `test_EoMT.TileSet.__getitem__:391`
-#: passes the literal 0 for the same reason.
+#: Nowhere in that does a level appear, so the tile reads pass the literal 0.
 #:
 #: Fit and apply share one magnification because `segment_slide` does both in
 #: one call. Level 0 costs little, whole slide, every tile:
@@ -179,14 +174,13 @@ LEVEL = 0
 # image data; tiles over it read nothing, and a ViT handed a blank tile has only
 # its POSITIONAL EMBEDDING varying between patches -- so a PCA fitted on those
 # finds position, and the mask comes out in bands. That is what banded the
-# earlier figure in test_EoMT.
+# figure of the first PCA masks.
 
 
 def tile_saturation(wsi, origin, span, tile: int, ds: float = 32.0) -> np.ndarray:
     """Mean saturation per tile position, from ONE thumbnail read.
 
-    `test_EoMT.tile_saturation:431`. The cheap content signal: one read
-    rather than one per tile.
+    The cheap content signal: one read rather than one per tile.
 
     Saturation rather than luminance because glass and a pale section differ far
     more in colour than in brightness -- a fatty area is nearly white and is
@@ -225,8 +219,6 @@ def tile_saturation(wsi, origin, span, tile: int, ds: float = 32.0) -> np.ndarra
 def stratified_positions(saturation: np.ndarray, n: int, bins: int = 10,
                          seed: int = 0) -> List[Tuple[int, int]]:
     """`n` tile positions spread over saturation AND over the slide.
-
-    `test_EoMT.stratified_positions:462`, unchanged.
 
     Spatial sampling alone gives a sample proportional to AREA, which is not a
     sample of both classes. Measured on this project's seven slides, tissue
@@ -300,7 +292,7 @@ def scanned_tiles(wsi, origin, shape: Tuple[int, int], cell_px: float, tile_cell
     level nearest `ds` (SafeSlide.read_region_valid); `cell_px` = level-0 px per cell.
 
     By tile, not by cell: the ViT sees a tile at once, so a tile with any canvas in it carries that straight edge in all
-    its cells -- with a 2-cell margin by cell the frame lines stayed (S1100333, 2026-11-10: 7,248 cells of 6.9 M removed).
+    its cells -- with a 2-cell margin by cell the frame lines stayed (S1100333: 7,248 cells of 6.9 M removed).
     The one answer to "does this tile touch the canvas": `components_wsi` skips these tiles and `scanned_cells` blanks
     them, so the two cannot disagree."""
     reader = getattr(wsi, 'read_region_valid', None)
@@ -519,7 +511,7 @@ class Uni2PcaSegConfig(TissueSegConfig):
     morph_kernel: int = 7
 
     #: Apply the trunk's final LayerNorm before the PCA. False is
-    #: `test_EoMT.encode_batch:326` and prov-gigapath's notebook; True is what
+    #: prov-gigapath's notebook path; True is what
     #: `TileEncoder.spatial()` returns. They are different features, not two
     #: spellings of one -- see the module docstring.
     feature_norm: bool = False
@@ -548,7 +540,7 @@ class Uni2PcaSegConfig(TissueSegConfig):
     #: Why: equal picks per saturation quantile have the composition of the AREA
     #: (see `stratified_positions`), so a Ki67 slide whose tissue is 2 percent of
     #: the scanned rectangle gives ~20 tissue tiles in 1000, and PC1 is the largest
-    #: variance among the rest -- on S1100333 (2026-11-10, 28.5 percent "tissue",
+    #: variance among the rest -- on S1100333 (28.5 percent "tissue",
     #: IoU 0.078 with HEST ds 4) that was the scanner's camera frames against the
     #: unscanned canvas. HEST only CHOOSES the sample; the mask is still UNI2-PCA's.
     fit_tissue_frac: float = 0.0
@@ -561,7 +553,7 @@ class Uni2PcaSegConfig(TissueSegConfig):
     #: rectangle is a union of camera frames, and the canvas between them is no
     #: image at all (SafeSlide composites it to the background colour): a UNI2 tile
     #: across a frame's edge sees a straight edge no tissue has, and its cells came
-    #: out as thin lines along every frame (S1100333, the fit-from-tissue uni2_pca, 2026-11-10).
+    #: out as thin lines along every frame (S1100333, the fit-from-tissue uni2_pca).
     #: Read from the alpha of one thumbnail (`SafeSlide.read_region_valid`, ds ~16).
     unscanned_margin: int = -1
 
@@ -574,13 +566,13 @@ class Uni2PcaSegConfig(TissueSegConfig):
     #: Tiles that are flat glass with flat glass all around (grey sd below this at ds 8,
     #: `blank_tiles`) are background WITHOUT being encoded; -1 = off, every tile is
     #: encoded. Speed, but not free: the call is no longer UNI2's alone for those tiles,
-    #: so it is identity. 2026-11-10: a Ki67 MRXS was 280 s with every scanned tile
+    #: so it is identity. A Ki67 MRXS was 280 s with every scanned tile
     #: encoded; UNI2 runs ~910 tiles/s and nothing else was left to take away.
     skip_blank_sd: float = -1.0
 
     #: How many of the components are stored beside the mask (the first k; 0 = none). The mask is a threshold of the
     #: FIRST, so 1 keeps a `background_threshold` sweep at seconds per slide (`SlideMask.components`); all 16 were 2.2 GB
-    #: for a Ki67 MRXS, 680 GB for the 311 registered slides (2026-11-11). Where they are kept, not what the mask is:
+    #: for a Ki67 MRXS, 680 GB for the 311 registered slides. Where they are kept, not what the mask is:
     #: not identity.
     stored_components: int = 1
 
@@ -618,7 +610,7 @@ class Uni2PcaSegConfig(TissueSegConfig):
 class _GpuProjection:
     """sklearn's PCA and MinMaxScaler as two device matmuls.
 
-    `test_EoMT.GpuProjection:332`. `transform` is `(x - mean_) @ components_.T`
+    `transform` is `(x - mean_) @ components_.T`
     and MinMax is `(z - data_min_) / data_range_` clipped -- both are arithmetic,
     and doing them where the features already are keeps 1536 floats per cell off
     the bus.
@@ -773,8 +765,8 @@ class Uni2PcaSegmenter(TissueSegmenter):
         falls out of the patch grid rather than being chosen. `LEVEL` above
         carries the reasoning and the measurement.
 
-        One basis for the whole slide, not one per tile. `test_EoMT.
-        slide_pca_mask:516-519` gives the reason: MinMaxScaler maps that tile's
+        One basis for the whole slide, not one per tile. The reason:
+        MinMaxScaler maps that tile's
         own extremes to 0 and 1, so a tile holding only tissue has its threshold
         land inside tissue.
         """
@@ -817,7 +809,7 @@ class Uni2PcaSegmenter(TissueSegmenter):
         sample = np.concatenate(batches, axis=0).reshape(-1, batches[0].shape[-1])
         del batches
 
-        # random_state, which upstream does not set (test_EoMT.py:569). At this
+        # random_state, which the upstream notebook does not set. At this
         # sample size -- order 250k cells of 1536 features -- sklearn's
         # svd_solver='auto' selects the RANDOMIZED SVD, which is stochastic. So
         # without a seed the same config on the same slide gives a different
@@ -916,7 +908,7 @@ class Uni2PcaSegmenter(TissueSegmenter):
         """One RGB plane -> [cells_h, cells_w, k] float32, the projected components.
 
         What `__call__` thresholds, before it thresholds. Kept as a public exit
-        for the reason `test_EoMT.slide_pca_mask:520-522` already gives: "The
+        for this reason: "The
         components are kept, not just the threshold. One bit per cell throws
         away everything the second and third components hold, and re-deriving
         them costs the whole encode again -- hours, against a few hundred MB."
@@ -1021,7 +1013,7 @@ class Uni2PcaSegmenter(TissueSegmenter):
         batch = self.cfg.batch_tiles
         # `rows_needed` ([rows] bool): only the lattice rows with a tile to encode are read -- the runs of them, each a
         # region of its own, in ONE read_grid (a block says which region it is of). Runs closer than 3 rows are joined:
-        # a few rows read for nothing cost less than a worker hand-off. 2026-11-11: 12 % of a Ki67 MRXS's tiles were
+        # a few rows read for nothing cost less than a worker hand-off. Measured: 12 % of a Ki67 MRXS's tiles were
         # encoded and the whole rectangle was read, 66 s of waiting for the reader against 47 s of UNI2.
         regions, grids, starts = [region], [grid], [0]
         if rows_needed is not None and not bool(np.all(rows_needed)):
@@ -1092,7 +1084,7 @@ class Uni2PcaSegmenter(TissueSegmenter):
             level_ds = float(round(level_ds))
         cell_l0: float = self._cell_px * level_ds                     # level-0 px per mask cell
         # THIS slide's basis, always: one segmenter does many slides (build_mask_store), and components_wsi fits only when
-        # nothing is fitted -- 2026-11-11 every slide after a run's first was projected on the first's basis
+        # nothing is fitted -- otherwise every slide after a run's first would be projected on the first's basis
         self.fit(wsi, level)
         components, _ = self.components_wsi(wsi, level)
         _tick('')
@@ -1150,7 +1142,7 @@ class Uni2PcaSegmenter(TissueSegmenter):
         is 3.35 Gpx -- 10 GB of RGB. The COMPONENTS of the same rectangle are
         17.1 Mcells, and at 16 components in float16 that is 547 MB. A factor of
         196, which is `cell_px` squared, and it is why
-        `test_EoMT.slide_pca_mask` streams tiles and assembles only the cell
+        `segment_slide` streams tiles and assembles only the cell
         grid.
 
         `__call__` remains the per-image escape hatch, for a caller holding
@@ -1301,7 +1293,7 @@ class Uni2PcaSegmenter(TissueSegmenter):
     def _cells(self, tiles_u8: np.ndarray) -> torch.Tensor:
         """[B, tile, tile, 3] uint8 on the host -> [B, cells, D] fp32 on device.
 
-        `test_EoMT.encode_batch:302`, which is the notebook's path. NOT
+        The notebook's path. NOT
         `TileEncoder.spatial()` -- the module docstring gives the two reasons,
         and this is where both of them live.
 

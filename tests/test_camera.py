@@ -4,7 +4,7 @@
     python tests/test_camera.py --wsi <slide> [--level 1]
     python tests/test_camera.py --wsi <slide> --only map seed
 
-Run through `deploy/slurm/TestReadPath.sh`, which resolves slide names and loops.
+Run through `TESTS=readpath sbatch deploy/slurm/TestSuite.sh`, which resolves slide names and loops.
 
 Placing FoVs is `FovSupply`'s, tested in `test_fov_supply.py`. Each section
 runs on its own and the exit status is the worst of them, so a failing map
@@ -26,7 +26,7 @@ Two slides, two formats, on purpose. BRACS is SVS and steps 4x per pyramid
 level; Ki67 is MIRAX and steps 2x. `SlideReader.level_of` picks the level by searching for the coarsest
 level not coarser than the requested ds, so the two pyramids send it down different
 branches -- a test on one format alone leaves the other's arithmetic
-unexercised. `TestReadPath.sh` runs both.
+unexercised. the readpath suite runs both.
 """
 
 from __future__ import annotations
@@ -331,7 +331,7 @@ MIN_STD = 12.0
 def augment_cfg() -> DomainGapConfig:
     """The camera the benches use: every photometric effect on.
 
-    Rotation and scale are pinned the way `bench_offgrid_score` pins them,
+    Rotation and scale are pinned,
     which is exactly the case where the two `.copy()` calls fire, so the
     optimisation is measured under the conditions that motivated it.
     """

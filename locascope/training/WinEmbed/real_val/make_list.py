@@ -80,7 +80,7 @@ def inside(corners: Sequence[Point], boxes: Sequence[Box]) -> bool:
 
 
 def centre_inside(corners: Sequence[Point], boxes: Sequence[Box]) -> bool:
-    """True when the footprint's centre (the mean of its corners) lies in a box: a photo across a region's edge counts (user 2026-11-24)."""
+    """True when the footprint's centre (the mean of its corners) lies in a box: a photo across a region's edge counts."""
     cx: float = sum(x for x, _ in corners) / len(corners)
     cy: float = sum(y for _, y in corners) / len(corners)
     return any(x0 <= cx <= x0 + w and y0 <= cy <= y0 + h for x0, y0, w, h in boxes)
@@ -104,7 +104,7 @@ class ListRecipe:
 
 
 #: The ncc file id is the demo's md5('stage1=<s1>|stage2=<s2>|stage3=<s3>')[:12], the full directory names of the RealTest cache (computed with
-#: `md5sum` from them; the demo renamed its files from md5('stage1=..|stage2=..') on 2026-11-19: the old ids no longer exist).
+#: `md5sum` from them).
 S1_UNI2: str = 'prototype-uni2-attn-set-transformer-attn-score-cross-on'
 S1_LEVEL0: str = 'level0'
 S3_DEFAULT: str = 'sift-default'
@@ -118,7 +118,7 @@ MISSED_MAGSAC: Tuple[ArmRef, ...] = (
     ArmRef(S1_UNI2, 'slidewin-Uni2CoAE-xP2-latent-map-move96-mean', S3_MAGSAC, '6a0c18b6f67c'),
     ArmRef(S1_UNI2, 'winembed-GigaCoAE-RN3-latent', S3_MAGSAC, 'aa40af361e3a'),
     ArmRef(S1_LEVEL0, 'fullscan-8192px-ds4', S3_MAGSAC, 'ebaa9648efe3'))
-#: Only the photos whose H footprint's CENTRE lies in a region box of RealTest's search (both groups; user 2026-11-24: 'inside' left the uni2 list
+#: Only the photos whose H footprint's CENTRE lies in a region box of RealTest's search (both groups: 'inside' left the uni2 list
 #: 20 missed photos on its four slides).
 REAL_VAL_LISTS: Dict[str, ListRecipe] = {
     'uni2-slidewin-inregion_found50_missed50': ListRecipe(

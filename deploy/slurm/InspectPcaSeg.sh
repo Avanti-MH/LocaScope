@@ -25,8 +25,8 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # =============================================================================
 #
 # NOT a test. It asserts nothing and cannot fail; it draws a figure for a human
-# and prints how to read it. `TestSuperPathPoint.sh` is where the assertions
-# live, and this deliberately is not a stage of it.
+# and prints how to read it. `tests/test_uni2_pca_seg.py` is where the assertions
+# live, and this deliberately is not part of it.
 #
 # THE QUESTION. `Uni2PcaSegConfig.larger_pca_as_fg`. The sign of a principal
 # component is arbitrary, nothing in the fit chooses it, and the run of
@@ -69,8 +69,7 @@ SLIDES=(
 # production run correctly get different identity ids.
 FIT_TILES=200
 
-# The reading is the cost, not the model. From the EoMTest run of 2026-08-24:
-# 86,940 tiles at ~410/s and 270,570 at ~783/s, whole slide, level 0.
+# The reading is the cost, not the model. Measured: 86,940 tiles at ~410/s and 270,570 at ~783/s, whole slide, level 0.
 WORKERS=8
 
 echo "======== InspectPcaSeg ========"

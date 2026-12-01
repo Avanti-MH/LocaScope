@@ -8,7 +8,7 @@ same plane read, the same ds 4; only `model.weights` points at the new checkpoin
     cfg = RECIPES['v1']                      # 50 Ki67 + 50 HE training slides, 10 + 10 validation slides
     run = f'result/<job>/hestft-{cfg.identity_id()}'
 
-DATA (the user, 2026-11-22): the training slides are 50 Ki67 and 50 HE drawn with `split_seed` from `train_set` (`@pure-train`), the
+DATA: the training slides are 50 Ki67 and 50 HE drawn with `split_seed` from `train_set` (`@pure-train`), the
 validation slides 10 + 10 from `val_set` (`@pure-val`). No slide of ki67_with_photo is read (Slides.py refuses one), no photo is read,
 and there is no test split: the decision is the user looking at the masks in the demo.
 '''
@@ -25,7 +25,7 @@ AMP_MODES: Tuple[str, ...] = ('bf16', 'fp32')
 
 @dataclass(frozen=True)
 class TeacherFixConfig(IdentifiedConfig):
-    """The teacher's four label fixes (user 2026-11-22); every default reproduces the teacher before them, so a recipe that does not
+    """The teacher's four label fixes; every default reproduces the teacher before them, so a recipe that does not
     name one keeps its id (BASELINE). Colours are OpenCV HSV (H 0..179, S and V 0..255) on a thumbnail of `thumb_ds`.
 
     A `anchor_px`: with `HestFtConfig.anchor == 'near'`, an extra cell is accepted when HEST tissue lies within this many level-0 px.
@@ -70,7 +70,7 @@ class HestFtConfig(IdentifiedConfig):
     `ink_edits` is the directory of the user's hand-painted ink (one `slide=<stem>.json` a slide, written by the demo's scalescope): the
     cells inside a slide's painted shapes are BACKGROUND, over HEST and uni2_pca alike, applied last (over the fixes A-D too); '' = not
     used (Teacher.labels_id adds each slide's edit content to the labels id when it is set). The directory is in the run id.
-    `scales` are the ds the crops are read at (the user, 2026-11-23: multi-scale training, ds 4, 8 and 16): every scale gets `crops_per_slide`
+    `scales` are the ds the crops are read at (multi-scale training: ds 4, 8 and 16): every scale gets `crops_per_slide`
     crops, read as the deployed plane at that ds, with the ds 4 labels pooled to it (Teacher.Labels.coarsen); evaluation makes each
     checkpoint's masks at every scale. (4.0,) = the single-scale run of v1.
     `teacher_cache` and `workers` say where and how fast, not what: NOT_IDENTITY."""
@@ -133,16 +133,16 @@ RECIPES: Dict[str, HestFtConfig] = {
         base_recipe='hest', extra_recipe='uni2_pca',
         post=MaskPostConfig(threshold=0.5, otsu=False, close=6, open=15, fill_holes=False, min_blob_cells=2, refine='guided',
                             refine_ds=16.0, refine_radius=8, refine_eps=5e-4, refine_band=8, refine_sat=None),   # the demo's tuned line (thumbnail ds 16)
-        train_set='@pure-train', val_set='@pure-half-val',   # user 2026-11-22: val = @pure-half-val (10 Ki67 + 10 HE)
+        train_set='@pure-train', val_set='@pure-half-val',   # val = @pure-half-val (10 Ki67 + 10 HE)
         n_train_per_stain=50, n_val_per_stain=10, split_seed=0, teacher_cache='Masks',
-        anchor='cells', anchor_frac=1e-6, min_anchor_cells=1, band_px=4,     # user 2026-11-22: a component HEST touches at all is accepted
+        anchor='cells', anchor_frac=1e-6, min_anchor_cells=1, band_px=4,     # a component HEST touches at all is accepted
         fix=TeacherFixConfig(anchor_px=0, ink=False, ink_frac=0.25, ink_hue_lo=35, ink_hue_hi=130, ink_s_min=80, ink_v_max=140,
                              ink_black_v=50, edge=False, edge_aspect=5.0, edge_width_px=300, blank=False, blank_std=4.0, thumb_ds=16.0),
         ink_edits='',
         crop=512, crops_per_slide=96, val_crops_per_slide=32,
         sampler='added-edge-uniform', sampler_mix=(0.4, 0.3, 0.3), augment='geom+hed',
         train_parts=('backbone.layer4', 'classifier'),
-        iters=3000, batch=16, lr_head=1e-4, lr_layer4=1e-5, weight_decay=1e-4, amp='bf16',   # user 2026-11-22: 5 epochs: 100 slides x 96 crops = 9600 crops / batch 16 = 600 steps an epoch
+        iters=3000, batch=16, lr_head=1e-4, lr_layer4=1e-5, weight_decay=1e-4, amp='bf16',   # 5 epochs: 100 slides x 96 crops = 9600 crops / batch 16 = 600 steps an epoch
         eval_every=300, warmup=200, seed=0, workers=12, scales=(4.0,)),
     'smoke': HestFtConfig(
         base_recipe='hest', extra_recipe='uni2_pca',
@@ -159,7 +159,7 @@ RECIPES: Dict[str, HestFtConfig] = {
         train_parts=('backbone.layer4', 'classifier'),
         iters=200, batch=16, lr_head=1e-4, lr_layer4=1e-5, weight_decay=1e-4, amp='bf16',
         eval_every=100, warmup=20, seed=0, workers=8, scales=(4.0,)),
-    # the user's multi-scale retraining (2026-11-23): the teacher fixes A-D (near anchor 512 px, ink -> background, thin border lines
+    # the multi-scale retraining: the teacher fixes A-D (near anchor 512 px, ink -> background, thin border lines
     # -> background, near-blank added cells -> ignore), his hand-painted ink, and crops at ds 4, 8 and 16.
     # 100 slides x 96 crops x 3 scales / batch 16 = 1800 steps an epoch; 5 epochs = 9000
     'v2': HestFtConfig(

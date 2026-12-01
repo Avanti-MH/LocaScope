@@ -37,7 +37,7 @@ source deploy/slurm/_env.sh
 #    phase     how openslide samples a level (floor / round / bilinear), per
 #              slide at PHASE_LEVELS, on MASK_CACHE_JOB's hest masks
 #  Best of REPEATS. Run it before and after a change to the read path and
-#  compare the two speed.csv files. Correctness is TestReadPath.sh's.
+#  compare the two speed.csv files. Correctness is the readpath suite's (TESTS=readpath sbatch deploy/slurm/TestSuite.sh).
 #
 #    sbatch deploy/slurm/DiagReadExp.sh
 #    FLOWS="grid" GRID_LEVELS="1" sbatch --job-name=DiagReadExpGridL1 deploy/slurm/DiagReadExp.sh

@@ -29,9 +29,9 @@ source deploy/slurm/_env.sh
 #    camera_effects_<input>_diff.png    |tile - none| x GAIN, with each tile's mean difference
 #    camera_effects_<input>_input.png   what the effects were applied to
 #
-#    sbatch deploy/slurm/ShowCameraEffects.sh
-#    WSI="" sbatch deploy/slurm/ShowCameraEffects.sh          # the checkerboard only
-#    WSI=S1104233,G7E,110208 SEED=3 sbatch deploy/slurm/ShowCameraEffects.sh
+#    sbatch deploy/slurm/Demo/ShowCameraEffects.sh
+#    WSI="" sbatch deploy/slurm/Demo/ShowCameraEffects.sh          # the checkerboard only
+#    WSI=S1104233,G7E,110208 SEED=3 sbatch deploy/slurm/Demo/ShowCameraEffects.sh
 # =============================================================================
 WSI="${WSI-BRACS_1003694}"      # a slide name (BRACS is SVS, 4x per level); empty: no slide
 LEVEL="${LEVEL:-1}"          # the pyramid level the crop is read at

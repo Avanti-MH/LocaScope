@@ -188,9 +188,7 @@ TRAIN_EXTRA_ARGS=""
 #
 #     MASK_CACHE_JOB        the masks: Masks, the cache every trainer and bench
 #                           shares
-#     DRAW_CACHE_JOB        the draws: MppRoutingHead, where both trainers' draws
-#                           still are under this package's old name (the masks
-#                           moved to Masks on 2026-10-20)
+#     DRAW_CACHE_JOB        the draws: MppRoutingHead, where both trainers' draws are kept
 #
 # The val and test sets are VAL_DATASET and TEST_DATASET above, virtual datasets
 # written by deploy/slurm/MakeDataset.sh.

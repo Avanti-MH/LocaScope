@@ -15,7 +15,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 #: Real photos (ki67_with_photo) only validate: no slide of it is trained on (DataConfig.forbidden), no setting here is chosen from
-#: them, and nothing of the training flow reads them. The validation photos: scratch/diag/a1_phase/coae_val_fovs.py.
+#: them, and nothing of the training flow reads them.
 
 FRAMES: Tuple[str, ...] = ('scan', 'input')
 SIGNALS: Tuple[str, ...] = ('localphase', 'congruency', 't_weighted')
@@ -53,7 +53,7 @@ class FmConfig:
     `cap` pair with them by position. `lora` adds rank-`lora_rank` adapters to every block's attention qkv (the arms 3, 4); else the FM
     is frozen (arms 1, 2)."""
     encoder:   str               = 'gigapath'
-    # NO real photo sets anything here (the user, 2026-11-07): the layers, their start and their caps may come only from scans and their
+    # NO real photo sets anything here: the layers, their start and their caps may come only from scans and their
     # simulations. Until such a measurement exists: every tenth of the depth, equal start, no cap.
     # every tenth of the depth: gigapath (40 blocks) -> blocks 4, 8 .. 40 (1-based), uni2 (24) -> 2, 5, 7, 10, 12, 14, 17, 19, 22, 24
     layers:    Tuple[Union[int, float], ...] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
@@ -63,7 +63,7 @@ class FmConfig:
     lora_rank: int               = 8
     lora_alpha: float            = 16.0
     # the FM's weight dtype: 'bf16' (the weights cast to bfloat16, no autocast in the FM) or 'fp32' (float32 weights under the caller's bf16
-    # autocast). absent = fp32 (every checkpoint before 2026-11-15); bf16 is given explicitly by `--fm-dtype` (CoaeTrain.sh does it for the
+    # autocast). absent = fp32 (a checkpoint that does not save it); bf16 is given explicitly by `--fm-dtype` (CoaeTrain.sh does it for the
     # experiment arms). LoRA needs float32 weights.
     weights_dtype: str           = 'fp32'
 

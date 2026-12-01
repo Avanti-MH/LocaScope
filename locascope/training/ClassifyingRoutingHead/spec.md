@@ -1,16 +1,16 @@
 # ClassifyingRoutingHead — spec
 
-> **2026-11-02 核對（只列程式碼裡查得到的；正文是 2026-09 的設計與當時的狀態，沒有逐段改）：**
-> - 套件現在是 `Datasets.py`、`Runtime.py`、`cli/{train,evaluate}.py`。通用的 head／checkpoint 元件在 `locascope/core/networks/`
->   （`Heads.py`、`common/Head.py`、`common/Checkpoints.py`），`stage1_estimation/ClassifierEstMpp.py` 直接用它們
->   （`Runtime.py` 開頭的 docstring 說明了這個分法）。
-> - 「No rendered corpus on disk」一節是現況：`Datasets.py` 現在只有 manifest（位置）＋ `iterate_epoch` ＋
->   `render_row`，val／test 與訓練走同一條迴圈。「Caching」「Status (2026-09-16)」「Splits, and what may look at which」「The manifest cache is keyed by a hash」四節（寫的是已刪除的做法）已在 2026-11-02 刪掉。
-> - 程式裡已找不到的名稱：`write_manifest`/`read_manifest`。「Files」一節對 `Datasets.py` 的描述已照現況改過。`_CameraBank`、`_render_row` 現在叫 `CameraBank`、`render_row`；
->   `RoutingHeadDataset`、`collate_routing_batch`、`iterate_epoch` 還在。
-> - val／test 集是 `locascope/cli/build_cache/make_dataset.py` 寫下的虛擬 dataset（`@pure-train`、`@legacy-val`、`@legacy-test`），
->   不是由 `--seed` 現算（`cli/train.py`、`cli/evaluate.py` 的 docstring）。
-> - 權重檔名以 `--` 分段、含資料來源與 loss，見「Weight files」一節（已改成現況）。
+> **Where the text below matches the code (only what the code shows; the body is the design as first written):**
+> - The package is `Datasets.py`, `Runtime.py`, `cli/{train,evaluate}.py`. The generic head / checkpoint parts are in `locascope/core/networks/`
+>   (`Heads.py`, `common/Head.py`, `common/Checkpoints.py`), which `stage1_estimation/ClassifierEstMpp.py` uses directly
+>   (the docstring at the top of `Runtime.py` explains the split).
+> - The "No rendered corpus on disk" section is current: `Datasets.py` holds only the manifest (positions) + `iterate_epoch` +
+>   `render_row`, and val / test run through the same loop as training.
+> - `write_manifest` / `read_manifest` do not exist. The `Datasets.py` description in "Files" is current. `CameraBank`, `render_row`,
+>   `RoutingHeadDataset`, `collate_routing_batch` and `iterate_epoch` exist.
+> - The val / test sets are the virtual datasets written by `locascope/cli/build_cache/make_dataset.py` (`@pure-train`, `@legacy-val`, `@legacy-test`),
+>   not computed from `--seed` (docstrings of `cli/train.py`, `cli/evaluate.py`).
+> - Weight file names are split by `--` and carry the data source and the loss: see "Weight files".
 
 Trains a classifier head that routes an unknown tile/photo to the DsLadder
 rung (equivalently, the mpp) it was taken at. Sits next to `KnnEstMpp`
@@ -71,7 +71,7 @@ nothing to gain from adding that step here.
 | # | Head | Baseline | Trained? | Status / why |
 |---|---|---|---|---|
 | 2-1 | Linear (on frozen features) | 2 | head only | **main line** — matches the shape ConvNeXt V2's own released head reduces to (`NormMlpClassifierHead` with `hidden_size` unset, i.e. Norm + one Linear, no hidden layer) and the standard linear-probe convention (SimCLR/CLIP) for measuring representation quality without letting head capacity mask it |
-| 2-2 | NCM (nearest class mean, cosine) | 2 | no training — one averaging pass | free second arm, floor for "how separable are the frozen features already". **Not built** (still absent as of 2026-11-02; `Runtime.py` notes it too). Not blocked on design but on plumbing: it fits statistics in one pass, so it needs a fit-once path beside `train()`'s `backward()`/`step()`, and because training photos are rendered fresh every epoch the accumulation has to stream (per-class sums and counts) rather than hold a feature matrix |
+| 2-2 | NCM (nearest class mean, cosine) | 2 | no training — one averaging pass | free second arm, floor for "how separable are the frozen features already". **Not built** (`Runtime.py` notes it too). Not blocked on design but on plumbing: it fits statistics in one pass, so it needs a fit-once path beside `train()`'s `backward()`/`step()`, and because training photos are rendered fresh every epoch the accumulation has to stream (per-class sums and counts) rather than hold a feature matrix |
 | 2-3 | ArcFace-margin head (`ArcFaceHead`, arm `arcface`) | 2 | head only | **implemented.** Weight rows and features both L2-normalised, so each row is a learned prototype direction and the logit is `s*cos(theta)` — the SAME geometry as 2-2, with the prototypes learned rather than averaged, which is what makes 2-2/2-3 a pair worth running together. ArcFace over CosFace was the user's call; `s=64`, `m=0.5`, the paper's own values. `s` and `m` are CONSTANTS, not parameters: the margin's only effect is to raise the training loss (`dL/dm > 0` everywhere), so learning it drives it to zero unless a counter-reward term is added whose weight is then the hyperparameter (AdaptiveFace) — and `s`, having no such contradiction, instead drifts up until it saturates. Sweep them, do not learn them. Caveat to read the result with: on baseline 2 the encoder is frozen, so the margin cannot compact the feature clusters the way it does in ArcFace's own setting — what remains is the re-weighting of samples near a boundary, which is aimed at this task's actual failure mode (adjacent rungs on a 2x pyramid) |
 | 2-4 | Gaussian / Mahalanobis classifier | 2 | fits mean+covariance, no deep training | named, not yet detailed — NCM's covariance-aware generalisation. **Not built**, same plumbing reason as 2-2 (the stream also accumulates `sum(x x^T)`). At D=1536 it has exactly one viable form: a POOLED covariance with shrinkage toward `(tr/D)*I`, i.e. LDA — a per-class covariance is 2.4M parameters six times over, far past what the sample count supports, and inverting a badly estimated one amplifies precisely the noise directions. With equal priors and a shared covariance `-d^2` collapses to a LINEAR classifier, so 2-4 against 2-1 is the same decision family: boundary computed from statistics vs learned by SGD |
 | 2-5 | MLP (Linear→GELU→Dropout→Linear) on frozen features | 2 | head only | **observation arm**, parallel to 3-2 — same question (does extra head capacity help or hurt), asked on the frozen-feature side instead of the fine-tuned side |
@@ -146,7 +146,7 @@ batched as PyTorch's own `weight=` convention: `Σ_i w_{y_i} L_i / Σ_i w_{y_i}`
 **3a. + class imbalance + ordinal regression term (A, minimal diff).**
 Penalises HOW FAR the prediction's own expected rung is from the true one.
 Adds one soft-regression term on top of the weighted CE, and weights it the
-same way (user, 2026-09-24) -- unweighted, it is a plain batch mean, and
+same way -- unweighted, it is a plain batch mean, and
 rung 32 (0.3 per cent of the training manifest) barely moves it:
 
 ```
@@ -337,7 +337,7 @@ different code paths: `capture`/`capture_with_gt` gain an optional `rng`
 parameter (`capture(self, x, y, rotation=None, rng=None)`), used INSTEAD of
 `self._py_rng` for that one call when given, falling back to the existing
 behaviour when it is not — every one of `Camera`'s eight remaining callers
-(`bench_offgrid_score.py`, `query_sim/
+(`query_sim/
 generator.py`, ... — see the session log's usage survey) is unaffected.
 `RoutingHeadDataset` then reuses ONE `Camera` per WSI (cheap: the WSI handle
 opens once) for both splits, and only EVAL passes a `rng` derived from the
@@ -357,8 +357,7 @@ worker happens to touch that WSI first).
 ### Position sampling ("disjoint lattice")
 
 Per WSI, per rung: `DsLadder(rungs=DEFAULT_RUNGS).plan_for(wsi, tile_size)` +
-`TileSampler` with plain default `RichnessConfig()` (SuperPoint stageA's own
-recipe — caps `bg85_95`/`bg95_100` at 0) and `OverlapConfig()` (0 overlap).
+`TileSampler` with plain default `RichnessConfig()` (caps `bg85_95`/`bg95_100` at 0) and `OverlapConfig()` (0 overlap).
 "Disjoint" means one draw per WSI never repeats a position. It does NOT mean a
 ref/query split — there is no KNN reference bank here, every drawn position
 is directly a training example. Train and eval never share a WSI (different
@@ -586,7 +585,7 @@ a seed is one library version away from quietly putting val slides into test.
 
 Val spans both eval datasets deliberately: selecting on it selects for
 cross-dataset generalisation, which is the thing this package exists to
-measure. There is still no in-domain val, per the user's own call —
+measure. There is deliberately no in-domain val:
 ki67_with_photo already plays that role.
 
 `best` is by val `level_accuracy`, and it is a meaningful quantity only because

@@ -4,7 +4,7 @@
     stats = crop_stats(pred, lab, hest)          # one batch of crops: how the prediction sits on the teacher's labels
     lines = summarise(rows)                      # text: totals and per-slide lists by ds, arm and stain
 
-THE THREE THINGS TO READ (the user, 2026-11-22). Ki67: how much LESS tissue the new mask holds than uni2_pca (`S_over_U`, `U_not_in_S`) and how much MORE
+THE THREE THINGS TO READ. Ki67: how much LESS tissue the new mask holds than uni2_pca (`S_over_U`, `U_not_in_S`) and how much MORE
 than the old HEST (`S_over_H`, `added_over_H`). HE: whether the new mask is worse than the old HEST -- its agreement (`iou_SH`) and its area difference,
 with the over-marked (`added_over_H`: S and not H) and under-marked (`under_of_H`: H and not S) cells of every slide listed.
 '''

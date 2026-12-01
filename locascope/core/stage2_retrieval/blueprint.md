@@ -1,11 +1,6 @@
 # Stage 2 重構藍圖
 
-> **狀態：重構已完成（2026-11-02 核對並瘦身）。** 這份原本是施工依據：目標、`Retriever.py` 的介面草稿、每個檔案的架構、
-> pipeline／bench 的串接、產物表、施工順序。完成之後，目標與介面草稿的內容已經在 `Retriever.py` 開頭的 docstring 裡；
-> 檔案架構與產物表隨程式改了名（草稿裡的 `Context.frame_at`、`ArmTables.arm_entry`、`ArmTables.add_level`、
-> `truth_rank_offset_in_all`、`stage2_output`、`max_rot_per_place` 現在都不存在）；施工順序與驗證紀錄過時了。這些都刪掉了
-> （原文：`git show HEAD:stage2_retrieval/blueprint.md`，在 commit 這次瘦身之前 HEAD 就是原文）。
-> 留下：名詞與規則、串接與 id／cache 的規則、實作時與草稿不同的決定、附錄 A 各方法的資料流。
+> **狀態：重構已完成。** 目標與介面的內容在 `Retriever.py` 開頭的 docstring 裡。這份只留：名詞與規則、串接與 id／cache 的規則、實作時的決定、附錄 A 各方法的資料流。
 > 介面的現況看 `Retriever.py`、`MultiPhases.py`、`Context.py`、`StageInterface.py`。GloRet／LogLoRet（`RetrieverGloRet.py`）見 `proposal.md`。
 
 ---

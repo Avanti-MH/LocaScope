@@ -25,7 +25,7 @@ number of it a field of the config:
      that many level px); the list is `top_candidates`' (the best `raw_topk`, `min_sep_tiles` apart a rotation).
 
 The windows are the lattice windows every stage-2 method lists, so stage 3 reads them as any other; a window's shift places it where
-the tiles found it. The analysis behind it: scratch/diag/a1_phase/a1_phase_localize.py (ExpA1Full), WinEmbedGapReport.md."""
+the tiles found it. The analysis behind it: ExpA1Full, WinEmbedGapReport.md."""
 
 from __future__ import annotations
 

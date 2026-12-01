@@ -9,7 +9,7 @@
 #   pandas                     locascope/cli/plot/plot_locascope.py 的 join table
 #   openslide + openslide-python   WSI 讀取
 #   python-dotenv              locascope/core/backbones/*.py 讀 HF token
-#   wandb                      training/*/Runtime.py、SuperPoint/Trainer.py
+#   wandb                      training/*/Runtime.py
 #   ruff                       Makefile `make lint`
 #
 # 移除：CUDA toolkit / ffmpeg / X11 等 conda 系統套件（torch wheel 自帶 CUDA runtime，

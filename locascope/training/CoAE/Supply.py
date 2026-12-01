@@ -286,8 +286,7 @@ def probe_plans(seed: int, labs: Dict[str, LabGap]) -> Tuple[List[Geometry], Lis
     """The probe's frames and views of a place, no pixel made: the frames' geometries (4 + len(labs)) and (kind, frame index, shot) a
     view, always in this order (K = 4 + 2 x len(labs)): the anchor (ref, level 0: the gallery; frame 0); `twin:<source>` the source
     alone (frame 0, a shot); `sib:interp` the framing resampled half a pixel and nothing else; `sib:light`, `sib:large` the geometry
-    of that level alone; `both:<source>` both (its own frame at level large, a shot), as a photo meets a search (logs
-    before 2026-11-15 call this kind `real:<source>`; it is a simulation, not a real photo)."""
+    of that level alone; `both:<source>` both (its own frame at level large, a shot), as a photo meets a search (it is a simulation, not a real photo)."""
     rng: random.Random = random.Random(seed)
     geos: List[Geometry] = [Geometry()]
     views: List[Tuple[str, int, Optional[Shot]]] = [(PROBE_ANCHOR, 0, None)] + [(f'twin:{s}', 0, draw_shot(lab, rng)) for s, lab in labs.items()]

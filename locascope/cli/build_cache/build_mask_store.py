@@ -57,8 +57,8 @@ from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker       
 from locascope.core.backbones.Uni2PcaSeg import Uni2PcaSegConfig                     # noqa: E402
 
 #: The measured tissue fractions on this project's own slides, for reading the
-#: printed number against. BRACS from test_EoMT's stratified_positions docstring
-#: and the SlideWinTest log; Ki67 from the same docstring.
+#: printed number against. BRACS from `stratified_positions`'s docstring
+#: in Uni2PcaSeg.py; Ki67 from the same docstring.
 _REFERENCE = 'BRACS 20.8-38.2%, Ki67 3.5-9.2%'
 
 

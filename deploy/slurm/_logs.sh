@@ -1,4 +1,4 @@
-# Sourced by _env.sh (so by every jobscript). Not executable and not a job: it keeps ONE log per job (user, 2026-11-26).
+# Sourced by _env.sh (so by every jobscript). Not executable and not a job: it keeps ONE log per job.
 # A job that writes its output in pieces -- the processes of a torchrun, the shards of one job, the tasks of an array -- ends with one main log
 # and nothing else: the pieces are appended to it and deleted. Two cases, one helper:
 #

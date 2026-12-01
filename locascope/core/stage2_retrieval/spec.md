@@ -7,12 +7,12 @@ Stage 2 把一張 query 對到 WSI 上的候選視窗，分兩階段：
 
 檢索階段不產生更細的物理位置；位置細化是 stage 3 的事。
 
-狀態（2026-10-26）：`proposal.md` 的兩個新架構（GloRet、LogLoRet）與統一訓練框架（`training/GloRet`）已實作，見下面「新的架構與統一訓練框架」；本段以下是 2026-10-19 的狀態。程式的**結構**照 `blueprint.md` 重構過：每個方法都是一個 `Retriever`
+狀態：`proposal.md` 的兩個新架構（GloRet、LogLoRet）與統一訓練框架（`training/GloRet`）已實作，見下面「新的架構與統一訓練框架」。程式的**結構**照 `blueprint.md` 重構過：每個方法都是一個 `Retriever`
 （`Retriever.py`），reranker 是吃上游名單的 retriever，`MultiPhases` 串接，pipeline 與 bench 同一個
 config 就是同一個 cache entry。本文件以下講的是**方法本身**（演算法、損失、訓練、評估），仍然有效；
 講介面的段落（`RetrievalContext`、`ScoredReranker`、`TwoPhase`、`OutputPolicy`、`UnionRetriever`）
 是重構前的接法，已由 `Retriever.py` 開頭的 docstring 與 `blueprint.md` 第二、三節取代，留在下面只為了說明當初的設計理由。測試用
-`sbatch deploy/slurm/WinEmbed/TestRerank.sh`。標〔待驗證〕的是還沒用資料或程式確認的假設。
+`TESTS=retriever sbatch deploy/slurm/TestSuite.sh`。標〔待驗證〕的是還沒用資料或程式確認的假設。
 
 | 部分 | 在哪裡 | 測試 |
 |---|---|---|
@@ -34,7 +34,7 @@ config 就是同一個 cache entry。本文件以下講的是**方法本身**（
 與 reranker 讀法；訓練的 crash-resume；S4 沒有單元測試。
 與前面設計的小差異：位置偏移的方法叫 `shift_px()`（level px）；`WinEmbedder` 沒有鄰居混合層（見 F3）。
 
-## 新的架構與統一訓練框架（`proposal.md`，2026-10-26）
+## 新的架構與統一訓練框架（`proposal.md`）
 
 `proposal.md` 在本文件的方法之外提出**兩個架構**和**一個訓練框架**。它們不取代上面的第一、二階段方法，而是把 F3 `WinEmbed`（學習式視窗 embedding）和 S5 `TileGT`／S2 `CorrNet`（學習式重排）推廣、並用同一套訓練流程訓練；`training/WinEmbed` 仍在，目前 bench 裡的 `winembed`、`tilegt`、`corrnet` arm 讀的是它的權重。
 
@@ -62,10 +62,10 @@ config 就是同一個 cache entry。本文件以下講的是**方法本身**（
 
 | 目的 | 指令 |
 |---|---|
-| 正式矩陣（11 個 job、29 隻 arm） | `deploy/slurm/GloRet/GloRet.sh` 開頭列出每個 job 的指令（`TOP_P`、`HEADS`、`POOLING`） |
-| attnpool 三階段 | `bash deploy/slurm/GloRet/GloRetAttnPool.sh`（`JOB=ExpGloRetAttnPool` 為縮小的實驗） |
-| 訓練機制與 arm 的篩選 | `ROUND=1..4 bash deploy/slurm/GloRet/ExpGloRetScreen.sh`：1 候選與 `--top-p`；2 標籤；3 溫度、學習率、寬度、decoder、輔助 loss；4 十五個 arm（gigapath `cls`） |
-| 測試 | `sbatch deploy/slurm/GloRet/TestGloRet.sh`（41 項，合成資料） |
+| 正式矩陣（11 個 job、29 隻 arm） | GloRet 的 job 腳本已移除；每個 job 的參數是 `TOP_P`、`HEADS`、`POOLING` |
+| attnpool 三階段 | 腳本已移除；`JOB=ExpGloRetAttnPool` 為縮小的實驗 |
+| 訓練機制與 arm 的篩選 | 腳本已移除；`ROUND=1..4`：1 候選與 `--top-p`；2 標籤；3 溫度、學習率、寬度、decoder、輔助 loss；4 十五個 arm（gigapath `cls`） |
+| 測試 | `tests/TestGloRet/`（41 項，合成資料） |
 
 ### 狀態
 
@@ -563,7 +563,7 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 
 **端到端**：選出最佳鏈後跑 `BenchLocaScope --stage2 twophase:<recipe> --stage3-topk K′`，再用 `AnalyzeLocaScope` 看 stage 2 漏掉率與 funnel。
 
-**單元測試**（`tests/TestRerank/`）：
+**單元測試**（`tests/TestRetriever/`）：
 - `WindowBatch.cos` 的平均等於第一階段分數（逐位元一致）。
 - F1 積分圖等於暴力平均；F2 在 `m = ∞` 時等於 slidewin 分數的和。
 - S0 在只有 main 時退化成第一階段。
@@ -585,7 +585,6 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 | `stage2_retrieval/Retriever{SlidingWinSimRot,BagOfTiles,TileVote,ClusterBow,WinEmbed}.py` | 第一階段（各有 config 與 recipe） |
 | `stage2_retrieval/RetrieverGloRet.py`、`locascope/core/networks/GloRet.py` | `RetrieverGloRet`（Arch 1）、`RerankerGloRet`、`RerankerLogLoRet`（Arch 2）與網路 |
 | `training/GloRet/` | 統一訓練框架：`Supply`（FoV、level、標籤）、`Items`、`Pool`、`Full`（Gradient Cache）、`Rerank`、`Episodes`、`Lazy`、`Losses`、`Steps`、`cli/train.py` |
-| `deploy/slurm/GloRet/*.sh` | `GloRet.sh`（正式矩陣）、`GloRetAttnPool.sh`、`ExpGloRetScreen.sh`、`ExpGloRetFull.sh`、`TestGloRet.sh` |
 | `tests/TestGloRet/` | 測試 |
 | `stage2_retrieval/RerankerScorers.py` | S0、S1、S2（免訓練）、S6 |
 | `stage2_retrieval/RerankerEncode.py` | S3、S4、`xenc` |
@@ -597,15 +596,15 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 | `locascope/core/networks/Checkpoints.py` | 新增 `save_rerank_checkpoint` / `build_rerank_from_checkpoint`（只新增函式） |
 | `training/WinEmbed/` | `Labels.py`、`Visits.py`（visit）、`Embed.py`、`Losses.py`、`Metrics.py`、`Steps.py`、`Usage.py`、`Runtime.py`、`cli/{train,fit_stack}.py` |
 | `locascope/cli/bench/RetrieverArms.py`、`bench_stage2_retriever.py` | 評估（每個 arm 有 whole 與 production 兩種模式） |
-| `deploy/slurm/WinEmbed/*.sh` | `WinEmbed.sh`（訓練）、`FitStack.sh`、`TestRerank.sh`；沒有 Prepare job：P1 到 P3 現做現用 |
-| `tests/TestRerank/` | 測試 |
+| `deploy/slurm/WinEmbed/*.sh` | `WinEmbed.sh`（訓練）、`FitStack.sh`；沒有 Prepare job：P1 到 P3 現做現用 |
+| `tests/TestRetriever/` | 測試 |
 
 ## 基礎模組改動
 
 能不改就不改；必要的改動如下，**每一項動手前需要明確批准**。
 
-> 2026-11-02 核對：下表是當時的紀錄。`locascope_environment.yml` 在 repo 外（`/work/u26130998/`），
-> repo 內的 `environment.yml` 已含 `faiss-cpu==1.13.0`。「未測」「未做」是當時的狀態，沒有逐項重核。
+> 下表是環境改動的清單。`locascope_environment.yml` 在 repo 外（`/work/u26130998/`），
+> repo 內的 `environment.yml` 已含 `faiss-cpu==1.13.0`。「狀態」欄沒有逐項重核。
 
 | 檔案 | 改動 | 原因 | 狀態 |
 |---|---|---|---|
@@ -653,9 +652,9 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 5. Stage 3 要求旋轉正確（硬要求）：旋轉不對的候選視為未命中；位置對但旋轉錯的窗口是負例（旋轉難負例）。
 6. 支援巢狀 config 的 tuple（不影響現有 id）。
 7. 安裝 `faiss-cpu` 並更新 yml（已完成）。
-8. （2026-10-26）GloRet 與 LogLoRet 用同一套訓練框架：item 來源（`level`/`list`）、角色（`retriever`/`reranker`）、`--top-p`（比例或個數）是三個獨立的軸，每個 head 可以有自己的旗標，一個設定就是一個 head。
-9. （2026-10-26）名單裡沒有任何正例時把答案的窗加進 item，不跳過 FoV；驗證不補。
-10. （2026-10-26）attnpool 的階段 B 不讀整個細層：窗被用到才讀它底下的 tile，pool 的選法與其他階段相同。
+8. GloRet 與 LogLoRet 用同一套訓練框架：item 來源（`level`/`list`）、角色（`retriever`/`reranker`）、`--top-p`（比例或個數）是三個獨立的軸，每個 head 可以有自己的旗標，一個設定就是一個 head。
+9. 名單裡沒有任何正例時把答案的窗加進 item，不跳過 FoV；驗證不補。
+10. attnpool 的階段 B 不讀整個細層：窗被用到才讀它底下的 tile，pool 的選法與其他階段相同。
 
 **待量測 / 待驗證**
 1. `pos_iou`、`hit_iou`、`loc_min_iou` 的預設值（0.5 / 0.5 / 0.1）是起始值，要用資料看正例數量與 stage 3 的實際成功率後再定。

@@ -1,6 +1,6 @@
 # CoAE 規格
 
-本檔描述方法的現況（程式在 `locascope/training/CoAE/*.py`），不含歷史；變更只留在最後的變更紀錄。代號的定義見 `locascope/training/NAMES.md`；文件與程式不一致時以程式為準。
+本檔描述方法的現況（程式在 `locascope/training/CoAE/*.py`），不含歷史。代號的定義見 `locascope/training/NAMES.md`；文件與程式不一致時以程式為準。
 
 ## 1. 目的與研究條件
 
@@ -127,7 +127,7 @@ FM 目前用 gigapath（凍結）；LoRA 與 `fmresidual` 的開關仍在，沒�
 - 每個輸出都要有內容損失：`w_recon` 為 0 只在帶對比的實驗 arm（`vnce`、`dnce`、`lnce`）允許；`w_pool` 為 0 是消融，實驗 arm 可用 `hnce` 取代。`nce` 的標準權重 0.5；`tau` 的預設 0.1（兩種對比共用，不進 arm 名）。
 - 所有損失都依位置的層級權重加權。`w_recon`、`w_pool` 為 0 時兩項照算、乘 0 後照加，所以 DDP 沒有無梯度的參數，log 照有這兩欄。
 - 主線的不變性與區分性只來自訊號目標：不同來源、不同擾動的 view 之間不直接算相似度損失，也沒有以來源為對象的損失；來源不變性來自「twins 的目標是同一張」，幾何不變性來自「同位置的 cls′ 目標是同一個」。
-- 實驗 arm 的例外（使用者，2026-11-16）：上一條的本意是，直接在模型的輸出上做跨來源的對比，可能只學到看過的來源、沒看過的來源就失效。為了量這件事，允許帶 `V`、`H`、`D`、`L` 的實驗 arm 加 cls′ 或線性頭上的 view 對比、decoder 輸出或 latent 上 twins 之間的對比，並可把 `w_recon`、`w_pool` 設為 0。這些 arm 只用來比較來源泛化（訓練時留出 `ad-chroma4`）：不得當預設 arm 或正式 arm，不得當 `M-realtest` 的被測 arm。本條是否放寬，等實驗結果由使用者決定。`nce`（`N`）不是例外：它的正例是位置的描述子，不是別的 view。
+- 實驗 arm 的例外：上一條的本意是，直接在模型的輸出上做跨來源的對比，可能只學到看過的來源、沒看過的來源就失效。為了量這件事，允許帶 `V`、`H`、`D`、`L` 的實驗 arm 加 cls′ 或線性頭上的 view 對比、decoder 輸出或 latent 上 twins 之間的對比，並可把 `w_recon`、`w_pool` 設為 0。這些 arm 只用來比較來源泛化（訓練時留出 `ad-chroma4`）：不得當預設 arm 或正式 arm，不得當 `M-realtest` 的被測 arm。本條是否放寬，等實驗結果由使用者決定。`nce`（`N`）不是例外：它的正例是位置的描述子，不是別的 view。
 
 ## 6. arm
 
@@ -162,7 +162,7 @@ job script `deploy/slurm/CoAE/CoaeTrain.sh` 一個 arm 一個 job，以環境變
 | `LH2`、`RV2` | 對比加在 latent；對比加在 cls′ | `CoAE.Q6` |
 | `RP3.pool16.epochs24`、`RP3.slides50.epochs6` | 每格位置數 1/8、slide 減半，總步數相同 | `CoAE.Q7` |
 | `RP3.pool512.epochs12`（核心依 `CoAE.Q6`） | 正式的版本：池子 512、12 個 epoch、FM 全精度 | `CoAE.Q8` |
-| `RP3.epochs0`、`RP3.noperturb.epochs0`、`RP3.lightperturb.epochs0`、`RP3.desc8.epochs0` | 訓練前審核（`CoaeAudit.sh`，job `ExpCoaeAudit`）：只建探針、量一次 | `CoAE.Q1` 的前置 |
+| `RP3.epochs0`、`RP3.noperturb.epochs0`、`RP3.lightperturb.epochs0`、`RP3.desc8.epochs0` | 訓練前審核（`CoaeTrain.sh` 設 `COAE_EPOCHS=0`，job `ExpCoaeAudit`）：只建探針、量一次 | `CoAE.Q1` 的前置 |
 
 ## 7. 量測與判準
 
@@ -244,7 +244,7 @@ job script `deploy/slurm/CoAE/CoaeTrain.sh` 一個 arm 一個 job，以環境變
   | 找到的張數 | 結論 |
   |---|---|
   | ≥ 1805 | 追平 phasetiles |
-  | ≥ 1708 | 通過（85 %；使用者 2026-11-15） |
+  | ≥ 1708 | 通過（85 %） |
   | 1419–1707 | 有幫助、未通過；另需 slidewin gigapath 找到的 1319 張裡遺失 ≤ 66、真值命中 ≥ 1305，遺失條件不符時降為「互有得失」 |
   | 1269–1418 | 持平 |
   | < 1269 | 變差 |
@@ -257,7 +257,7 @@ job script `deploy/slurm/CoAE/CoaeTrain.sh` 一個 arm 一個 job，以環境變
 | 檔案 | 內容 |
 |---|---|
 | `Config.py` | 所有超參數（config 欄位）；`LEVELS`、`MECHANISMS`、`VARIANTS`；`ProbeConfig`；arm 代號與長名的表（`LOSS_TERMS`、`NAME_PARTS`、`DIR_PARTS`、`UNNAMED`）與 `config_of_arm`、`config_of_dir` |
-| `Sims.py` | lab（`query_sim` 的 gap 加 scratch `LabGap` 的移植，只做光度、沒有 codec）、`Shot`、`draw_shot`（抽光度參數，不做像素）、`Geometry`、`draw_geometry`（依擾動程度抽）、`frame`（取景加畸變的 CPU 定義：測試的參考） |
+| `Sims.py` | lab（`query_sim` 的 gap 加 `LabGap`，只做光度、沒有 codec）、`Shot`、`draw_shot`（抽光度參數，不做像素）、`Geometry`、`draw_geometry`（依擾動程度抽）、`frame`（取景加畸變的 CPU 定義：測試的參考） |
 | `GpuSims.py` | GPU 上的取景（`frames`）與光度模擬（`simulate`）；與 CPU 版的對照在 `tests/TestCoAE/test_sim_gpu.py` |
 | `CoFigure.py` | 訊號、`field_maps`、`view_targets`、`targets_of_views`、`place_moments`、`shared_moments`；舊的對齊路徑（`place_targets` 等）留著，訓練不呼叫 |
 | `Supply.py` | 位置清單與池子、epoch 的列單、讀 scan 與抽 view 的參數（worker process 加共享記憶體）、組 batch；探針（`probe_plans`、`probe_set`） |
@@ -270,7 +270,7 @@ job script `deploy/slurm/CoAE/CoaeTrain.sh` 一個 arm 一個 job，以環境變
 
 stage 2 的接法：`core/stage2_retrieval/ArmSpec.py`（arm 文法與 `COAE_PARTS`）、`core/backbones/CoaeEncoder.py`、`CoaeUsages.py`。
 
-job script（`deploy/slurm/CoAE/`）：`CoaeTrain.sh`（一個 arm 一個 job）、`CoaeAudit.sh`（訓練前審核）、`CoaeProbeCheck.sh`（對既有 checkpoint 重量探針）、`CoaeRealCofig.sh`、`TestCoae.sh`（單元測試 `tests/TestCoAE/test_coae.py`、`test_coae_slide.py`，加小訓練）。
+job script（`deploy/slurm/CoAE/`）：`CoaeTrain.sh`（一個 arm 一個 job）、`CoaeProbeCheck.sh`（對既有 checkpoint 重量探針）、`CoaeRealCofig.sh`、`TestCoae.sh`（單元測試 `tests/TestCoAE/test_coae.py`、`test_coae_slide.py`，加小訓練）。
 
 ## 9. 已知的限制
 1. 層混合的層、初始權重、上限不能用任何真實照片決定；目前預設每 4 個 block 取一層（4–40）、初始權重相同、不設上限。要設先驗只能從 scan 與模擬量。
@@ -286,15 +286,3 @@ job script（`deploy/slurm/CoAE/`）：`CoaeTrain.sh`（一個 arm 一個 job）
 11. 損失還沒有註冊制：每個損失在 `train.py` 裡各一段；新增損失要同時改 `train.py` 與 `LOSS_TERMS`。
 12. 降低光度模擬的 CPU 成本暫不做（1 GPU 時 GPU 約有六成時間在等資料）。
 13. LoRA rank 8（作用在 attention 的 qkv）、Swin 每階段 2 個 block、ConvNeXt 每個解析度 2 個 block，都依建議，沒有實驗依據。
-
-## 10. 變更紀錄
-| 日期 | 改了什麼 | 為什麼 | 出處 |
-|---|---|---|---|
-| 2026-11-07 | 規格定稿：重建加 cls′ 的內容損失、瓶頸雜訊、探針 | 不變性與區分性只來自訊號目標 | 本檔前身 |
-| 2026-11-15 | 改成 twins 與 siblings 的設計；共通圖鋪滿 FM 的視野；描述子 29×4×4；探針改在 `Data.probe` | 舊設計的 view 沒有只差一個因素的配對；目標與輸入的格對不齊 | 本檔前身 |
-| 2026-11-15 | 固定池子、1 GPU、每 GPU 128 個位置、續跑、`--probe-every` | 實驗 arm 要在 1.6 GPU-h 級的成本下跑完 | 本檔前身 |
-| 2026-11-16 | 探針加 `head`、`fm+head`、`spread`、`by_cell`；損失加 `nce` | 缺的是展開，不是消耗；結果要能格重抽 | 變更書 |
-| 2026-11-16 | 損失加 `vnce`、`hnce`、`dnce`、`lnce`（只給實驗 arm）；加實驗 arm 的例外條款 | 量來源泛化與兩支各用訊號目標或對比 | 使用者 2026-11-16 的決定 |
-| 2026-11-16 | arm 改用代號與長名兩套名字，由 `Config.py` 的表產生；代號字典搬到 `NAMES.md` | 一個名字只有一個來源；舊代號停用 | 名稱體系 v2 與文件規範 |
-| 2026-11-16 | 判準改名為 `Gate.CoAE.*`、`Gate.shared.*`；`M-realtest` 的分段合成一套 | 判準的名字要說出它檢查的事 | NAMES.md |
-| 2026-11-16 | 全文依文件規範重排：只寫現況，歷史移到本表 | 舊內容混有已取代的設計與狀態 | 文件規範 |

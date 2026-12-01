@@ -16,7 +16,7 @@
 #  Fill the mask store: one tissue mask per slide, for the recipe you name.
 # =============================================================================
 #
-# Moved out of SuperPathPointJobs/ (where it was the UNI2-PCA mask of twelve fixed slides, then a tile-yield probe):
+# Earlier versions fixed the UNI2-PCA mask of twelve slides, then a tile-yield probe;
 # the recipe, its ds and the slides are the recipe block below now, nothing is fixed in the script.
 #
 # What is written, per slide:  result/cache/$CACHE_JOB/slide=<slide>/mask/mask_<seg_id>.safetensors + record_<seg_id>.json
@@ -33,7 +33,7 @@
 #
 # ---------------- the recipe ----------------
 SEG="${SEG:-hest}"                 # none | hsv | hest | hest_ft | uni2_pca   (TissueMaskConfig.MASK_RECIPES; hest_ft = the fine-tuned HEST, once its recipe is there)
-MASK_DS="${MASK_DS-}"              # the segmentation ds of a plane recipe; "" = 4 for hest (its training scale: at ds 1 it calls a third of the tissue, ExpCheckDsTissue 2026-11-10) and 1 for hsv / none. Not for uni2_pca*
+MASK_DS="${MASK_DS-}"              # the segmentation ds of a plane recipe; "" = 4 for hest (its training scale: at ds 1 it calls a third of the tissue, ExpCheckDsTissue) and 1 for hsv / none. Not for uni2_pca*
 [ -z "$MASK_DS" ] && case "$SEG" in hest|hest_ft) MASK_DS=4 ;; uni2_pca*) ;; *) MASK_DS=1 ;; esac
 DATASETS="${DATASETS:-}"           # AccessDatasets ids, registered or virtual (@name), space separated; "" = every registered dataset
 NAMES="${NAMES:-}"                 # or slide names (a smoke: NAMES="S1100333,G7E,110105"); with these and no DATASETS, only these are made

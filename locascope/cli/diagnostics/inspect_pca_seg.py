@@ -54,8 +54,7 @@ for a Ki67, so no cost justifies reading coarser.
 What runs is one call -- `components_wsi` fits on 1000 stratified tiles
 (`SlideReader.read_points`) and streams every tile of the slide through
 `SlideReader.read_grid`, assembling only the CELL grid. That is 1/196 of the pixels (`cell_px` squared), which is
-what makes a whole Ki67 slide a few hundred MB instead of 10 GB, and it is what
-`test_EoMT.slide_pca_mask` has always done.
+what makes a whole Ki67 slide a few hundred MB instead of 10 GB.
 
 The mask therefore lands at ds 14 and everything below the projection stays at
 cell resolution -- masks, histogram, hsv reference, fractions. Upsampling only
@@ -242,7 +241,7 @@ def analyse(wsi_path, args, out_dir):
     # panel is value 0, and it looks exactly like a tissue mask.
     #
     # An overlay cannot be read that way round: whatever is tinted is what the
-    # mask holds. `test_EoMT.draw:611` does the same thing for the same reason.
+    # mask holds.
     for axis, (name, mask) in zip(flat[4:], masks.items()):
         row = next(r for r in rows if r['polarity'] == name)
         over = thumb_cells.copy()

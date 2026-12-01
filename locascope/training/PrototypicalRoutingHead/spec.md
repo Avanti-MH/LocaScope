@@ -1,12 +1,12 @@
 # PrototypicalRoutingHead — spec
 
-> **2026-11-02 核對（正文是 2026-09 的設計，沒有逐段改；現況見 `plan.md`）：** 主線已實作並接進 stage 1
+> **程式對照（正文是設計時的寫法；現況見 `plan.md`）：** 主線已實作並接進 stage 1
 > （`stage1_estimation/PrototypeEstMpp.py`）。Stage 2／3 的 registry 在 `locascope/core/networks/PrototypeChoices.py`，不在訓練套件裡；
 > Stage 2 的 generator 類別都在 `PrototypeGenerators.py`；通用 checkpoint 在 `locascope/core/networks/Checkpoints.py`、
 > `common/Head.py`。Matching Net 不是檔案也不是 registry 的名字，是一個組合
 > （`--support-context bilstm --query-context attnlstm --collapse off --routing-head cosine_logsumexp`）。
-> Stage 4 的 baseline 入口 2026-09-22 已刪（見 `plan.md`）。正文裡的 `generator_cfg`、`training_arch`
-> 是設計時的名稱，程式裡找不到；`ClassifyingRoutingHead/Datasets.py` 的 `_CameraBank`／`_render_row` 現在叫 `CameraBank`／`render_row`。
+> Stage 4 沒有 baseline 入口（見 `plan.md`）。正文裡的 `generator_cfg`、`training_arch`
+> 是設計時的名稱，程式裡找不到；`ClassifyingRoutingHead/Datasets.py` 的是 `CameraBank`／`render_row`。
 
 Same task as `training/ClassifyingRoutingHead`: route an unknown tile/photo to the
 `DsLadder` rung (equivalently, the mpp) it was taken at. Different mechanism —
@@ -57,7 +57,7 @@ not a simplification of it.
 ## 詞彙
 
 CSV 欄位、checkpoint 的 key、CLI 參數都照這張表的名字。「arm」在這個專案有自己的意思，跟
-`ClassifyingRoutingHead`（2026-09-17 把 `arm` 改名成 `head`／`baseline`）不同。
+`ClassifyingRoutingHead`不同（那裡叫 `head`／`baseline`）。
 
 | 中文 | English | 定義 |
 |---|---|---|
@@ -168,7 +168,7 @@ attended-support mix (Matching Net, feeding straight in from Stage 2).
 | Learnable Arm 2 | cross-attention metric routing — `W_q`/`W_k` projections, **the same module as Stage 2's Matching Net arm** |
 
 **Gaussian/Mahalanobis and the hyperbolic Poincaré-ball head are explicitly
-OUT of scope (settled with the user 2026-09-19), not deferred-and-forgotten:**
+OUT of scope, not deferred-and-forgotten:**
 Mahalanobis needs a covariance estimate accumulated by a fit-once streaming
 pass beside gradient descent — the exact plumbing gap `ClassifyingRoutingHead
 spec.md`'s own "Status" section already names as unbuilt for its own 2-4.
@@ -208,7 +208,7 @@ inherited as a decision, only as a formula.
 query are drawn from ONE pool per rung -- every position of that rung across
 every training WSI (`Episodes.pool_by_rung`). Which WSI a position came from
 is not part of the task: a scale question on one slide is the same question
-on another with the same base mpp and rungs (user, 2026-09-23). What the WSI
+on another with the same base mpp and rungs. What the WSI
 still decides is the **overlap rule**: two positions on the same WSI whose
 level-0 footprints overlap -- across rungs too -- never land on opposite
 sides of a draw (`--max-overlap`, default 0: any shared area). Positions on
@@ -274,7 +274,7 @@ underscore — every reference to the old names, including comments in
 `cli/train.py`/`Runtime.py`/`test_camera.py`, was updated
 in the same change.
 
-**Validation, K x K** (user, 2026-09-24). For each eval dataset and each
+**Validation, K x K**. For each eval dataset and each
 held-out combination: K support batches and K query batches, every one of
 the K x K pairs scored (`train.score_kxk` / `kxk_report`):
 
@@ -407,7 +407,7 @@ final decision.
    it belongs where that already lives, not where it happened to be written
    first.
 5. **Multi-arm training infrastructure — RESOLVED, built 2026-09-20; the shape has changed since.** The eventual shape
-   (user's own framing): three INDEPENDENT axes stacked together — Stage 4 training regime (baseline / metric-based /
+   (framing): three INDEPENDENT axes stacked together — Stage 4 training regime (baseline / metric-based /
    optimization-based) × Stage 2 (pool → G → F → collapse) × Stage 3 routing head. Built the SEAM, not the cross product.
    - The four registries (`SUPPORT_CONTEXT_CHOICES`/`QUERY_CONTEXT_CHOICES`/`COLLAPSE_CHOICES`/`ROUTING_HEAD_CHOICES`) are
      in `locascope/core/networks/PrototypeChoices.py`; `Runtime.py` re-exports them, and `cli/train.py` resolves `--support-context`/
@@ -434,9 +434,7 @@ final decision.
      (`from training.ClassifyingRoutingHead.Datasets import ...`, `from training.
      PrototypicalRoutingHead.Episodes import ...`) and resolves by import
      path alone — no `sys.path` ordering involved, and no future same-named
-     file in either package can collide again. `SuperPathPoint` still uses
-     the full-name imports (it has no top-level bare file
-     that collides with anything), nothing to configure.
+     file in either package can collide again. Nothing to configure.
 6. **Held-out validation for the metric-based main line — RESOLVED, built
    2026-09-21.** Both axes needed at once, each resolved by reusing
    something that already existed rather than a new design:
@@ -486,8 +484,7 @@ final decision.
      drew), so there is no tile-count skew here for rung-averaging to
      correct (that skew is `RICHNESS`'s own coarse-rung TRAINING
      shortfall, with no equivalent at the per-episode level).
-   - CHECKPOINT SELECTION (rewritten 2026-11-02 against `cli/train.py`'s `save_tagged`;
-     the earlier `_deployment_accuracy` / `_best_diagnostic.pt` design is gone).
+   - CHECKPOINT SELECTION (as `cli/train.py`'s `save_tagged` does it):
      Three files, three criteria, because they do not always pick the same epoch:
      `--best.pt` when no dataset (its mean over combinations of rungs) scores below
      the saved epoch's number and at least one scores above it

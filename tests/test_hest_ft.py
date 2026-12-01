@@ -162,7 +162,7 @@ def t_labels_file_and_id() -> str:
 
 _TOUCH: HestFtConfig = dataclasses.replace(CFG, anchor_frac=1e-6, min_anchor_cells=1)       # a component HEST touches at all is accepted
 
-#: the run ids the trained and the smoke recipes must keep (the user, 2026-11-23): v2 is the trained checkpoint
+#: the run ids the trained and the smoke recipes must keep: v2 is the trained checkpoint
 #: model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt (MASK_RECIPES['hest_ft']); a change that moves one is a bug here
 _RUN_IDS: dict = {'v1': 'd2beecd6f2ebbc7c', 'v2': 'dcf7c6d2dc724020', 'smoke': '2785c633675004b6'}
 

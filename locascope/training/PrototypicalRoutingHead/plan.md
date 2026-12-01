@@ -2,9 +2,7 @@
 
 `spec.md` 是規格：架構、每個 stage 的選項、模組沿用/新增的決定與理由。這份是**做到哪、還沒做什麼**。
 
-> **2026-11-02 瘦身。** 原本是 2026-09 的施工順序與逐日追加記錄，主線早就做完、訓練過、接進 stage 1，
-> 那些記錄裡大半在寫已經改名或刪掉的檔案。原文：`git show HEAD:training/PrototypicalRoutingHead/plan.md`。
-> 下面只留程式裡查得到的現況、仍然有效的決定、還沒做的項目。每個機制的細節看 `cli/train.py` 開頭的 docstring、
+> 這份只留程式裡查得到的現況、仍然有效的決定、還沒做的項目；主線已做完、訓練過、接進 stage 1。每個機制的細節看 `cli/train.py` 開頭的 docstring、
 > `Episodes.py`、`locascope/core/networks/PrototypeChoices.py` 開頭的 docstring。
 
 ## 現況
@@ -45,7 +43,7 @@
    三者 inner loop 相同，差在 outer 更新——full MAML 要對 inner loop 再微分一次（最貴、最不穩）；FOMAML 丟掉二階項；
    Reptile 完全不算 outer 梯度，把參數往 `theta' - theta` 挪一點，實作風險最低（這個 codebase 有 fp16 under Adam 出 NaN 的前科）。
    比 metric-based 貴（每個 episode K+1 次 forward／backward）。
-2. **Baseline prototype learning**（Stage 4 三選一之二）：2026-09-22 入口已刪，推論時一個 baseline checkpoint 面對全新 WSI
+2. **Baseline prototype learning**（Stage 4 三選一之二）：入口不存在；推論時一個 baseline checkpoint 面對全新 WSI
    該怎麼用一直沒定案，要從頭重新設計，不是接著舊版做。使用者決定。
 3. **Stage 3 的其他觀察臂**：非學習路由頭（負歐氏距離、固定溫度 cosine）、bias routing。沒做，也沒有決定要做。
 4. **Stage 1 的兩個支線**（混合 foundation models、fine-tuned CNN）：主線分數穩定、觀察臂都比過一輪之後才排，現在不動。

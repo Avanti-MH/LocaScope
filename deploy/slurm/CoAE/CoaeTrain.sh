@@ -54,7 +54,7 @@
 #    COAE_CAP=512 COAE_EPOCHS=12 COAE_RESUME=3 sbatch deploy/slurm/CoAE/CoaeTrain.sh        -> the same arm, on from weights/epoch3.pt
 #    COAE_SIMS=none sbatch -J ExpCoae deploy/slurm/CoAE/CoaeTrain.sh                         -> RP0 -> large-mix-vref-refonly
 #    COAE_EPOCHS=0 sbatch -J ExpCoaeAudit -p 8gpus -t 00:40:00 deploy/slurm/CoAE/CoaeTrain.sh   -> RP3.epochs0 -> large-mix-vref-epochs0 (the probe once;
-#        the audit job is deploy/slurm/CoAE/CoaeAudit.sh). COAE_POOL must divide the Co-figure's cells (gigapath 28: 2, 4, 7)
+#        the audit is this job with COAE_EPOCHS=0). COAE_POOL must divide the Co-figure's cells (gigapath 28: 2, 4, 7)
 #    sbatch -J SmokeCoaeTrain -p 8gpus -t 01:00:00 --gpus-per-node=2 --cpus-per-task=24 --mem=400G \
 #           --export=ALL,COAE_ARGS="--epochs 1 --cell-epoch 2 --places 16 --log-every 1" deploy/slurm/CoAE/CoaeTrain.sh
 #        (the last one: --epochs 1 is in the name too, RP3.epochs1 -> large-mix-vref-epochs1)
