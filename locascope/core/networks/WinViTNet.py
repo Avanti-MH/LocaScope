@@ -71,20 +71,6 @@ class RoPE2D:
         return torch.cat([a * cos - b * sin, a * sin + b * cos], dim=-1)
 
 
-def sincos_2d(rows: int, cols: int, dim: int) -> torch.Tensor:
-    '''The fixed 2D sin-cos position embedding of MAE, no parameter: `[rows * cols, dim]` row-major; the first half of the channels code the row, the second
-    half the column, each as sin and cos on `dim / 4` frequencies, the periods geometric from 2 tiles to twice the longer side of the grid.'''
-    if dim % 4 != 0:
-        raise ValueError(f'sincos_2d needs a width divisible by 4, got {dim}')
-    quarter: int = dim // 4
-    longest: float = float(max(2 * max(rows, cols), 2))
-    steps: torch.Tensor = torch.arange(quarter, dtype=torch.float32) / float(max(quarter - 1, 1))
-    freqs: torch.Tensor = 2.0 * math.pi / (2.0 * (longest / 2.0) ** steps)
-    r: torch.Tensor = torch.arange(rows, dtype=torch.float32)[:, None].expand(rows, cols).reshape(-1, 1) * freqs
-    c: torch.Tensor = torch.arange(cols, dtype=torch.float32)[None, :].expand(rows, cols).reshape(-1, 1) * freqs
-    return torch.cat([r.sin(), r.cos(), c.sin(), c.cos()], dim=-1)
-
-
 class WinViTBlock(nn.Module):
     '''`x + gamma1 * Attn(LN(x), coords)`, then `x + gamma2 * MLP(LN(x))`; q and k are rotated by RoPE; gamma1, gamma2 `[dim]`, 0 at the start.'''
 
@@ -208,13 +194,6 @@ class WinViT(nn.Module):
         for blk in self.blocks:
             h = blk(h, coords, keep)
         return h
-
-    def last_attention(self, h0: torch.Tensor, coords: torch.Tensor) -> torch.Tensor:
-        '''`[N, heads, n, n]`: the last block's attention on what the blocks before it made of `h0` `[N, n, dim]`.'''
-        h: torch.Tensor = h0
-        for blk in self.blocks[:-1]:
-            h = blk(h, coords)
-        return self.blocks[-1].attention(h, coords)
 
     def pooled(self, h: torch.Tensor, coords: torch.Tensor, shape: Tuple[int, int], keep: Optional[torch.Tensor] = None) -> torch.Tensor:
         '''`[N, n, dim]` -> `[N, g * g * dim]`: the anchors' pooled tokens, side by side (`keep` as `tokens`).'''

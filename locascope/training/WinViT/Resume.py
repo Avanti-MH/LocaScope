@@ -1,6 +1,6 @@
 '''The training state of a WinViT run between epochs: what `train.py` writes at the end of each epoch and `--resume auto` reads back. The access to a state is
 `locascope.training.Resume`'s (the same for every trainer: the file, the architecture check, the warnings of a fine-tune, the optimiser's and the generators'
-restore); what is WinViT's is the fields it keeps (the network, the optimiser, the scheduler, the completions' statistics, the best epoch) and the file's name.
+restore); what is WinViT's is the fields it keeps (the network, the optimiser, the scheduler, the best epoch) and the file's name.
 
     <out>/state/<data>--<encoder>--<pooling>--vit-<code>--resume.pt      (not in `weights/`: no arm reads it; not a cache)
 '''
@@ -21,12 +21,11 @@ __all__ = ['IGNORED', 'ResumeReport', 'RunState', 'compare_run', 'load', 'restor
 
 @dataclass
 class RunState(RunCore):
-    '''`RunCore` and `trainee`, `optimizer`, `scheduler` their `state_dict`s; `completions` `{loss name: Completion.state_dict()}`; `best` and `best_epoch` the
+    '''`RunCore` and `trainee`, `optimizer`, `scheduler` their `state_dict`s; `best` and `best_epoch` the
     simulated R@1 of the best epoch and which. `args` holds the flags of `WinEmbed.train` and of `train.parse_own`.'''
     trainee: Dict[str, torch.Tensor]
     optimizer: Dict[str, Any]
     scheduler: Dict[str, Any]
-    completions: Dict[str, Dict[str, Any]]
     best: float
     best_epoch: int
 
@@ -36,6 +35,12 @@ def state_path(args: argparse.Namespace, encoder: str, pooling: str, code: str) 
     return state_file(base.weights_path(args, encoder, pooling, f'vit-{code}', 'resume'))
 
 
+def run_state(**saved: Any) -> RunState:
+    '''The saved dict as a `RunState`: the one place a state is read. States written before the field was removed still carry `completions` (always empty); it is dropped here.'''
+    saved.pop('completions', None)
+    return RunState(**saved)
+
+
 def load(path: str) -> RunState:
     '''The state at `path`, every tensor on the host.'''
-    return shared.load(path, RunState)
+    return shared.load(path, run_state)

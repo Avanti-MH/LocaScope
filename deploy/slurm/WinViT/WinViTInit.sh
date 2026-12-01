@@ -28,7 +28,7 @@ source deploy/slurm/_env.sh    # HF_HOME, PYTHONPATH; PRETEST (the tests run fir
 #  Writes WinEmbed/weights/pure-train--<encoder>--<pooling>--anc1024--best.pt and ...--anc512--best.pt (the arms `+anc1024`, `+anc512`),
 #  and result/<job>/explained_init.tsv.
 #
-#    PRETEST="rerank:test_winvit,test_neural,test_arm_spec,test_naming" .claude/tools/submit.sh --note "..." -- deploy/slurm/WinViT/WinViTInit.sh   # from LocaScope/
+#    PRETEST="retriever:test_winvit,test_neural,test_arm_spec,test_naming" .claude/tools/submit.sh --note "..." -- deploy/slurm/WinViT/WinViTInit.sh   # from LocaScope/
 #    SMOKE=1 sbatch -J SmokeWinViTInit --partition=8gpus --nodes=1 --gpus-per-node=1 --cpus-per-task=12 --mem=200G --time=01:00:00 \
 #        deploy/slurm/WinViT/WinViTInit.sh                                                       # 2 slides a dataset, 200 windows; its own weights, cache and result
 #    DRY_RUN=1 bash deploy/slurm/WinViT/WinViTInit.sh                                            # the settings; opens nothing

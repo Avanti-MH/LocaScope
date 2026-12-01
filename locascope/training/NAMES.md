@@ -43,7 +43,6 @@
 | `CoAE.Q8` | 最後的模型在真實照片上到哪裡 | 正式 arm |
 | `CoAE.Q9` | 特徵對位移的反應是什麼形狀（64 px 附近有沒有斷崖） | `M-offset` |
 | `CoAE.Q10` | 描述子與 cofig 是否解決源頭問題；cofig 怎樣才有貢獻 | `RP3`、`RN3`、四格 |
-| `CoAE.Q11` | 怎樣的探針能預測召回（因子卡） | `M-card`、`M-dense` |
 | `CoAE.Q12` | winembed 改讀 CoAE 的 latent，能否勝過 slidewin gigapath | `GigaCoAE+RN3:WinEmbed::latent` |
 
 ## 3. 各方法的 arm 語法
@@ -157,39 +156,19 @@ arm:<Fm>CoAE+<arm 代號>:SlidingWindow::<特徵>+<mean|geomean|min>
 `RP2` 以下各列的 `…` 代表 `large-mix-vref`。實驗用的對比 arm（含 `V`、`H`、`D`、`L` 的）只用來比較來源泛化，不當預設 arm、正式 arm 或 `M-realtest` 的被測 arm（見 CoAE `spec.md` 的損失節）。
 
 ### 3.5 WinViT：機制縮寫與 embedder 名
-訓練後的 WinViT 以「開了哪些機制」命名，不以第幾輪、第幾個 run 命名。唯一的表是 `training/WinViT/Mechanisms.py` 的 `MECHANISMS`（有序；不含 torch，arm 文法也讀它）；碼 = run 自己的設定（`train.py` 的旗標，或 checkpoint 存的 `extra`／`args`）中開著的機制的縮寫，依表的順序、以 `+` 連接；關著（預設）的機制不寫。embedder = `vit<寬度>-<碼>`（寬度 1024 或 512），它同時是權重檔名的 `<embedder>` 段、檔內 `extra['embedder']`、arm 的 `+op`：`Uni2CoAE+RPV2:WinEmbed::cls+vit1024-RankInfoNCE+SwDistill+OSA+CVCF`，label `winembed-Uni2CoAE-RPV2-cls-vit1024-RankInfoNCE-SwDistill-OSA-CVCF`，權重 `WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--vit1024-RankInfoNCE+SwDistill+OSA+CVCF--best.pt`。連接符 `+` 不與 arm 文法衝突：文法只在 `<pooling>+<op>` 的第一個 `+` 處切開，op 內的 `+` 屬於 op（文法沒有特例）；縮寫只含 ASCII 英文字母，（沒有修飾符號：一個縮寫就是一個機制，label 的 slug 因此也只有字母與 `-`）。同一機制的變體各有名字且互斥（`Mechanisms.EXCLUSIVE`：`CatInfoNCE`／`CatCos`，`OSAphs`／`OSA`），碼裡的字跟著設定走（`--cat-form`、`--attn-heads`）。arm 文法只驗縮寫（未知縮寫、順序不對或重複、互斥的兩個、空碼、舊的單字母碼 `RDCA`…、寬度不是 512／1024 都拒絕）；沒有碼的 `+vit1024`、`+vit512` 已刪（不留別名）。`anc<寬度>`、`pca*`、`rand*` 不變。
+訓練後的 WinViT 以「開了哪些機制」命名，不以第幾輪、第幾個 run 命名。唯一的表是 `training/WinViT/Mechanisms.py` 的 `MECHANISMS`（有序；不含 torch，arm 文法也讀它）；碼 = run 自己的設定（`train.py` 的旗標）中開著的機制的縮寫，依表的順序、以 `+` 連接；關著（預設）的機制不寫。embedder = `vit<寬度>-<碼>`（寬度 1024 或 512），它同時是權重檔名的 `<embedder>` 段、檔內 `extra['embedder']`、arm 的 `+op`：`Uni2CoAE+RPV2:WinEmbed::cls+vit1024-RankInfoNCE+SubJitter`，label `winembed-Uni2CoAE-RPV2-cls-vit1024-RankInfoNCE-SubJitter`，權重 `WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--vit1024-RankInfoNCE+SubJitter--best.pt`。連接符 `+` 不與 arm 文法衝突：文法只在 `<pooling>+<op>` 的第一個 `+` 處切開，op 內的 `+` 屬於 op（文法沒有特例）；縮寫只含 ASCII 英文字母，（沒有修飾符號：一個縮寫就是一個機制，label 的 slug 因此也只有字母與 `-`）。已刪除程式的機制在 `Mechanisms.RETIRED`：它們的縮寫只讀、不寫（見下）；同一機制的退休變體互斥（`Mechanisms.EXCLUSIVE`：`RankInfoNCE`／`RankVCReg`，`OvlMask`／`OvlGrade`／`OvlSoft`）。arm 文法只驗縮寫（未知縮寫、順序不對或重複、互斥的兩個、空碼、舊的單字母碼 `RDCA`…、寬度不是 512／1024 都拒絕）；沒有碼的 `+vit1024`、`+vit512` 已刪（不留別名）。`anc<寬度>`、`pca*`、`rand*` 不變。
 
 | 縮寫 | 全名 | 開的條件（設定） |
 |---|---|---|
-| `RankInfoNCE` | Ranking InfoNCE（`rank`） | `losses` 含 `rank` 且不含 `desc_vcreg` |
-| `RankNCEVCReg` | `rank` 加描述子層級的 VCReg（`desc_vcreg`：L2 正規化後乘 sqrt(dim) 的描述子，std hinge 加非對角共變異懲罰，權重 `--desc-vcreg-std`、`--desc-vcreg-cov`），兩者都有梯度；與 `RankInfoNCE`、`RankVCReg` 互斥，三者恰選一 | `losses` 含 `rank` 與 `desc_vcreg` |
-| `RankVCReg` | 描述子對齊（`desc_align`：1 − cos(query, 答案窗)）加 `desc_vcreg`，皆有梯度；`rank` 只算值不給梯度（`rank_nograd`，作監看） | `losses` 含 `rank_nograd`（須與 `desc_align`、`desc_vcreg` 同時） |
-| `SwDistill` | slidewin-score distillation | `losses` 含 `distill` |
-| `CatInfoNCE` | Cross-Attention Teacher，token 級 InfoNCE（預設形式，`--cat-tau`）：學生（推論的 Encoder，被遮 tile 換成 mask token）在被遮位置的預測，要比對老師（live CrossDecoder，stop-gradient，無 EMA）同位置的 token，勝過同一 step 其他位置的 | `losses` 含 `cat` 且 `cat_form == infonce` |
-| `CatCos` | Cross-Attention Teacher，負 cosine（`--cat-form cosine`），目標同上 | `losses` 含 `cat` 且 `cat_form == cosine` |
-| `VCReg` | Variance-Covariance Regularization（選用，預設關）：學生 token 每維 std 的 hinge（目標 1，VICReg）加非對角共變異懲罰，權重 `--vcreg-std`、`--vcreg-cov`；需要 `cat` | `losses` 含 `vcreg` |
-| `OSAphs` | Overlap-Support Attention on partial heads：−log（cross-attention 落在與該 Query tile 有重疊的 Ref tile 上的總和），只監督最後一層前 `attn_heads` 個 head，其餘自由 | `losses` 含 `attn_support` 且 `attn_heads > 0` |
-| `OSA` | Overlap-Support Attention，每個 head 都監督 | `losses` 含 `attn_support` 且 `attn_heads == 0` |
-| `CVCF` | Cross-View Completion of the tile Feature：目標是 twin 照片（同幾何、無光度差）該 tile 的 cls′（單位化、減 `tile_mean`），負 cosine | `losses` 含 `recon_feat` |
-| `TokCorr` | Token Correspondence | `losses` 含 `match` |
-| `TopoAlign` | Second-order Topology Alignment | `losses` 含 `topo` |
-| `NRP` | Neighbour Relation Prediction | `losses` 含 `adjacent` |
-| `NearNeg` | Near-Ring Negatives | `negatives` 含 `near_ring`（`slidewin_top`、`random_level` 是預設來源，不寫） |
-| `SelfNeg` | Self-mined Negatives（`negatives` 的 `winvit_top`，`--mined`）：每個 visit 開始時用當下的 WinViT 與推論相同的路徑對該 level 的全部窗排名，每個 FoV 取前 `--mined` 個標為負例的窗，該 visit 的每一步都用這份清單 | `negatives` 含 `winvit_top` |
-| `SharedNeg` | Shared Negative pool（`--shared N`）：每一步，每個 FoV 的 softmax 另含同一步其他 FoV 的候選窗中不放回抽出的至多 N 個（每步重抽），用這個 FoV 自己的標籤重新標 | `shared > 0`（後加的設定，舊 checkpoint 視為 0＝關） |
-| `OvlMask` | Overlap Mask（`--zones overlap`，`--fn-overlap` 預設 0.30）：沒有近窗、沒有 soft target；真值旋轉下、非答案、與真值範圍重疊（交集面積 ÷ 窗面積）> `fn_overlap` 的窗不進 softmax（不是正例也不是負例，不被 embed），其餘是負例 | `zones == overlap`（後加的設定，舊 checkpoint 視為 `near`＝關，即舊規則：近窗加 soft target） |
-| `OvlGrade` | Overlap Grade（`--zones overlap_grade`，`--fn-overlap` 預設 0.30，`--soft-gamma` 預設 2.0；與 `OvlMask` 互斥）：與 `OvlMask` 同一批窗（真值旋轉下、非答案、與真值範圍重疊 o > `fn_overlap`）不被丟掉，改成 soft target ＝ `((o − fn_overlap) / (1 − fn_overlap)) ** soft_gamma`（o＝0.30 → 0，o＝1 → 1），沒有窗被忽略；o ≤ `fn_overlap` 與錯旋轉的窗是負例（2026-11-26 取代 `OvlSoft`） | `zones == overlap_grade` |
-| `MQR` | Masked-Query Ranking：rank 的 query 向量只用遮罩後可見 tile | `rank_mask_share > 0` |
+| `RankInfoNCE` | Ranking InfoNCE（`rank`） | `losses` 含 `rank` |
 | `SubJitter` | Sub-tile Jitter：子 tile 位移的放置 | `place == subtile`（`lattice` 不寫） |
 
-順序（2026-11-24 改名）：`RankInfoNCE`／`RankNCEVCReg`／`RankVCReg`（互斥，恰選一）、`SwDistill`、`Cat*`、`VCReg`、`OSAphs`／`OSA`、`CVCF`、其餘舊機制照舊（`TokCorr`、`TopoAlign`、`NRP`、`NearNeg`），`NearNeg` 之後是 `SelfNeg`、`SharedNeg`、`OvlMask`（2026-11-25 加）、`OvlGrade`（與 `OvlMask` 互斥，2026-11-26 加，取代同日前一天加的 `OvlSoft`：`OvlSoft`／`overlap_soft`／`--soft-alpha` 已刪，帶 `OvlSoft` 的舊權重檔名留在磁碟上，但碼不再合法，arm 文法拒絕），然後 `MQR`、`SubJitter`。2026-11-25 刪除舊的 `OA`（loss `attn`）、`CVC`（loss `recon`）與 `ReconPyr`（`--recon-cells`）及其程式，以及 `NegNoGrad`（`--neg-nograd`，試過、有害：420 對 465）；帶這些縮寫的舊權重檔名（含 `...+SubJitter+NegNoGrad`）留在磁碟上，但碼不再合法，arm 文法拒絕。例：第一輪 A `vit1024-RankInfoNCE+SwDistill`。第三輪：基準 `vit1024-RankInfoNCE+SubJitter`；新 run `vit1024-RankInfoNCE+CatInfoNCE+OSAphs+CVCF+SubJitter`。負例與重疊規則：`vit1024-RankInfoNCE+OvlMask+SubJitter`、`vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlMask+SubJitter`。舊名 `InfoNCE`、`CAT`、`OSA`+`PHS`（兩個字）已廢，不留別名。加新機制 = 加在所屬那一組、變體加在同組（既有各列的相對順序不改，否則舊碼讀法會變；與 `Mechanisms.py` 一致）。`attn_heads`、`cat_form`、`shared`、`zones` 是後加的設定：舊 checkpoint 沒有這些鍵，分別視為 0、`infonce`、0、`near`（`Mechanisms.LATER_SETTINGS`）。已訓練的舊檔（單字母碼）以 `scratch/winvit/rename_weights.py` 依檔內存的設定改名。
+現行的機制只有 `RankInfoNCE` 與 `SubJitter`（寫入的碼：`RankInfoNCE+SubJitter`；近鄰軟標籤的 near 規則是底線，沒有縮寫，不寫入碼）。其餘機制（沒有增益，見 `R/LocalizationReport.md` §5）程式都已刪除：`RankNCEVCReg`、`CatCos`、`VCReg`、`OSAphs`、`TokCorr`、`TopoAlign`、`NRP`、`NearNeg`、`MQR` 沒有任何權重、結果或 cache 用過它們的名字，整個名字刪除，arm 文法拒絕；`RankVCReg`、`SwDistill`、`CatInfoNCE`、`OSA`、`CVCF`、`SelfNeg`、`SharedNeg`、`OvlMask`、`OvlGrade`，加上更早刪除的 `OA`（loss `attn`）、`CVC`（loss `recon`）、`ReconPyr`（`--recon-cells`）、`NegNoGrad`（`--neg-nograd`）與 `OvlSoft`（`overlap_soft`、`--soft-alpha`），其名字還在磁碟上的權重檔名、arm 與 cache 紀錄裡，所以列在 `Mechanisms.RETIRED`：帶這些縮寫的名字**讀得到、寫不出**（arm 文法與推論讀 `check_code(..., reading=True)`，接受它們在舊順序的位置；`embedder_name` 與訓練程式不接受）。讀取順序＝舊表的順序：`RankInfoNCE`、`RankVCReg`、`SwDistill`、`CatInfoNCE`、`OA`、`CVC`、`ReconPyr`、`OSA`、`CVCF`、`SelfNeg`、`SharedNeg`、`OvlMask`、`OvlGrade`、`OvlSoft`、`SubJitter`、`NegNoGrad`（`RETIRED` 每列的 `after` 欄；`NegNoGrad` 在 `SubJitter` 之後）。例：`vit1024-RankInfoNCE+SwDistill+CatInfoNCE+OA+CVC`、`vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlGrade+SubJitter`、`vit1024-RankInfoNCE+OSA+CVCF+SubJitter+NegNoGrad` 讀得到；現行：`vit1024-RankInfoNCE+SubJitter`。舊名 `InfoNCE`、`CAT`、`OSA`+`PHS`（兩個字）已廢，不留別名。加新機制 = 加在 `MECHANISMS` 所屬那一組（既有各列的相對順序不改，否則舊碼讀法會變）；刪除機制時，若有權重、結果或 cache 用過它的名字就移到 `RETIRED`，否則整個刪掉。
 
 ## 4. 量測
 | 名字 | 量什麼 | 對象與條件 | job |
 |---|---|---|---|
 | `M-tile` | 真實照片 tile 對其區域全部 tile：raw 與 H 的 R@K（主讀數 R@100）、z、t、e、消耗、展開、第一名干擾的類別 | arm`:`用法、FM、封閉式訊號 | `ExpTileConfusion` |
-| `M-card` | 因子卡（真實照片版，只驗證）：① 區分性、② 干擾尾端 t、③ 跨 domain、④ 位移、⑤ 尺度與旋轉、⑥ 視窗聚合，各以 e 的變化（Δe = Δz + Δt）表示，預測 R@100 | arm`:`用法、FM、相位類 | `ExpPhaseSeparation`（`PS_OFF_SCHEDULE=card`，位置 `realphoto`） |
-| `M-dense` | 因子卡（模擬查詢版，設計用的探針），與 `M-card` 同一份程式、同一套因子 | 同上 | `ExpPhaseSeparation`（`PS_OFF_SCHEDULE=card`，位置 `dense`） |
 | `M-offset` | 相似度隨候選中心偏離的衰減 | 位置來源、半徑排程、特徵 | `ExpPhaseSeparation` |
 | `M-realtest` | 全部真實照片的端到端：找到的張數 | arm`:`用法 | `RealTestGroups.sh` |
 
@@ -235,16 +214,3 @@ arm:<Fm>CoAE+<arm 代號>:SlidingWindow::<特徵>+<mean|geomean|min>
 | `Photos.truth` | checklist `correct == 1` 的 1332 張 |
 | `Photos.sampled` | tile 層級量測用過的 691 張（`ExpPhaseSeparation/samples.csv`） |
 | `Photos.unsampled` | 其餘 1318 張；其中有真值的 641 張是 `Photos.unsampled-truth` |
-
-## 7. 變更紀錄
-| 日期 | 改了什麼 | 為什麼 | 出處 |
-|---|---|---|---|
-| 2026-11-16 | 新檔：名稱體系 v2 的唯一存放處 | 一個代號一份定義；CoAE 的 arm 代號與長名由 `Config.py` 的表產生 | 變更書的名稱體系 v2 節與文件規範節 |
-| 2026-11-17 | 加 `CoAE.Q10`–`Q12`、`M-card`、`M-dense`、z/t/e 的定義、`WinEmbed` 讀 CoAE 的文法；checkpoint 改讀最後一個 epoch；`Gate.shared.tile` 改以 raw R@100 ≥ 0.60 判；`M-probe`、`M-audit`、`M-gap` 停用 | z 與召回不一致（干擾尾端非常態）；舊探針量不到召回；使用者決定 | `.claude/changespec/coae/answer.md` `CoAE.Q10`–`Q12` |
-| 2026-11-17 | CoAE 的 FM 只寫在編碼器名稱的前綴 `<Fm>CoAE+<arm>`（`Giga`、`Uni2`）；arm 代號不再含 `.fm-<名>`（`NAME_PARTS` 刪該條，修飾順序 8–14 前移為 7–13）；`config_of_arm` 與 `coae_weights` 加 FM 參數；目錄名仍含 FM | 一個 FM 只說一次；gigapath 的名稱、目錄、cache id 不變 | 使用者 2026-11-17 同意；`.claude/changespec/coae-fm/spec.md` |
-| 2026-11-24 | `WinEmbed` 的 `+op` 成為 embedder（可省略）：加 `+pca<dim>`（每 level 一個 PCA）、`+pca<dim>all`（合併 level 的對照）、`+rand<dim>`；權重由 `fit_proj.py` 寫 | 不訓練的窗向量（Wr）：問 512／1024 維線性壓縮保住多少 slidewin，與分層是否有幫助 | 使用者 2026-11-24 的決定；`.claude/changespec/coae/spec_winvit.md` Part 1 |
-| 2026-11-24 | `WinEmbed` 的 embedder 再加四個：`+anc512`、`+anc1024`（WinViT 的起點，不訓練，`fit_init.py` 寫）、`+vit512`、`+vit1024`（訓練後，`training/WinViT/train.py` 寫）；權重 `WinEmbed/weights/<data>--<Fm>CoAE+<arm 代號>--<特徵>--<embedder>--best.pt`，檔內 arch 為 `winvit`；512 檔是 1024 檔的 G 前 512 列 | WinViT（2 層 pre-LN ViT + 5x5 anchor pool）：窗向量與查詢向量同一個函數，問訓練是否勝過起點與 slidewin | 使用者 2026-11-24 的決定；`.claude/changespec/coae/spec_winvit.md` Part 3 |
-| 2026-11-24 | 訓練後的 WinViT 以機制命名：embedder `vit<寬度>-<碼>`（碼 = `Mechanisms.MECHANISMS` 中開著的機制字母，§3.5）；`+vit512`、`+vit1024` 刪除；`train.py` 的檔名與 `extra[embedder]` 寫新名；舊檔以 `scratch/winvit/rename_weights.py` 依檔內設定改名 | 第 1、2 輪的 run 都叫 `vit1024`，權重互相覆蓋；名字要說出機制 | 使用者 2026-11-24 的決定（根據機制命名） |
-| 2026-11-24 | WinViT 的機制碼由單字母改為縮寫（`InfoNCE`、`SwDistill`、`CVC`、`OA`…，以 `+` 連接，§3.5）；`rename_weights.py` 把單字母碼的檔改成新名 | 單字母碼（`RDCA`）看不出機制 | 使用者 2026-11-24 的決定 |
-| 2026-11-25 | WinViT：加機制 `NegNoGrad`（`--neg-nograd`）；刪舊的 `OA`、`CVC`、`ReconPyr` 與其 loss `attn`、`recon`、`--recon-cells`（§3.5） | 負例不帶梯度要比較；`OA`、`CVC` 修過 bug 後篩選仍無增益 | 使用者 2026-11-25 的決定 |
-| 2026-11-25 | WinViT：加 `OvlMask`（`--zones overlap`，新預設；`--fn-overlap` 0.30；沒有 soft target）、`SelfNeg`（`winvit_top`、`--mined`）、`SharedNeg`（`--shared`）；刪 `NegNoGrad`（§3.5） | 與真值重疊 > 30 % 的窗不是負例（使用者的規則）；slidewin 選的難負例會變舊；`NegNoGrad` 有害（420 對 465） | 使用者 2026-11-25 的決定；`.claude/changespec/coae/spec_winvitneg.md` |

@@ -10,14 +10,11 @@ the labels every loss and every recall figure of the second phase reads. They ar
              tiles of the truth's. It is no negative -- a window one tile over holds most of the FoV -- but
              it is not found either, so the truth has to beat it, and by more the farther it is: a soft
              target `near_alpha * exp(-d^2 / 2 sigma^2)` (d in tiles) against the answers' 1
-    ignore   (`zones` 'overlap' only) the window is at the right rotation, is not an answer and overlaps the truth box by more than `fn_overlap` of its
-             own area: it is neither found nor a negative, so it is left out of the softmax (no soft target either)
+    ignore   the window is neither found nor a negative, so it is left out of the softmax (a zones rule may say so; the 'near' rule ignores nothing)
     neg      every window that is not pos, near or ignore: far from the truth, or at the wrong rotation (stage 3 needs it right)
 
-`LabelConfig.zones` says what a window that is not an answer is (`LABEL_ZONES`): 'near' (the default: near windows with soft targets, nothing ignored; the rule
-of every run before 2026-11-25), 'overlap' (no near window, no soft target; a window of the right rotation that overlaps the truth by more than `fn_overlap`
-is `ignore`, the rest are negatives) or 'overlap_grade' (the same windows are `near` instead, with the soft target `((o - fn_overlap) / (1 - fn_overlap)) ** soft_gamma`
-for the overlap o, so 0 at `fn_overlap` and 1 at full overlap; nothing is ignored, the rest are negatives).
+`LabelConfig.zones` says what a window that is not an answer is (`LABEL_ZONES`): 'near' (the default and the only rule: near windows with soft targets,
+nothing ignored).
 
 Boxes are in level-0 px and all areas, so nothing here knows how many tiles a FoV has.
 '''
@@ -41,10 +38,7 @@ class LabelConfig:
     near_sigma: float = 1.0     # tiles; the soft target falls as exp(-d^2 / 2 sigma^2)
     loc_min_iou: float = 0.1    # IoU with the truth box for a window that has an offset to learn
     fov_margin: float = 1.2     # the FoV box is the photo's circumscribed square times this
-    zones: str = 'near'         # what a window that is not an answer is (`LABEL_ZONES`): 'near' (soft targets near the truth, the rest negative),
-                                # 'overlap' (no soft target: above `fn_overlap` it is `ignore`, the rest negative) or 'overlap_grade' (above `fn_overlap` it is near, with the soft target `((o - fn_overlap) / (1 - fn_overlap)) ** soft_gamma`)
-    fn_overlap: float = 0.30    # 'overlap' and 'overlap_grade': the overlap with the truth box (intersection / the window's area) above which a window is `ignore` / near
-    soft_gamma: float = 2.0     # 'overlap_grade' only: the exponent of the graded target, which is 0 at `fn_overlap` and 1 at overlap 1 (the answers' target)
+    zones: str = 'near'         # what a window that is not an answer is (`LABEL_ZONES`): 'near' (soft targets near the truth, the rest negative)
 
 
 @dataclass
@@ -87,7 +81,7 @@ class Labels:
     soft: np.ndarray
     covers: np.ndarray
     overlap: np.ndarray         # [K] intersection with the truth box / the window's area
-    ignore: np.ndarray          # [K] bool: left out of the softmax (`zones` 'overlap')
+    ignore: np.ndarray          # [K] bool: left out of the softmax (a zones rule may say so)
 
 
 def soft_target(distance_tiles: np.ndarray, cfg: LabelConfig) -> np.ndarray:
@@ -96,26 +90,13 @@ def soft_target(distance_tiles: np.ndarray, cfg: LabelConfig) -> np.ndarray:
 
 
 def zones_near(free: np.ndarray, distance: np.ndarray, overlap: np.ndarray, cfg: LabelConfig) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The rule before 2026-11-25: `free` (right rotation, not an answer) windows within `near_tiles` are near, with the soft target of their distance; no window is ignored."""
+    """The rule: `free` (right rotation, not an answer) windows within `near_tiles` are near, with the soft target of their distance; no window is ignored."""
     near: np.ndarray = free & (distance <= cfg.near_tiles)
     return near, np.zeros(len(free), dtype=bool), np.where(near, soft_target(distance, cfg), 0.0)
 
 
-def zones_overlap(free: np.ndarray, distance: np.ndarray, overlap: np.ndarray, cfg: LabelConfig) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The rule of 2026-11-25: no near window; a `free` window overlapping the truth by more than `fn_overlap` is ignored (no negative)."""
-    return np.zeros(len(free), dtype=bool), free & (overlap > cfg.fn_overlap), np.zeros(len(free))
-
-
-def zones_overlap_grade(free: np.ndarray, distance: np.ndarray, overlap: np.ndarray, cfg: LabelConfig) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The rule of 2026-11-26 (graded): a `free` window overlapping the truth by o > `fn_overlap` is near, with the soft target
-    `((o - fn_overlap) / (1 - fn_overlap)) ** soft_gamma` (0 at `fn_overlap`, 1 at full overlap); nothing is ignored."""
-    near: np.ndarray = free & (overlap > cfg.fn_overlap)
-    grade: np.ndarray = np.clip((overlap - cfg.fn_overlap) / (1.0 - cfg.fn_overlap), 0.0, 1.0) ** cfg.soft_gamma
-    return near, np.zeros(len(free), dtype=bool), np.where(near, grade, 0.0)
-
-
 #: zones name -> `(free [K], distance [K] tiles, overlap [K], cfg) -> (near [K], ignore [K], soft [K])`
-LABEL_ZONES: Dict[str, Callable[..., Tuple[np.ndarray, np.ndarray, np.ndarray]]] = {'near': zones_near, 'overlap': zones_overlap, 'overlap_grade': zones_overlap_grade}
+LABEL_ZONES: Dict[str, Callable[..., Tuple[np.ndarray, np.ndarray, np.ndarray]]] = {'near': zones_near}
 
 
 def label_windows(boxes: np.ndarray, rotation: np.ndarray, keys: Sequence[Key], where: Boxes, tile_px: float,

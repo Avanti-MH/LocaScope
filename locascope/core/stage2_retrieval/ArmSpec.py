@@ -36,7 +36,7 @@ its pooling is the usage of the network (`COAE_PARTS`, `COAE_CELL_MAPS`):
 (`WinEmbed`'s `+operation` is its embedder, and optional: none = the trained one; `pca512` / `pca1024` a PCA fitted per slide level, `pca512all`
 / `pca1024all` one PCA for every level, `rand512` / `rand1024` a seeded random projection, none of them trained; `anc512` / `anc1024` the
 untrained start of WinViT: `WINEMBED_EMBEDDERS`; `vit512-<code>` / `vit1024-<code>` the trained WinViT, `<code>` the letters of the mechanisms its run
-switched on (`training/WinViT/Mechanisms.py`, `vit1024-InfoNCE+SwDistill+CVC+OA`);
+switched on (`training/WinViT/Mechanisms.py`, `vit1024-RankInfoNCE+SubJitter`);
 `latent-map`: the latent cells of the checkpoint stitched into a map of 32 px cells, each query tile moving +-96 px; the window embedder reads the
 vector usages: its weights are a `winembed` checkpoint trained on them). A pooling is `<usage>[-move<px>][-M]`: `-move<px>` is how far each tile of
 the query may move (a method with `MethodInfo.moves`: the sliding window; the px a multiple of the encoder's cell), `-M` searches the main lattice
