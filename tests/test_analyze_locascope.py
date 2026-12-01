@@ -349,12 +349,12 @@ def _shift(dx: float, dy: float) -> np.ndarray:
     return np.array([[1.0, 0.0, dx], [0.0, 1.0, dy], [0.0, 0.0, 1.0]])
 
 
-    """All 0 -> 1, all inf -> 0, half 0 half inf -> 0.5, errors 0 and 5 at t=10 -> 0.875 (SuperGlue integrates the staircase with the trapezoid rule)."""
-    """All 0 -> 1, all inf -> 0, half 0 half inf -> 0.5, and errors 0 and 5 at t=10: the second recalls from 5 to 10 -> 0.5 + 0.25."""
-    assert la.pose_auc(np.zeros(3), (3.0, 5.0, 10.0)) == {3.0: 1.0, 5.0: 1.0, 10.0: 1.0}
-    assert la.pose_auc(np.full(3, np.inf), (5.0,))[5.0] == 0.0
-    assert abs(la.pose_auc(np.array([0.0, np.inf]), (5.0,))[5.0] - 0.5) < 1e-12
-    got: float = la.pose_auc(np.array([0.0, 5.0]), (10.0,))[10.0]
+def t_la_a_auc_of_known_errors() -> str:
+    """All 0 -> 1, all inf -> 0, half 0 half inf -> 0.5, and errors 0 and 5 at t=10 -> 0.875 (SuperGlue's pose_auc, here auc_of_errors, the one definition: recall steps 0.5, 1 at errors 0, 5; (0, 0) prepended; points (0,0) (0,.5) (5,1) (10,1): trapezoids 0 + 3.75 + 5 = 8.75, / 10)."""
+    assert la.auc_of_errors(np.zeros(3), (3.0, 5.0, 10.0)) == {3.0: 1.0, 5.0: 1.0, 10.0: 1.0}
+    assert la.auc_of_errors(np.full(3, np.inf), (5.0,))[5.0] == 0.0
+    assert abs(la.auc_of_errors(np.array([0.0, np.inf]), (5.0,))[5.0] - 0.5) < 1e-12
+    got: float = la.auc_of_errors(np.array([0.0, 5.0]), (10.0,))[10.0]
     assert abs(got - 0.875) < 1e-12, got
     return 'all 0 -> 1; all inf -> 0; half inf -> 0.5; [0, 5]@10 -> 0.875'
 
@@ -427,6 +427,119 @@ def t_la_f_corner_summary_and_references() -> str:
     assert refs[0].index == 7 and np.array_equal(refs[0].H_l0, np.eye(3)) and refs[0].photo_wh == (400, 300)
     assert set(la.FAMILIES) == {'centre', 'corner', 'ncc'}
     return 'robustness, rTRE median / mean, references.csv rows -> Reference, three families registered'
+
+
+def t_la_g_criteria_registry_and_one_auc_definition() -> str:
+    """The criteria are one registry (ncc, centre32, ncc+centre32 and the two `@source` ones, corner-auc and rtre, for every source); the per-photo AUC's mean IS `auc_of_errors`; nan stays nan;
+    a criterion without its columns says why."""
+    want: set = {'ncc', 'centre32', 'ncc+centre32'} | {f'{c}@{s}' for s in la.GT_SOURCES for c in ('corner-auc', 'rtre')}
+    assert set(la.CRITERIA) == want and {'corner-auc@gt', 'rtre@gt'} <= want and not any('pose' in n for n in want), sorted(la.CRITERIA)
+    assert {n for n, c in la.CRITERIA.items() if c.drawn_by_default} == {'ncc', 'centre32', 'ncc+centre32', 'corner-auc@gt', 'rtre@gt'}     # @pseudo and @human: selectable, not default
+    assert la.CRITERIA['corner-auc@gt'].thresholds == la.CORNER_PX and not la.CRITERIA['rtre@gt'].thresholds
+    e: np.ndarray = np.array([0.0, 1.0, 4.0, 12.0, np.inf])
+    for t in la.CORNER_PX:
+        assert abs(la.mean_auc(pd.Series(e), (t,)) - la.auc_of_errors(e, (t,))[t]) < 1e-12
+    assert np.isnan(la.mean_auc(pd.Series([np.nan]), la.CORNER_PX))
+    c: la.Criterion = la.CRITERIA['corner-auc@pseudo']
+    df: pd.DataFrame = pd.DataFrame({'gt_corner_err_px@pseudo': [0.0, 3.0, np.inf, np.nan]})
+    y: pd.Series = c.row(df)
+    assert c.agg is not None and abs(c.agg(c.row(df)) - la.mean_auc(pd.Series([0.0, 3.0, np.inf]), la.CORNER_PX)) < 1e-12      # the step's y is the set AUC; nan is left out
+    assert la.criterion_available(df, c) == (True, '')
+    ok: bool
+    why: str
+    ok, why = la.criterion_available(df, la.CRITERIA['rtre@human'])
+    assert not ok and 'no human ground truth' in why, why
+    drawn: List[str]
+    notes: List[str]
+    drawn, notes = la.chosen_criteria(df, 'corner-auc@pseudo,rtre@human')
+    assert drawn == ['corner-auc@pseudo'] and len(notes) == 1
+    return 'registry complete; mean_auc == auc_of_errors; nan stays nan; unavailable criteria say why'
+
+
+def t_la_h_ground_truth_sources_score_rows_in_the_common_frame() -> str:
+    """`GT_SOURCES` = pseudo + human; a source without files is None; `score_rows` brings a row to the common frame (a `rot` view through `back_map`), a shifted row is
+    off by the shift, a voter is scored against its leave-one-out, no fit = inf px and `RTRE_FAIL`, no ground truth = blank."""
+    assert set(la.GT_SOURCES) == {'pseudo', 'human', 'gt'}
+    with tempfile.TemporaryDirectory() as d:
+        assert la.load_pseudo_gt(Path(d)) is None
+    side: int = 64
+    full: la.Reference = la.frame_reference(np.eye(3), side)
+    left: la.Reference = la.frame_reference(_shift(2.0, 0.0), side)
+    table: la.GtTable = la.GtTable({'u1': (full, (5, 6))}, {('u1', 'sift'): left})
+    cols: Dict[str, float] = {f'h{i}{j}': float(i == j) for i in range(3) for j in range(3)}
+    def row(uid: str, arm: str, h: Optional[np.ndarray], rotation: str = 'pre', angle: float = 0.0, sq: Tuple[int, int] = (5, 6)) -> Dict[str, Any]:
+        r: Dict[str, Any] = dict(uid=uid, arm=arm, rotation=rotation, rot_angle=angle, sq_x=sq[0], sq_y=sq[1])
+        r.update({f'h{i}{j}': (np.nan if h is None else float(h[i, j])) for i in range(3) for j in range(3)})
+        return r
+    df: pd.DataFrame = pd.DataFrame([row('u1', 'dedode-g:x', _shift(3.0, 4.0)),         # not a voter: scored against the full one -> 5 px
+                                     row('u1', 'sift:x', _shift(2.0, 0.0)),             # a voter: against the leave-one-out (shift 2) -> 0 px
+                                     row('u1', 'dedode-g:y', None),                      # no fit -> inf, RTRE_FAIL
+                                     row('u2', 'sift:x', np.eye(3)),                    # no ground truth -> blank
+                                     row('u1', 'sift:x', np.eye(3), sq=(7, 6))])        # another square than the ground truth's -> blank
+    out: pd.DataFrame = la.score_rows(df, table, 'pseudo')
+    e: List[float] = list(out['gt_corner_err_px@pseudo'])
+    assert abs(e[0] - 5.0) < 1e-9 and abs(e[1]) < 1e-9 and e[2] == np.inf and np.isnan(e[3]) and np.isnan(e[4]), e
+    assert list(out['gt_ref@pseudo']) == ['full', 'loo', 'full', '', '']
+    assert list(out['gt_rtre@pseudo'])[2] == la.RTRE_FAIL and np.isnan(list(out['gt_rtre@pseudo'])[3])
+    assert np.allclose(la.to_common(_shift(1.0, 2.0), 'pre', 0, side), _shift(1.0, 2.0))
+    h90: np.ndarray = la.to_common(np.eye(3), 'rot', 90, side)
+    assert np.allclose(h90 @ la.back_map((side, side), 90), np.eye(3)), h90
+    assert la.h_of_cols(pd.Series(cols)) is not None and la.h_of_cols(pd.Series({**cols, 'h22': np.nan})) is None
+    assert not any('pose' in c for c in out.columns), list(out.columns)
+    human_table: la.GtTable = la.GtTable({'u1': (full, (5, 6))}, {('u1', 'sift'): left}, frozenset({'u1'}))             # a human truth: no voter made it, every method is scored against it
+    h_out: pd.DataFrame = la.score_rows(pd.DataFrame([row('u1', 'sift:x', _shift(1.0, 0.0))]), human_table, 'gt')
+    assert list(h_out['gt_ref@gt']) == ['human'] and abs(float(h_out['gt_corner_err_px@gt'][0]) - 1.0) < 1e-9, h_out
+    family: pd.DataFrame = la.score_rows(pd.DataFrame([row('u1', 'lgsift:x', _shift(2.0, 0.0)), row('u1', 'sift:x', _shift(2.0, 0.0))]), table, 'pseudo')
+    assert la.SCORE_FAMILY == {'lgsift': 'sift'} and list(family['gt_ref@pseudo']) == ['loo', 'loo'] and np.allclose(family['gt_corner_err_px@pseudo'], 0.0), family      # lgsift is scored as sift
+    return 'sources pseudo + human + gt; common frame; voter against leave-one-out; lgsift as sift; failed fit inf / RTRE_FAIL; no ground truth blank; human truth'
+
+
+def t_la_i_human_landmarks_to_a_homography_and_pseudo_gt_files_load() -> str:
+    """A landmark file of >= 4 pairs gives the least-squares H (fewer: None; a missing column stops); `pseudo_gt.csv` + `_loo.csv` load only the accepted rows."""
+    with tempfile.TemporaryDirectory() as d:
+        p: Path = Path(d) / 'S,1_3.csv'
+        pts: np.ndarray = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [5.0, 5.0]])
+        pd.DataFrame({'photo_x': pts[:, 0], 'photo_y': pts[:, 1], 'slide_x': pts[:, 0] * 2 + 100, 'slide_y': pts[:, 1] * 2 + 200, 'labelled_at': 'x'}).to_csv(p, index=False)
+        got: Optional[Tuple[np.ndarray, int, float]] = la.human_homography(p)
+        assert got is not None and got[1] == 5 and got[2] < 1e-6 and np.allclose(got[0] / got[0][2, 2], [[2, 0, 100], [0, 2, 200], [0, 0, 1]], atol=1e-6)
+        q: Path = Path(d) / 'S,1_4.csv'
+        pd.DataFrame({'photo_x': pts[:3, 0], 'photo_y': pts[:3, 1], 'slide_x': pts[:3, 0], 'slide_y': pts[:3, 1]}).to_csv(q, index=False)
+        assert la.human_homography(q) is None
+        h: Dict[str, List[float]] = {f'h{i}{j}': [float(i == j)] * 2 for i in range(3) for j in range(3)}
+        gt: pd.DataFrame = pd.DataFrame(dict(uid=['a', 'b'], status=['accepted', 'no-consensus'], sq_x=[1, 2], sq_y=[3, 4], photo_side=[64, 64], **h))
+        loo: pd.DataFrame = pd.DataFrame(dict(uid=['a', 'a'], left_out=['sift', 'roma'], status=['accepted', 'not-validated'], **h))
+        gt.to_csv(Path(d) / la.PSEUDO_GT_FILE, index=False)
+        loo.to_csv(Path(d) / la.PSEUDO_GT_LOO_FILE, index=False)
+        t: Optional[la.GtTable] = la.load_pseudo_gt(Path(d))
+        assert t is not None and set(t.full) == {'a'} and t.full['a'][1] == (1, 3) and set(t.left) == {('a', 'sift')}
+    return 'least-squares H of 5 pairs; 3 pairs -> None; pseudo files: accepted rows only'
+
+
+def t_la_j_combined_gt_is_pseudo_where_accepted_else_human() -> str:
+    """The `gt` source: a photo with an accepted pseudo H* and a landmark file takes the pseudo one (not marked human); a photo with only the landmark file is the human one
+    (`gt_ref` = human); a photo with neither is not in it; None where neither source has data."""
+    with tempfile.TemporaryDirectory() as d:
+        out: Path = Path(d) / 'out'
+        marks: Path = Path(d) / 'marks'
+        out.mkdir()
+        marks.mkdir()
+        h: Dict[str, List[float]] = {f'h{i}{j}': [float(i == j)] * 2 for i in range(3) for j in range(3)}
+        geo: Dict[str, List[Any]] = dict(uid=['S_1', 'S_2'], slide=['S', 'S'], index=[1, 2], status=['accepted', 'no-consensus'], sq_x=[0, 0], sq_y=[0, 0], photo_side=[64, 64],
+                                          photo_h=[64, 64], photo_w=[64, 64], rot_true=[0, 0], frame_ds=[1.0, 1.0], frame_x0=[0.0, 0.0], frame_y0=[0.0, 0.0])
+        pd.DataFrame(dict(**geo, **h)).to_csv(out / la.PSEUDO_GT_FILE, index=False)
+        pd.DataFrame(dict(uid=['S_1'], left_out=['sift'], status=['accepted'], **{k: v[:1] for k, v in h.items()})).to_csv(out / la.PSEUDO_GT_LOO_FILE, index=False)
+        pts: np.ndarray = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0], [5.0, 5.0]])
+        for i in (1, 2):                                                      # both photos have a landmark file
+            pd.DataFrame({'photo_x': pts[:, 0], 'photo_y': pts[:, 1], 'slide_x': pts[:, 0], 'slide_y': pts[:, 1]}).to_csv(marks / f'S_{i}.csv', index=False)
+        saved: str = la.HUMAN_DIR
+        la.HUMAN_DIR = str(marks)
+        try:
+            table: Optional[la.GtTable] = la.load_combined_gt(out)
+            assert table is not None and set(table.full) == {'S_1', 'S_2'} and table.human == frozenset({'S_2'}) and ('S_1', 'sift') in table.left
+            assert la.load_combined_gt(Path(d) / 'nothing') is None
+        finally:
+            la.HUMAN_DIR = saved
+    return 'gt = pseudo where accepted (also when a landmark file exists), else human; none without data'
 
 
 _TESTS =[t for n, t in sorted(globals().items(), key=lambda kv: kv[0])

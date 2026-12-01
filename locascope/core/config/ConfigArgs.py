@@ -19,6 +19,7 @@ WHAT A FLAG TAKES
     Tuple[Tuple[A, B], ...]   pairs written `0.25,1.0 1.0,0.25`
     a dataclass          its fields, one level down: `--sampler-richness-caps`
                          (unless `skip` names it: a config with its own flags)
+    Tuple[Config, ...]   no flag: the recipe string names the members (stage 3's `ops`)
 
 `config_from_args` goes through `dataclasses.replace`, so `__post_init__` runs on
 the result: a caps tuple of the wrong length, a floor above its cap, a name that is
@@ -34,6 +35,8 @@ import argparse
 import dataclasses
 import typing
 from typing import Any, Dict, Optional, Sequence, Tuple
+
+from locascope.core.config.ConfigIdentity import IdentifiedConfig
 
 #: What an unset flag holds. Not None, because `none` is a value an Optional field
 #: can be given.
@@ -112,14 +115,31 @@ def _spec(name: str, tp):
     raise TypeError(f'field {name!r}: no command-line form for type {tp!r}')
 
 
+def _is_config_tuple(tp) -> bool:
+    """True for `Tuple[C, ...]` where C is a subclass of `IdentifiedConfig`, the
+    contract every config shares: a list of nested configs (stage 3's `ops`, a
+    chain's `phases`). C is often a base (`OpConfig`) that is not itself a
+    dataclass (its members are), so the test is the contract, not
+    `is_dataclass`. Their members are named by the recipe string, not set by a
+    flag, so they have no flag here."""
+    tp, _ = _unwrap_optional(tp)
+    if typing.get_origin(tp) is not tuple:
+        return False
+    args = typing.get_args(tp)
+    return len(args) == 2 and args[1] is Ellipsis and isinstance(args[0], type) and issubclass(args[0], IdentifiedConfig)
+
+
 def _walk(base, prefix: str, skip: Sequence[str], path: Tuple[str, ...] = ()):
     """Yield `(path, field, hint, value)` for every settable field of `base`,
     descending into a field whose VALUE is a dataclass -- by the value's own
-    class, so a config held under its base type still shows its own fields."""
+    class, so a config held under its base type still shows its own fields.
+    A tuple of nested configs (`_is_config_tuple`) is left out."""
     hints = _hints(type(base))
     for f in _fields(base):
         here = (*path, f.name)
         value = getattr(base, f.name)
+        if _is_config_tuple(hints.get(f.name)):
+            continue
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
             if here[0] in skip and len(here) == 1:
                 continue

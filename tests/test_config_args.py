@@ -282,6 +282,35 @@ def t_a_changed_field_changes_the_identity():
     assert a != b and a != c and b != c
 
 
+#: stage 3 arms with and without `ops` (ecc), through every finder family: each one's config goes through the parser builder
+_STAGE3_SPECS = ('sift:ransac-ratio', 'sift:magsac-ncc-stop', 'sift:magsac-ncc-stop-ecc', 'x2:sift:magsac-ncc-stop-ecc',
+                 'aliked:ransac-ncc-stop', 'disk-lightglue:magsac-ncc-stop', 'dedode-b:ransac-ncc-stop', 'loftr:ransac-ncc-stop')
+
+
+def t_every_stage3_arm_has_a_parser():
+    # FullScan.py builds its stage 3 flags with `add_config_args(ap, recipe(spec)[2], 'stage3')`: a tuple of nested configs (`ops`) must not be an error
+    from locascope.core import stage3_localization
+    for spec in _STAGE3_SPECS:
+        cfg = stage3_localization.recipe(spec)[2]
+        ap = _parser(cfg, 'stage3')
+        assert C.config_from_args(ap.parse_args([]), cfg, 'stage3') is cfg, spec
+    ecc = stage3_localization.recipe('sift:magsac-ncc-stop-ecc')[2]
+    assert ecc.ops, 'the ecc recipe has ops'
+    assert not any('ops' in a.dest for a in _parser(ecc, 'stage3')._actions), 'ops has a flag'
+
+
+def t_run_args_parser_of_locate_photo_and_the_benches():
+    # `BenchCommon.parse_run_args` (locate_photo, the benches): the --stage1/2/3 flags added from the recipes named, no GPU
+    from locascope.cli.bench.BenchCommon import parse_run_args
+    for spec in _STAGE3_SPECS:
+        ap = _ap()
+        ap.add_argument('--stage1', default='knn:gigapath')
+        ap.add_argument('--stage2', default='slidewin:gigapath')
+        ap.add_argument('--stage3', default=spec)
+        args = parse_run_args(ap, [])
+        assert args.stage3 == spec
+
+
 _SECTIONS = {
     'mechanism': [
         't_no_flag_returns_the_base_itself', 't_every_field_type_can_be_set',
@@ -301,6 +330,9 @@ _SECTIONS = {
         't_the_sampler_has_no_tile_flag',
         't_camera_flags', 't_camera_scale_range_with_low_above_high_is_refused',
         't_a_changed_field_changes_the_identity'],
+    'entry points': [
+        't_every_stage3_arm_has_a_parser',
+        't_run_args_parser_of_locate_photo_and_the_benches'],
 }
 
 

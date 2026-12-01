@@ -184,7 +184,6 @@ class NnRatioMatcher(MatcherBase):
     '''Brute-force L2 or Hamming matching with the Lowe ratio test. The cost is the descriptor distance.'''
     CONFIG: ClassVar[type] = NnRatioMatcherConfig
     serial: ClassVar[bool] = False
-    steers: ClassVar[bool] = False
     PINS: ClassVar[Dict[str, str]] = {}
     TAKES: ClassVar[Dict[str, Dict[str, str]]] = {'sift': {}, 'akaze': {}}
 

@@ -25,6 +25,15 @@ def _timed(timing: Dict[str, float], key: str, since: float) -> None:
 
 #: Where the learned matchers' weights are (TORCH_HOME=/work/u26130998/model_weights/torch; the compute nodes have no internet).
 WEIGHTS_DIR: str = '/work/u26130998/model_weights/torch/hub/checkpoints'
+#: torch hub's directory over `WEIGHTS_DIR` (`hub/checkpoints` is where `load_state_dict_from_url` looks for a file by its URL's last part)
+TORCH_HUB_DIR: str = '/work/u26130998/model_weights/torch/hub'
+
+
+def use_local_hub() -> None:
+    '''Points torch hub at `TORCH_HUB_DIR` whatever `TORCH_HOME` says: every package's loader (lightglue, kornia) then finds the
+    weight file `check_installed` verified, and none reaches for the network (a file that is not there is an error). A provider calls
+    it where it builds a model.'''
+    torch.hub.set_dir(TORCH_HUB_DIR)
 
 
 # ── what a provider hands over and what it depends on ─────────────────────────
@@ -91,7 +100,7 @@ EXTRACTORS: Dict[str, Tuple[str, str]] = {
     'aliked': ('locascope.core.stage3_localization.PhaseLightGlue', 'AlikedExtractor'),
     'superpoint': ('locascope.core.stage3_localization.PhaseLightGlue', 'SuperPointExtractor'),
     'disk': ('locascope.core.stage3_localization.PhaseLightGlue', 'DiskExtractor'),
-    'doghardnet': ('locascope.core.stage3_localization.PhaseLightGlue', 'DogHardNetExtractor'),
+    'lgsift': ('locascope.core.stage3_localization.PhaseLightGlue', 'LgSiftExtractor'),
     'keynet-affnet-hardnet': ('locascope.core.stage3_localization.PhaseKornia', 'KeynetAffnetHardnetExtractor'),
     'dedode': ('locascope.core.stage3_localization.PhaseKornia', 'DedodeExtractor'),
 }
@@ -99,12 +108,12 @@ MATCHERS: Dict[str, Tuple[str, str]] = {
     'nn-ratio': ('locascope.core.stage3_localization.PhaseOpenCV', 'NnRatioMatcher'),
     'lightglue': ('locascope.core.stage3_localization.PhaseLightGlue', 'LightGlueMatcher'),
     'adalam': ('locascope.core.stage3_localization.PhaseKornia', 'AdalamMatcher'),
-    'smnn': ('locascope.core.stage3_localization.PhaseKornia', 'SmnnMatcher'),
-    'steered-smnn': ('locascope.core.stage3_localization.PhaseKornia', 'SteeredSmnnMatcher'),
+    'dual-softmax': ('locascope.core.stage3_localization.PhaseKornia', 'DualSoftmaxMatcher'),
 }
 FINDERS: Dict[str, Tuple[str, str]] = {
     'extract-match': ('locascope.core.stage3_localization.PointMatching', 'ExtractMatch'),
     'loftr': ('locascope.core.stage3_localization.PhaseKornia', 'LoftrFinder'),
+    'roma': ('locascope.core.stage3_localization.PhaseRoma', 'RomaFinder'),
 }
 
 
@@ -166,8 +175,6 @@ class PairMatcher(Protocol):
     '''Pairs the features of two images: (M, 2) int indices [query, crop] and the (M,) float64 cost of each.'''
     CONFIG: ClassVar[type]
     serial: ClassVar[bool]
-    #: the matcher handles the 90 degree turns itself (a steerer): the photo need not be turned
-    steers: ClassVar[bool]
     PINS: ClassVar[Dict[str, str]]
     #: the extractor KINDs it takes -> the weight files the pair needs (path -> sha256; may be empty)
     TAKES: ClassVar[Dict[str, Dict[str, str]]]
@@ -209,7 +216,12 @@ class PairFinder(Protocol):
     is the TEMPORARY (stage 3 timing split) dict. A finder is shared by every
     candidate thread, so anything it holds that is not thread-safe it guards itself.'''
     CONFIG: ClassVar[type]
+    #: the photo is turned by the candidate's rotation first (the finder is bound to the orientation); False: the finder orients itself
     rotates: bool
+    #: the input a finder needs of the pair (the one owner of the rule; tests and the scope tool read it): the photo and the crop of ONE size
+    #: (a finder that takes the pair whole), and every side a multiple of `side_multiple` (1: any)
+    same_size: bool
+    side_multiple: int
 
     @classmethod
     def requirements(cls, cfg: FinderConfig) -> Requirements: ...
@@ -340,7 +352,7 @@ def _no_pairs() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 class ExtractMatch:
     '''`FINDERS['extract-match']`: an extractor and a matcher. It owns the lock
     (one when either runs one model on the GPU), `torch.no_grad`, the turning of
-    the photo by the candidate's rotation (unless the matcher steers) and the
+    the photo by the candidate's rotation (when the extractor is bound to the orientation) and the
     timing of the two phases.'''
     CONFIG: ClassVar[type] = ExtractMatchConfig
 
@@ -363,7 +375,9 @@ class ExtractMatch:
         self.extractor: Any = extractor
         self.matcher: Any = matcher
         self.device: Optional[torch.device] = device
-        self.rotates: bool = bool(extractor.rotates) and not type(matcher).steers
+        self.rotates: bool = bool(extractor.rotates)
+        self.same_size: bool = False                  # an extractor takes each image on its own
+        self.side_multiple: int = 1
         self.lock: Optional[threading.Lock] = (
             threading.Lock() if (type(extractor).serial or type(matcher).serial) else None)
 

@@ -917,37 +917,249 @@ def learned_checks() -> bool:
     angle: float = math.radians(3.0)
     R: np.ndarray = np.array([[math.cos(angle), -math.sin(angle)], [math.sin(angle), math.cos(angle)]])
 
+    def solve(finder: Any, img: np.ndarray, rotation: int, centre_px: np.ndarray, box: np.ndarray, where: np.ndarray) -> Tuple[int, int, float]:
+        # (pairs, inliers, px the image's centre lands off `where`) for one finder call of `img` given at `rotation` against `box`
+        qf: Any = finder.query_features(img, rotation)
+        src: np.ndarray
+        dst: np.ndarray
+        src, dst, _cost = finder.match(qf, box)
+        if len(src) < 4:
+            return len(src), 0, float('inf')
+        H: Optional[np.ndarray]
+        mask: Optional[np.ndarray]
+        H, mask = fit_homography(src, dst, cv2.RANSAC, 5.0)
+        if H is None or mask is None:
+            return len(src), 0, float('inf')
+        got: np.ndarray = cv2.perspectiveTransform(np.float32([[centre_px]]), H).reshape(2)
+        return len(src), int(mask.reshape(-1).astype(bool).sum()), float(np.hypot(*(got - where)))
+
     def finds_the_place(head: str, k: int) -> None:
-        # the turned photo (what the matcher sees, rotate_query(photo, 90 k)) is the upright view; the photo is its turn back
-        view_w: int = photo_w if k % 2 == 0 else photo_h
-        view_h: int = photo_h if k % 2 == 0 else photo_w
-        centre: np.ndarray = np.array([(view_w - 1) / 2.0, (view_h - 1) / 2.0])
-        M: np.ndarray = np.hstack([R, (target - R @ centre).reshape(2, 1)])     # view px -> crop px
-        view: np.ndarray = cv2.warpAffine(crop, M, (view_w, view_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
-        photo: np.ndarray = np.ascontiguousarray(np.rot90(view, k=-k))
-        assert photo.shape[:2] == (photo_h, photo_w), f'the photo is {photo.shape[:2]}'
+        # the turned photo (what the matcher sees, rotate_query(photo, 90 k)) is the upright view; the photo is its turn back. The case is built from the finder's declared
+        # input (`same_size`, `side_multiple`): a finder that takes a pair of one size gets a square photo and a square box of the largest side near 560 that is a multiple
+        # of `side_multiple`, the box cut around the target; every other head the 600 x 450 photo against the whole crop
         cfg: PointLocalizerConfig = stage3_localization.recipe(f'{head}:ransac-ncc-stop')[2]
         finder: Any = PointLocalizer(cfg, device).finder         # the constructor runs check_installed: pins and weights are checked too
-        qf = finder.query_features(photo, 90 * k)
-        src, dst, _cost = finder.match(qf, crop)
-        assert len(src) >= 4, f'{len(src)} pairs'
-        H, mask = fit_homography(src, dst, cv2.RANSAC, 5.0)
-        assert H is not None and mask is not None, 'no fit'
-        n_in: int = int(mask.reshape(-1).astype(bool).sum())
-        got: np.ndarray = cv2.perspectiveTransform(
-            np.float32([[[(photo_w - 1) / 2.0, (photo_h - 1) / 2.0]]]), H).reshape(2)
-        err: float = float(np.hypot(*(got - target)))
-        assert err < 3.0, f'the centre landed {err:.2f} px off ({got.tolist()} for {target.tolist()})'
-        assert n_in >= 10, f'{n_in} inliers of {len(src)} pairs'
+        box: np.ndarray = crop
+        where: np.ndarray = target
+        pw: int = photo_w
+        ph: int = photo_h
+        if finder.same_size:
+            pw = ph = finder.side_multiple * (560 // finder.side_multiple)
+            ox: int = int(round(target[0] - pw / 2.0))
+            oy: int = int(round(target[1] - ph / 2.0))
+            box = np.ascontiguousarray(crop[oy:oy + ph, ox:ox + pw])
+            where = np.array([target[0] - ox, target[1] - oy])
+        view_w: int = pw if k % 2 == 0 else ph
+        view_h: int = ph if k % 2 == 0 else pw
+        centre: np.ndarray = np.array([(view_w - 1) / 2.0, (view_h - 1) / 2.0])
+        M: np.ndarray = np.hstack([R, (where - R @ centre).reshape(2, 1)])     # view px -> box px
+        view: np.ndarray = cv2.warpAffine(box, M, (view_w, view_h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        photo: np.ndarray = np.ascontiguousarray(np.rot90(view, k=-k))
+        assert photo.shape[:2] == (ph, pw), f'the photo is {photo.shape[:2]}'
+        n_pairs: int
+        n_in: int
+        err: float
+        n_pairs, n_in, err = solve(finder, photo, 90 * k, np.array([(pw - 1) / 2.0, (ph - 1) / 2.0], np.float32), box, where)
+        path: str = ('the photo turned by the candidate rotation (rotates)' if finder.rotates
+                     else 'the photo as given (the extractor orients)')
+        # DIAGNOSTIC, not a recipe: the same finder on the upright view at rotation 0, i.e. no turn left for it to handle; if this is as
+        # far off as the line above, the error is the method's precision on this texture, not the rotation wiring
+        d_pairs: int
+        d_in: int
+        d_err: float
+        d_pairs, d_in, d_err = solve(finder, view, 0, centre.astype(np.float32), box, where)
+        print(f'    {head} rot {90 * k}: {path}: pairs {n_pairs}, inliers {n_in}, centre {err:.2f} px off | '
+              f'upright view, rotation 0: pairs {d_pairs}, inliers {d_in}, centre {d_err:.2f} px off')
+        assert n_pairs >= 4, f'{n_pairs} pairs'
+        assert err < 3.0, f'the centre landed {err:.2f} px off'
+        assert n_in >= 10, f'{n_in} inliers of {n_pairs} pairs'
+
+    def dual_softmax_is_the_repos() -> None:
+        # the pairs of `DualSoftmaxMatcher` are those of the DeDoDe repo's own code (the function of utils.py and the class of
+        # matchers/dual_softmax_matcher.py, taken out of their files by ast: the files import packages this env does not have),
+        # on random descriptors, with the demo's values
+        import ast
+        from locascope.core.stage3_localization.PhaseKornia import (DEDODE_DUAL_SOFTMAX_FILES, DualSoftmaxMatcher,
+                                                                    DualSoftmaxMatcherConfig)
+        from locascope.core.stage3_localization.PointMatching import Features
+        utils_path: str = [p for p in DEDODE_DUAL_SOFTMAX_FILES if p.endswith('/utils.py')][0]
+        matcher_path: str = [p for p in DEDODE_DUAL_SOFTMAX_FILES if p.endswith('dual_softmax_matcher.py')][0]
+        wanted: List[Tuple[str, str]] = [(utils_path, 'dual_softmax_matcher'), (matcher_path, 'DualSoftMaxMatcher')]
+        nodes: List[ast.stmt] = []
+        path: str
+        name: str
+        for path, name in wanted:
+            tree: ast.Module = ast.parse(open(path).read())
+            nodes.append([n for n in tree.body if getattr(n, 'name', None) == name][0])
+        ns: Dict[str, Any] = {'torch': torch, 'nn': torch.nn, 'to_pixel_coords': None, 'to_normalized_coords': None}
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), 'DeDoDe-reference', 'exec'), ns)
+        ref: Any = ns['DualSoftMaxMatcher']()
+        gen: torch.Generator = torch.Generator().manual_seed(5)
+        cfg: DualSoftmaxMatcherConfig = DualSoftmaxMatcherConfig()
+        assert (cfg.inv_temperature, cfg.threshold, cfg.normalize) == (20.0, 0.01, True), cfg
+        n_checked: int = 0
+        for n_q, n_c in ((300, 900), (1000, 700)):
+            dq: torch.Tensor = torch.randn(n_q, 64, generator=gen)
+            dc: torch.Tensor = torch.cat([dq[:n_q // 2] + 0.2 * torch.randn(n_q // 2, 64, generator=gen),
+                                          torch.randn(n_c - n_q // 2, 64, generator=gen)])
+            kq: torch.Tensor = torch.arange(n_q, dtype=torch.float32)[None, :, None].repeat(1, 1, 2)
+            kc: torch.Tensor = torch.arange(n_c, dtype=torch.float32)[None, :, None].repeat(1, 1, 2)
+            match_q: torch.Tensor
+            match_c: torch.Tensor
+            match_q, match_c, _batch = ref.match(kq, dq[None], kc, dc[None], normalize=True, inv_temp=20, threshold=0.01)
+            # the keypoints given are their own index, so the repo's matched keypoints are the index pairs
+            ref_pairs: set = set(zip(match_q[:, 0].long().tolist(), match_c[:, 0].long().tolist()))
+            idx: np.ndarray
+            cost: np.ndarray
+            idx, cost = DualSoftmaxMatcher(cfg).match(
+                Features(points=np.zeros((n_q, 2), np.float32), desc=dq, size=(1, 1), px=1, extra={}),
+                Features(points=np.zeros((n_c, 2), np.float32), desc=dc, size=(1, 1), px=1, extra={}))
+            got: set = set(map(tuple, idx.tolist()))
+            assert got == ref_pairs and len(got) > 50, (len(got), len(ref_pairs))
+            assert ((cost >= 0.0) & (cost <= 1.0)).all()
+            n_checked += len(got)
+        print(f'    dual-softmax: {n_checked} pairs equal the repo\'s')
+
+    check('dual-softmax pairs equal the DeDoDe repo\'s', dual_softmax_is_the_repos)
+
+    def dedode_crops_never_pads() -> None:
+        # DeDoDe's input is cropped (right / bottom) to a multiple of 14: its `px` is never more than the input, and every keypoint lies
+        # inside the cropped image (origin top-left, so also inside the input)
+        from locascope.core.stage3_localization.PhaseKornia import DEDODE_PATCH, DedodeExtractor, DedodeExtractorConfig
+        extractor: DedodeExtractor = DedodeExtractor(DedodeExtractorConfig(descriptor='B-upright'), device)
+        h: int
+        w: int
+        for h, w in ((450, 600), (449, 601), (448, 602)):
+            img: np.ndarray = np.ascontiguousarray(crop[:h, :w])
+            feats: Any = extractor.extract(img)
+            h14: int = h // DEDODE_PATCH * DEDODE_PATCH
+            w14: int = w // DEDODE_PATCH * DEDODE_PATCH
+            assert feats.px == h14 * w14 <= h * w, (feats.px, h14, w14, h, w)
+            assert feats.size == (h, w), feats.size
+            assert len(feats.points) > 0
+            x: np.ndarray = feats.points[:, 0]
+            y: np.ndarray = feats.points[:, 1]
+            assert bool((x >= -0.5).all() and (x <= w14 - 0.5).all() and (y >= -0.5).all() and (y <= h14 - 0.5).all()), \
+                (float(x.min()), float(x.max()), float(y.min()), float(y.max()), w14, h14)
+
+    check('dedode crops to a multiple of 14 (never larger than the input; keypoints inside the crop)', dedode_crops_never_pads)
+
+    def keynet_features_carry_scores() -> None:
+        # the detector's responses ride along in `extra['scores']`, one per keypoint, next to the LAFs (a tool that keeps the best n of several images needs them)
+        from locascope.core.stage3_localization.PhaseKornia import KeynetAffnetHardnetExtractor, KeynetAffnetHardnetExtractorConfig
+        extractor: KeynetAffnetHardnetExtractor = KeynetAffnetHardnetExtractor(KeynetAffnetHardnetExtractorConfig(), device)
+        feats: Any = extractor.extract(np.ascontiguousarray(crop[:450, :600]))
+        scores: np.ndarray = np.asarray(feats.extra['scores'])
+        assert len(feats.points) > 0 and scores.shape == (len(feats.points),), (len(feats.points), scores.shape)
+        assert feats.extra['lafs'].shape[1] == len(feats.points), (tuple(feats.extra['lafs'].shape), len(feats.points))
+
+    check('keynet features carry one score per keypoint', keynet_features_carry_scores)
+
+    def loftr_crops_never_resizes() -> None:
+        # LoFTR gets the original size cropped (right / bottom) to a multiple of 8: px_q / px_c are w8 * h8, never more than the image
+        cfg: PointLocalizerConfig = stage3_localization.recipe('loftr:ransac-ncc-stop')[2]
+        finder: Any = PointLocalizer(cfg, device).finder
+        wq: int
+        hq: int
+        wc: int
+        hc: int
+        for wq, hq, wc, hc in ((603, 451, 1005, 807), (600, 448, 1000, 800)):
+            timing: Dict[str, float] = {}
+            qf: Any = finder.query_features(np.ascontiguousarray(crop[:hq, :wq]), 0)
+            finder.match(qf, np.ascontiguousarray(crop[:hc, :wc]), timing)
+            want_q: int = (wq // 8 * 8) * (hq // 8 * 8)
+            want_c: int = (wc // 8 * 8) * (hc // 8 * 8)
+            assert timing['px_q'] == want_q <= wq * hq, (timing['px_q'], want_q, wq * hq)
+            assert timing['px_c'] == want_c <= wc * hc, (timing['px_c'], want_c, wc * hc)
+
+    check('loftr crops to a multiple of 8 (px == w8 * h8 <= w * h, no resize)', loftr_crops_never_resizes)
+
+    def loftr_builtin_scales_to_840() -> None:
+        # `loftr-builtin` is the original way (pseudo ground truth only): the crop's long side at most 840, the photo scaled with it, each side
+        # rounded to a multiple of 8, the points back in the input's own px; `loftr` (side 0) stays the no-resize one with another id
+        cfg: PointLocalizerConfig = stage3_localization.recipe('loftr-builtin:ransac-ncc-stop')[2]
+        plain: PointLocalizerConfig = stage3_localization.recipe('loftr:ransac-ncc-stop')[2]
+        assert cfg.finder.side == 840 and plain.finder.side == 0, (cfg.finder.side, plain.finder.side)
+        assert cfg.identity_id() != plain.identity_id(), 'the recipes must have different ids'
+        finder: Any = PointLocalizer(cfg, device).finder
+        wq: int = 603
+        hq: int = 451
+        wc: int = 1005
+        hc: int = 807
+        f: float = min(1.0, 840 / max(wc, hc))
+        timing: Dict[str, float] = {}
+        qf: Any = finder.query_features(np.ascontiguousarray(crop[:hq, :wq]), 0)
+        src: np.ndarray
+        dst: np.ndarray
+        src, dst, _cost = finder.match(qf, np.ascontiguousarray(crop[:hc, :wc]), timing)
+        want_q: int = max(8, int(round(wq * f)) // 8 * 8) * max(8, int(round(hq * f)) // 8 * 8)
+        want_c: int = max(8, int(round(wc * f)) // 8 * 8) * max(8, int(round(hc * f)) // 8 * 8)
+        assert timing['px_q'] == want_q and timing['px_c'] == want_c <= 840 * 840, (timing['px_q'], want_q, timing['px_c'], want_c)
+        assert len(src) > 0 and bool((src[:, 0] > -1).all() and (src[:, 0] < wq).all() and (dst[:, 0] < wc).all() and (dst[:, 1] < hc).all()), \
+            'the points must be in the input\'s own px'
+
+    check('loftr-builtin scales the crop to a long side of 840 (side 0 is loftr)', loftr_builtin_scales_to_840)
+
+    def roma_native_size() -> None:
+        # `roma`: the images at their own size, coarse only, the pair of ONE size (zero padding breaks the coarse match: ExpDiagRoma 881096): a shifted view found at 560 (both
+        # rotations) and at 1120; a pair of two sizes is refused (nothing is padded); a size that is no multiple of 14 is refused
+        finder: Any = PointLocalizer(stage3_localization.recipe('roma:ransac-ncc-stop')[2], device).finder
+        shift: Tuple[int, int] = (56, 42)
+
+        def centre_off(src: np.ndarray, dst: np.ndarray, photo: np.ndarray, want: np.ndarray) -> Tuple[float, int]:
+            H: Optional[np.ndarray]
+            mask: Optional[np.ndarray]
+            H, mask = fit_homography(src, dst, cv2.RANSAC, 5.0)
+            assert H is not None and mask is not None, 'no fit'
+            centre: np.ndarray = np.float32([[[(photo.shape[1] - 1) / 2.0, (photo.shape[0] - 1) / 2.0]]])
+            got: np.ndarray = cv2.perspectiveTransform(centre, H).reshape(2)
+            return float(np.hypot(*(got - want))), int(mask.reshape(-1).astype(bool).sum())
+
+        side: int
+        k: int
+        ks: Tuple[int, ...]
+        src: np.ndarray
+        dst: np.ndarray
+        for side, ks in ((560, (0, 1)), (1120, (0,))):
+            box: np.ndarray = np.ascontiguousarray(crop[:side, :side])
+            view: np.ndarray = np.ascontiguousarray(crop[shift[1]:shift[1] + side, shift[0]:shift[0] + side])
+            for k in ks:
+                photo: np.ndarray = np.ascontiguousarray(np.rot90(view, k=-k))
+                timing: Dict[str, float] = {}
+                src, dst, _cost = finder.match(finder.query_features(photo, 90 * k), box, timing)
+                assert timing['px_q'] == timing['px_c'] == side * side and 'roma_pad_px' not in timing, timing
+                err, inliers = centre_off(src, dst, photo, np.array([(side - 1) / 2.0 + shift[0], (side - 1) / 2.0 + shift[1]]))
+                print(f'    roma native {side} x {side} rot {90 * k}: pairs {len(src)}, inliers {inliers}, centre {err:.2f} px off')
+                assert err < 3.0 and inliers >= 10, (side, k, err, inliers)
+        for photo_bad, box_bad in ((crop[:448, :560], crop[:1120, :1120]),            # two sizes, both multiples of 14: refused, not padded
+                                   (crop[:450, :600], crop[:450, :600])):             # one size, no multiple of 14: refused
+            refused: bool = False
+            try:
+                finder.match(finder.query_features(np.ascontiguousarray(photo_bad), 0), np.ascontiguousarray(box_bad))
+            except ValueError:
+                refused = True
+            assert refused, f'{photo_bad.shape} against {box_bad.shape} must be refused'
+
+    check('roma native: a pair of one size (560 both rotations, 1120), centre found; two sizes and non-14 sides refused', roma_native_size)
+
+    def roma_builtin_resizes() -> None:
+        # `roma-builtin`: RoMa's own way (PIL, coarse 560, upsample 864): px is the upsample square, the points are in the images' own px
+        finder: Any = PointLocalizer(stage3_localization.recipe('roma-builtin:ransac-ncc-stop')[2], device).finder
+        assert (finder.cfg.coarse_res, finder.cfg.upsample_res) == (560, 864), finder.cfg
+        timing: Dict[str, float] = {}
+        qf: Any = finder.query_features(np.ascontiguousarray(crop[:450, :600]), 0)
+        src: np.ndarray
+        dst: np.ndarray
+        src, dst, _cost = finder.match(qf, np.ascontiguousarray(crop), timing)
+        assert timing['px_q'] == timing['px_c'] == 864 * 864, timing
+        assert len(src) > 0 and bool((src[:, 0] > -1).all() and (src[:, 0] < 600).all() and (src[:, 1] < 450).all()
+                                     and (dst[:, 0] < 1200).all() and (dst[:, 1] < 1200).all()), 'the points must be in the images\' own px'
+
+    check('roma-builtin resizes as RoMa does (px 864 x 864, points in the images\' own px)', roma_builtin_resizes)
 
     print('every head of the grammar on a known similarity')
     head: str
     for head in [*EXTRACTOR_RECIPES, *JOINT_RECIPES]:
-        cfg0: PointLocalizerConfig = stage3_localization.recipe(f'{head}:ransac-ncc-stop')[2]
-        F: Any = phase_class(FINDERS, cfg0.finder)
-        if any(not d for d in F.requirements(cfg0.finder).weights.values()):
-            print(f'  skip  {head}: its weights are not downloaded and pinned yet')
-            continue
         for k in (0, 1, 2, 3):
             check(f'{head}, rotation {90 * k}: the centre is found',
                   lambda h=head, kk=k: finds_the_place(h, kk))
@@ -1270,7 +1482,7 @@ def main() -> int:
     ap.add_argument('--padding', type=int, default=2,  help='stage 3: tiles of context around the match')
     ap.add_argument('--min-inliers', type=int, default=10)
     ap.add_argument('--check-sims', action='store_true',
-                    help='stage 2: its maps against the frozen pre-2026-10-06 '
+                    help='stage 2: its maps against the frozen reference '
                          'path and against a feature-cache read (check_sims)')
     args = ap.parse_args()
 
