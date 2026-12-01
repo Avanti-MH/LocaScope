@@ -48,44 +48,6 @@ export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers
 # A smoke run:   RECIPE=ds8 LIMIT=3 SLIDES=4 sbatch -J SmokeFullScan --array=0 deploy/slurm/FullScan.sh
 # Bad nodes:     added by .claude/tools/submit.sh (sbatch --exclude=... otherwise)
 
-RECIPE="${RECIPE:-ds8}"
-STAGE3="${STAGE3:-sift:magsac-ncc-stop}"
-STAGE3_TOPK="${STAGE3_TOPK:-}"
-SEG="${SEG:-hest}"
-LIMIT="${LIMIT:-0}"
-SLIDES="${SLIDES:-}"
-DRY="${DRY:-0}"
-EXTRA="${EXTRA:-}"
-
-# The 16 slides of ki67_with_photo in 8 groups by photo count: the same table as RealTest.sh (its GROUPS_).
-GROUPS_=("15" "0" "14" "5" "3" "2" "1 9 11 13" "4 6 7 8 10 12")
-
-CACHE_JOB=RealTest
-case "$SLURM_JOB_NAME" in Smoke*) CACHE_JOB="$SLURM_JOB_NAME" ;; esac
-
-TASK="${SLURM_ARRAY_TASK_ID:-0}"
-G="${SLIDES:-${GROUPS_[$TASK]}}"
-TOPK_ARG=""
-[ -n "$STAGE3_TOPK" ] && TOPK_ARG="--stage3-topk $STAGE3_TOPK"
-DRY_ARG=""
-[ "$DRY" = "1" ] && DRY_ARG="--dry-run"
-
-echo "======== full scan  task=$TASK  slides: $G  limit=$LIMIT ========"
-echo "baseline fullscan:$RECIPE   stage 3 $STAGE3 topk ${STAGE3_TOPK:-module default}   seg $SEG   cache job $CACHE_JOB   dry run $DRY"
-
-status=0
-for s in $G; do
-  echo ""; echo "======== slide index $s ========"
-  python -m locascope.baselines.FullScan \
-    --baseline "fullscan:$RECIPE" --stage3 "$STAGE3" $TOPK_ARG \
-    --seg "$SEG" --slide-index "$s" --limit "$LIMIT" \
-    --cache-job "$CACHE_JOB" $DRY_ARG $EXTRA
-  rc=$?
-  echo "======== slide index $s: exit $rc ========"
-  [[ $rc -ne 0 && $status -eq 0 ]] && status=$rc
-done
-
-echo ""
-echo "======== done -> result/cache/$CACHE_JOB/ ========"
-if [ $status -eq 0 ]; then echo "======== ALL DONE ========"; else echo "======== FAILED (exit $status) ========"; fi
-exit $status
+source deploy/slurm/_fullscan.sh     # fullscan_task: the knobs above are read there (shared with FullScanMulti.sh)
+fullscan_task "${SLURM_ARRAY_TASK_ID:-0}"
+exit $?

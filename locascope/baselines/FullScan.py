@@ -409,6 +409,9 @@ FULLSCAN_RECIPES: Dict[str, FullScanWindows] = {
     'ds4': FullScanWindows(window_px=READ_PX * 4, shrink=4, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='regions', overlap=0.0),
     'ds8-ov50': FullScanWindows(window_px=READ_PX * 8, shrink=8, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='regions', overlap=0.5),
     'ds4-ov50': FullScanWindows(window_px=READ_PX * 4, shrink=4, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='regions', overlap=0.5),
+    # the whole tissue box (layout `tissue-bbox`): a wider search range than stage 2's regions, for the timing and the in/edge/out comparison
+    'ds8-bbox': FullScanWindows(window_px=READ_PX * 8, shrink=8, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='tissue-bbox', overlap=0.0),
+    'ds4-bbox': FullScanWindows(window_px=READ_PX * 4, shrink=4, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='tissue-bbox', overlap=0.0),
 }
 assert all(g.window_px == READ_PX * g.shrink for g in FULLSCAN_RECIPES.values())
 

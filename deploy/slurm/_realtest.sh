@@ -12,7 +12,7 @@ realtest_task() {
   # The 16 slides of ki67_with_photo in 8 groups by photo count: the big slides
   # alone (the biggest, S1151088 = index 15, takes about 3 h), so the whole job
   # fits one submission (QOSMaxSubmitJobPerUserLimit). Not 8 workers on one 8-GPU
-  # node: that ran about 9x slower (2026-11-07).
+  # node: that ran about 9x slower.
   GROUPS_=("15" "0" "14" "5" "3" "2" "1 9 11 13" "4 6 7 8 10 12")
 
   # which stages
@@ -68,6 +68,38 @@ realtest_task() {
   return $status
 }
 
+# realtest_cpusets <ngpu>: split the job's allowed cpus (the affinity of this shell) into <ngpu> shares of 12 or fewer (allowed / ngpu), one a GPU: sets RT_CPT (cpus per GPU) and
+# RT_SETS[g] (a taskset list, spelled out where the allowed list is not contiguous). Returns 2 when there is not one cpu a GPU.
+realtest_cpusets() {
+  local ngpu="$1" part c g first
+  local -a allowed=()
+  RT_CPT=12
+  RT_SETS=()
+  for part in $(taskset -cp $$ | sed 's/.*: //' | tr ',' ' '); do
+    if [[ "$part" == *-* ]]; then
+      for ((c = ${part%-*}; c <= ${part#*-}; c++)); do allowed+=("$c"); done
+    else allowed+=("$part"); fi
+  done
+  [ $((${#allowed[@]} / ngpu)) -lt "$RT_CPT" ] && RT_CPT=$((${#allowed[@]} / ngpu))
+  if [ "$RT_CPT" -lt 1 ]; then
+    echo "need at least $ngpu cpus (one a GPU), the job has ${#allowed[@]}"; return 2
+  fi
+  for ((g = 0; g < ngpu; g++)); do
+    first=$((g * RT_CPT)); RT_SETS[g]="${allowed[$first]}-${allowed[$((first + RT_CPT - 1))]}"
+    # contiguous only if the allowed list is; otherwise spell the cpus out
+    if [ $((allowed[first + RT_CPT - 1] - allowed[first])) -ne $((RT_CPT - 1)) ]; then
+      RT_SETS[g]=$(IFS=,; echo "${allowed[*]:first:RT_CPT}")
+    fi
+  done
+}
+
+# realtest_pin <g>: inside a worker's own subshell (after realtest_cpusets): the worker sees only GPU <g> and runs on its own cpus, with that many threads.
+realtest_pin() {
+  local g="$1"
+  export CUDA_VISIBLE_DEVICES=$g OMP_NUM_THREADS=$RT_CPT MKL_NUM_THREADS=$RT_CPT OPENBLAS_NUM_THREADS=$RT_CPT
+  taskset -cp "${RT_SETS[$g]}" $BASHPID > /dev/null
+}
+
 # realtest_arm <label> <stage2> <stage3> <cache_job>: ONE arm on the GPUs the job has (SLURM_GPUS_ON_NODE, at most 8): the 8 tasks of RealTest.sh run over them, task t on
 # GPU t mod N, a GPU's tasks one after the other (8 GPUs: one task each, side by side; 4 GPUs: two each). Each GPU's worker is pinned to its own share of the job's cpus,
 # 12 or fewer (allowed / N); the code reads its budget from the affinity: locascope/host/cpu.py cpus_available. The knobs
@@ -76,32 +108,18 @@ realtest_task() {
 # Returns 0, or 1 if a task failed.
 realtest_arm() {
   local label="$1" s2="$2" s3="$3" cache_job="$4"
-  local logdir=/work/u26130998/log ntask=8 cpt=12
+  local logdir=/work/u26130998/log ntask=8
   local jobname="${SLURM_JOB_NAME:-RealTestMulti}"
   local ngpu="${SLURM_GPUS_ON_NODE:-$ntask}"
   [ "$ngpu" -gt "$ntask" ] && ngpu=$ntask
-  local -a allowed=() pids=() bad=()
-  local part c t g first mine rc f
-  for part in $(taskset -cp $$ | sed 's/.*: //' | tr ',' ' '); do
-    if [[ "$part" == *-* ]]; then
-      for ((c = ${part%-*}; c <= ${part#*-}; c++)); do allowed+=("$c"); done
-    else allowed+=("$part"); fi
-  done
-  [ $((${#allowed[@]} / ngpu)) -lt "$cpt" ] && cpt=$((${#allowed[@]} / ngpu))
-  if [ "$cpt" -lt 1 ]; then
-    echo "need at least $ngpu cpus (one a GPU), the job has ${#allowed[@]}"; return 2
-  fi
-  echo ""; echo "======== arm $label start $(date '+%F %T') ($ngpu GPU(s), $cpt cpus each) ========"
+  local -a pids=() bad=()
+  local t g rc f
+  realtest_cpusets "$ngpu" || return 2
+  echo ""; echo "======== arm $label start $(date '+%F %T') ($ngpu GPU(s), $RT_CPT cpus each) ========"
   for ((g = 0; g < ngpu; g++)); do
-    first=$((g * cpt)); mine="${allowed[$first]}-${allowed[$((first + cpt - 1))]}"
-    # contiguous only if the allowed list is; otherwise spell the cpus out
-    if [ $((allowed[first + cpt - 1] - allowed[first])) -ne $((cpt - 1)) ]; then
-      mine=$(IFS=,; echo "${allowed[*]:first:cpt}")
-    fi
     (
-      export CUDA_VISIBLE_DEVICES=$g OMP_NUM_THREADS=$cpt MKL_NUM_THREADS=$cpt OPENBLAS_NUM_THREADS=$cpt
+      realtest_pin "$g"
       export STAGE2="$s2" STAGE3="$s3" SLURM_JOB_NAME="$cache_job"
-      taskset -cp "$mine" $BASHPID > /dev/null
       for ((t = g; t < ntask; t += ngpu)); do
         ( realtest_task "$t" ) > "$logdir/${jobname}_${label}_g$t" 2>&1
         echo $? > "$logdir/${jobname}_${label}_g$t.rc"
@@ -115,7 +133,7 @@ realtest_arm() {
     echo "  arm $label task $t: exit $rc  $(date '+%F %T')"
     [ "$rc" -ne 0 ] && bad+=("$t:$rc")
   done
-  # One main log (user 2026-11-25): the task logs are appended to this job's own output and removed, so nothing is left to clean up.
+  # One main log: the task logs are appended to this job's own output and removed, so nothing is left to clean up.
   echo ""; echo "======== arm $label: the task logs (appended, then removed) ========"
   for ((t = 0; t < ntask; t++)); do
     f="$logdir/${jobname}_${label}_g$t"
