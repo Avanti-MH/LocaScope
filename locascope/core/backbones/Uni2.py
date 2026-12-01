@@ -253,7 +253,7 @@ class Uni2EncoderConfig(TileEncoderConfig):
     #: Same reasoning as GigaPath's: torch.compile reorders reductions, worth
     #: about 1e-7, two orders below what fp16 storage in a FeatureStore already
     #: discards. Splitting a cache on it would separate files nobody could tell
-    #: apart afterwards.
+    #: apart afterwards. Off by default until verified on the screening list (mode reduce-overhead, benchmarked 1.26x on the tile encode).
     compile: bool = False
 
     BASELINE = {'model': 'ModelConfig', 'transform': 'TransformConfig',

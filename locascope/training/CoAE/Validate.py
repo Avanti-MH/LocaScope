@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import csv
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple
 
@@ -112,13 +112,23 @@ def coae_of_checkpoint(path: str, device: torch.device) -> Tuple[CoaeNet, CoaeCo
     return net, cfg, scale
 
 
+def trim_out(o: CoaeOut, n: int) -> CoaeOut:
+    """The first `n` rows of every tensor field of `o`, copied: a CUDA-graph forward hands back its static buffers, which the next call overwrites,
+    and the rows past `n` are the padding of a last partial batch."""
+    kept: Dict[str, Any] = {f.name: getattr(o, f.name) for f in fields(o)}
+    for name, value in kept.items():
+        if isinstance(value, torch.Tensor):
+            kept[name] = value[:n].clone()
+    return CoaeOut(**kept)
+
+
 class CoaeTileEncoder:
     """A stage-2 tile encoder: uint8 tiles [N, T, T, 3] (a tensor, an array, or a list of arrays) -> unit vectors [N, d] float32 on the
     device: `unit_feature` of the usage `op` (`ArmSpec.COAE_PARTS`). float32 on purpose: the plain cosine of 'place' between places is
     1.00 / 0.99, all its information in the last two digits. The interface: `Context.encode_level` and `encode_query`
     call it."""
 
-    def __init__(self, net: CoaeNet, scale: ChannelScale, device: torch.device, op: str, batch: int = 256) -> None:
+    def __init__(self, net: CoaeNet, scale: ChannelScale, device: torch.device, op: str, batch: int = 256, fixed_batch: bool = False) -> None:
         if op not in COAE_PARTS:
             raise ValueError(f'no CoAE usage {op!r}; they are {", ".join(COAE_PARTS)}')
         self.parts: Tuple[str, ...] = COAE_PARTS[op]
@@ -126,6 +136,8 @@ class CoaeTileEncoder:
         self.scale: ChannelScale = scale
         self.device: torch.device = device
         self.batch: int = int(batch)
+        #: `net` is compiled with CUDA graphs: every batch is a full one (the last padded with copies of its last tile) and its outputs are copied out
+        self.fixed_batch: bool = bool(fixed_batch)
         self.feature_pooling: str = f'coae-{op}'
 
     def _outs(self, tiles: Any) -> Iterator[CoaeOut]:
@@ -135,9 +147,13 @@ class CoaeTileEncoder:
         if arr.ndim != 4 or tuple(arr.shape[1:]) != (side, side, 3):
             raise ValueError(f'CoaeTileEncoder takes tiles [N, {side}, {side}, 3], got {tuple(arr.shape)}')
         for s in range(0, len(arr), self.batch):
+            x: torch.Tensor = arr[s:s + self.batch].to(self.device)
+            n: int = len(x)
+            if self.fixed_batch and n < self.batch:
+                x = torch.cat([x, x[-1:].expand(self.batch - n, *x.shape[1:])])
             with torch.autocast('cuda', dtype=torch.bfloat16):
-                o: CoaeOut = self.net(arr[s:s + self.batch].to(self.device))
-            yield o
+                o: CoaeOut = self.net(x)
+            yield trim_out(o, n) if self.fixed_batch else o
 
     @torch.no_grad()
     def __call__(self, tiles: Any) -> torch.Tensor:

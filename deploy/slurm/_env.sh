@@ -39,17 +39,15 @@ export HF_HOME="${HF_HOME:-${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$PWD")}/model_wei
 # wandb: writing outside the checkout, and WANDB_MODE made to work
 # ---------------------------------------------------------------------------
 # WANDB_MODE IS DELIBERATELY NOT SET HERE. A real run streams, and normal2
-# nodes DO reach api.wandb.ai -- `deploy/slurm/SuperPathPointJobs/
-# TrainSuperPathPoint.sh` records that, verified 2026-08-28 after the opposite
-# assumption had been written there as a fact and cost one run. Offline is for
+# nodes DO reach api.wandb.ai (verified 2026-08-28, after the opposite
+# assumption had been written in a job script as a fact and cost one run). Offline is for
 # a smoke run, not for the project.
 #
 # What DID change on 2026-09-16 is that the variable now works at all. Every
 # training loop calls `wandb.init(mode=...)` with an EXPLICIT argument, and an
 # explicit `mode=` beats WANDB_MODE -- so the literal 'online' those files
 # carried made the environment variable look like it was being ignored. Their
-# defaults now read it (`SuperPoint/Trainer.py`'s `wandb_mode`,
-# `FewShotEoMT/cli/train.py` and `cli/train_superpathpoint.py`'s
+# defaults now read it (each training CLI's
 # `--wandb-mode`), so
 #
 #     sbatch --export=ALL,WANDB_MODE=offline ...
@@ -72,13 +70,19 @@ export WANDB_DIR="${WANDB_DIR:-${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$PWD")}}"
 # (`python tests/test_x.py`), which puts only the test's own directory there, so the repo root stays here.
 export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
 
+# torch.compile (the tile encoders, `compile` on Uni2EncoderConfig / CoaeEncoderConfig) keeps its Inductor and Triton kernels here, not in /tmp:
+# a second job reads them back instead of compiling again.
+export TORCHINDUCTOR_CACHE_DIR=/work/u26130998/result/cache/torch_compile/inductor
+export TRITON_CACHE_DIR=/work/u26130998/result/cache/torch_compile/triton
+mkdir -p "$TORCHINDUCTOR_CACHE_DIR" "$TRITON_CACHE_DIR"
+
 
 # One log per job: merge_pieces (ranks, shards) and the array-task EXIT trap that appends a task's log to the main log. See _logs.sh.
 source "$(dirname "${BASH_SOURCE[0]}")/_logs.sh"
 # ---------------------------------------------------------------------------
-# PRETEST: the tests a job needs, run INSIDE the job before its work (user, 2026-11-24)
+# PRETEST: the tests a job needs, run INSIDE the job before its work
 # ---------------------------------------------------------------------------
-# `PRETEST="config,rerank" sbatch deploy/slurm/RealTest.sh` runs `tests/suites.py --tests "$PRETEST"` first, in this job, under this job's
+# `PRETEST="config,retriever" sbatch deploy/slurm/RealTest.sh` runs `tests/suites.py --tests "$PRETEST"` first, in this job, under this job's
 # name and log; a failure ends the job (exit 1) before any work. One job instead of a TestSuite job + a dependency: no extra job slot, no
 # GPU idling between them, no waiting. Array jobs: every task runs it (keep PRETEST to quick suites, minutes). TestSuite.sh itself
 # ignores it (it runs TESTS).

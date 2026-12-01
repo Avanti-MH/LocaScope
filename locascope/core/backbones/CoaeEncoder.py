@@ -34,9 +34,12 @@ class CoaeEncoderConfig(TileEncoderConfig):
     `COAE_CELL_MAPS`: a map of cells). '' is the trunk (`Retriever.trunk_of`), not a usage anyone reads."""
     fm: str = ''
     weights: str = ''
+    #: torch.compile (mode reduce-overhead) of the network, once when it is loaded: a speed setting, the outputs equal the eager ones to
+    #: float rounding (min cosine 0.9993), so it is not identity
+    compile: bool = False
 
-    BASELINE = {**TileEncoderConfig.BASELINE, 'fm': ''}                      # 'fm' is always written (it is non-empty), so it is a part; 'weights' is NOT_IDENTITY
-    NOT_IDENTITY = ('batch_size', 'weights')
+    BASELINE = {**TileEncoderConfig.BASELINE, 'fm': ''}                      # 'fm' is always written (it is non-empty), so it is a part; 'weights' and 'compile' are NOT_IDENTITY
+    NOT_IDENTITY = ('batch_size', 'weights', 'compile')
     VERSION = 1
     POOLINGS = {'': '', **{k: k for k in COAE_PARTS}, **{k: k for k in COAE_CELL_MAPS}}
 
@@ -85,7 +88,8 @@ class CoaeEncoder(TileEncoder):
         print(f'{cfg.weights}: FM weights {ccfg.fm.weights_dtype}', flush=True)
         if ccfg.fm.encoder != cfg.fm:
             raise ValueError(f'{cfg.weights} reads {ccfg.fm.encoder!r} tiles and the config names {cfg.fm!r}')
-        self.net: Any = net
+        #: the network the usages run: compiled ONCE here (the pool holds the encoder, so once a process and checkpoint); `model` below stays the bare FM
+        self.net: Any = torch.compile(net, mode='reduce-overhead') if cfg.compile else net
         self.scale: Any = scale
         self.tile_px: int = int(ccfg.cofig.tile)
         #: what IdentifiedBuild.weights_id hashes: the FM the network loaded; the checkpoint's content is in the stage's id (`stage_hexid`)
@@ -100,7 +104,8 @@ class CoaeEncoder(TileEncoder):
         """The `Validate.CoaeTileEncoder` of the usage `op` (a key of `COAE_PARTS`), made on first use."""
         if op not in self._usages:
             from locascope.training.CoAE.Validate import CoaeTileEncoder   # noqa: PLC0415
-            self._usages[op] = CoaeTileEncoder(self.net, self.scale, self.device, op, batch=int(self.cfg.batch_size))
+            self._usages[op] = CoaeTileEncoder(self.net, self.scale, self.device, op, batch=int(self.cfg.batch_size),
+                                                 fixed_batch=bool(self.cfg.compile))
         return self._usages[op]
 
     @property

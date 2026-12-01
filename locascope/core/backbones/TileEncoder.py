@@ -727,6 +727,7 @@ class TileEncoder(IdentifiedBuild):
         model = model.to(self.device).eval()
         self.model = model
         runner = torch.compile(model, mode='reduce-overhead') if compile else model
+        self._compiled: bool = bool(compile)       # CUDA graphs: `_run` feeds the runner full batches and copies its outputs out
         if multi_gpu and torch.cuda.device_count() > 1:
             runner = torch.nn.DataParallel(runner)
         self.runner = runner
@@ -878,12 +879,20 @@ class TileEncoder(IdentifiedBuild):
         ctx = (torch.autocast(device_type=self.device.type, dtype=dtype)
                if dtype is not torch.float32 else nullcontext())
         prep = self._tensor_transform()
+        # A compiled runner replays one CUDA graph per input shape: every batch it sees is a full one (the last is padded with copies of its
+        # own last tile, the padded rows dropped after), and its outputs live in the graph's static buffers, so they are copied out before
+        # the next call overwrites them.
+        graphed = self._compiled and forward is self.runner
+        size = self.cfg.batch_size
         out = []
-        for start in range(0, len(images), self.cfg.batch_size):
-            batch = prep(self._uint8_batch(images[start:start + self.cfg.batch_size]))
+        for start in range(0, len(images), size):
+            batch = prep(self._uint8_batch(images[start:start + size]))
+            n = len(batch)
+            if graphed and n < size:
+                batch = torch.cat([batch, batch[-1:].expand(size - n, *batch.shape[1:])])
             with ctx:
                 raw = forward(batch)
-            raw = raw.float()
+            raw = raw[:n].clone().float() if graphed else raw.float()
             out.append(raw if reduce is None else reduce(raw))
         return torch.cat(out, dim=0)
 
@@ -1201,13 +1210,8 @@ class TileEncoder(IdentifiedBuild):
         same thing); a trunk that carries either would fine-tune against
         frozen running statistics with stochastic depth off, silently.
 
-        Lives here rather than in a subclass. `training/SuperPathPoint/
-        SuperPoint/EncoderBackbone.py` reached the same computation by
-        re-parenting a built encoder into a dynamic class, because the two
-        options it saw were "private access across a package boundary" and
-        "change locascope/core/backbones/TileEncoder.py" -- and it declined the second.
-        That was a boundary decision, not a technical one: this method needs
-        only `self.cfg` and the forwards this class already declares.
+        Lives here rather than in a subclass: this method needs only
+        `self.cfg` and the forwards this class already declares.
         Declared public here, every encoder gets it.
         """
         if exit_name == 'spatial':
@@ -1216,8 +1220,9 @@ class TileEncoder(IdentifiedBuild):
         elif exit_name == 'tokens':
             self._require('tokens', "features_with_grad(exit_name='tokens')")
             # The trunk's own forward, which is what tokens() runs too:
-            # `_run`'s `forward or self.runner`. No head, not normalised.
-            forward = self.runner
+            # `_run`'s `forward or self.runner`. No head, not normalised. A compiled runner replays CUDA graphs
+            # (inference only, static buffers): training reads the eager network.
+            forward = self.model if self._compiled else self.runner
         else:
             raise ValueError(
                 f"exit_name must be 'spatial' or 'tokens', got {exit_name!r}. "
