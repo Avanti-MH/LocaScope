@@ -15,20 +15,20 @@
 # =============================================================================
 #  Any list of the repo's tests in ONE job. The registry is tests/suites.py (python tests/suites.py --list).
 #
-#    TESTS="rerank,config,stage2" sbatch deploy/slurm/TestSuite.sh
+#    TESTS="retriever,config,stage2" sbatch deploy/slurm/TestSuite.sh
 #    LOCASCOPE_ROOT=<another checkout> TESTS=... sbatch -J Exp<Name> <that checkout>/deploy/slurm/TestSuite.sh   # run a copy, not the repo
-#    TESTS="rerank:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh     # name:sub1,sub2 = the old ONLY
+#    TESTS="retriever:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh     # name:sub1,sub2 = the old ONLY
 #    TESTS=all sbatch -t 04:00:00 deploy/slurm/TestSuite.sh                              # every suite; the estimate must fit -t
 #
-#  Suites: card coae simgpu hestft routing rerank superpathpoint datasets ainn analyze config stages patching
-#          readpath store tissuemask, and stage2 (= rerank + config + the stage 1+2 run of stages).
+#  Suites: coae simgpu hestft routing retriever ladder datasets ainn analyze config stages patching
+#          readpath store tissuemask, and stage2 (= retriever + config + the stage 1+2 run of stages).
 #  Each suite prints its own ALL PASS / FAILED (exit N), one failing suite does not stop the next; a table at the end,
 #  and the last line of the log is ALL PASS or FAILED (exit N). The estimated minutes of the chosen suites are printed first
 #  and the job stops if they exceed its time limit. The knobs of the old scripts (DATASET, ENCODER, SLIDES, ...) are
 #  environment variables, listed in tests/suites.py with the suite that owns them.
 #
 #  The environment is the union of the old scripts': modules, conda env, _env.sh (HF_HOME, WANDB_DIR, PYTHONPATH), and
-#  PYTHONUNBUFFERED. What only some of them set (OMP_NUM_THREADS=1 for card/coae/simgpu, PYTHONWARNINGS for coae/simgpu,
+#  PYTHONUNBUFFERED. What only some of them set (OMP_NUM_THREADS=1 for coae/simgpu, PYTHONWARNINGS for coae/simgpu,
 #  TORCH_HOME for stages, COAE_SIM_OUT) stays per step in the registry, so one suite's setting does not reach another's.
 #  The old exclude lists are merged into one; the old --mem / --cpus differed (2 to 12 cpus, 2G default to 200G): the maximum is taken.
 # =============================================================================
@@ -42,7 +42,7 @@ source deploy/slurm/_env.sh
 export PYTHONUNBUFFERED=1
 
 if [ -z "${TESTS:-}" ]; then
-  echo "TESTS is empty: TESTS=\"rerank,config,stage2\" sbatch deploy/slurm/TestSuite.sh   (python tests/suites.py --list)"
+  echo "TESTS is empty: TESTS=\"retriever,config,stage2\" sbatch deploy/slurm/TestSuite.sh   (python tests/suites.py --list)"
   echo "======== FAILED (exit 2) ========"
   exit 2
 fi

@@ -149,8 +149,8 @@ def heads_for(requested: List[str], baseline: int) -> List[str]:
 
 
 # ══════════════════════════════════════════════════════════════════════════
-#  wandb -- same idiom as SuperPathPoint/SuperPoint/Trainer.py's
-#  _start_wandb/_log/_finish_wandb: optional dependency, one run per MODEL,
+#  wandb:
+#  optional dependency, one run per MODEL,
 #  and WANDB_MODE (read as the CLI default, not read here) is what a smoke
 #  run sets to keep this off the server -- see deploy/slurm/_env.sh.
 # ══════════════════════════════════════════════════════════════════════════

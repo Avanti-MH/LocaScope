@@ -63,10 +63,9 @@ class RungPlan:
     read_size:    int       # level-`level` pixels to read, before shrinking
     footprint_l0: float     # what one tile actually covers at level 0
 
-    #: What must FIT, which is not always what the tile covers: SuperPathPoint
-    #: gates on the tile and then reads a pre-tile three times its side
-    #: (spec.md 6.6). A sampler that reserves this never offers a position
-    #: whose pre-tile runs off the region, which is a refusal instead of the
+    #: What must FIT, which is not always what the tile covers: a camera reads
+    #: a margin around the tile. A sampler that reserves this never offers a
+    #: position whose read runs off the region, which is a refusal instead of the
     #: clipping that would otherwise repair it afterwards. 0 means "the
     #: footprint", so every existing caller is unchanged.
     reserve_l0:   float = 0.0

@@ -194,7 +194,7 @@ PERSISTENCE
 ============
 `save()` writes the metadata table: `index.csv` and `meta.json`. Pixels are
 never written: whoever reads a draw reads them on demand through a camera
-(SuperPathPoint's `Corpora.Corpus.read`, `FovSupply`). The axis columns join
+(`FovSupply`). The axis columns join
 `index.csv`; `stack_kind` and the config belong to the batch and go in
 `meta.json`.
 
@@ -373,17 +373,18 @@ def resolution_plan(ds: float, tile: int, factor: int = 1) -> RungPlan:
                     reserve_l0=float(tile) * int(factor), stack_kind='R')
 
 
+# Users of the pre-tile helpers below: tests/test_tile_sampler.py (all of them) and cli/diagnostics/probe_tile_yield.py (PRE_TILE_FACTOR).
 # ── the pre-tile: the reserve, read back ─────────────────────────────────────
 #
 # A pre-tile is what a tile camera reads with the pre-tile margin
 # (`SlideReader.read` with `ReadSpec(tile, tile, margin_out=centre_margin(...))`): the tile and
 # the context reserved around it, centred on it, so a homography of the tile
-# samples real tissue instead of a black wedge (SuperPathPoint spec.md 6.6).
+# samples real tissue instead of a black wedge.
 # These are the reserve's own arithmetic -- how big, how far in, and the crop
 # that gives the tile back -- so they live beside the reserve that the lattice
 # honours, not in the store that happens to keep the pixels.
 
-#: spec.md 6.6. The derived bound is 2.49; 3 is that rounded up, and the slack
+#: The derived bound is 2.49; 3 is that rounded up, and the slack
 #: pays for the one approximation in the derivation (a projective map is not
 #: exactly a scaling about the centre, so the 1/patch_ratio term is nominal).
 PRE_TILE_FACTOR = 3

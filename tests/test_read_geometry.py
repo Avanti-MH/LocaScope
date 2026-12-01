@@ -149,7 +149,7 @@ def t_read_rect_is_centred_and_shaped_as_the_three_crops():
 # ── what a sampler reserves for a camera: ReadSpec.place / with_camera ─────
 
 #: Every camera the project places: the routing heads' rotating tile, a plain
-#: tile, SuperPathPoint's 3x pre-tile, and the microscope FoV rotating and not.
+#: tile, a tile with a one-tile margin each side, and the microscope FoV rotating and not.
 CAMERAS = (ReadSpec(TILE, TILE, rotates=True),
            ReadSpec(TILE, TILE),
            ReadSpec(TILE, TILE, margin_out=TILE),

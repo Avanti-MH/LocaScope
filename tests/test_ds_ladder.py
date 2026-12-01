@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for training/SuperPathPoint/common/DsLadder.py.
+"""Tests for locascope/core/slides/DsLadder.py.
 
     python tests/test_ds_ladder.py
     python tests/test_ds_ladder.py --wsi /path/to/slide.svs

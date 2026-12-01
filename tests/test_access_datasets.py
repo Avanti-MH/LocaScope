@@ -3,8 +3,8 @@
 
     python tests/test_access_datasets.py
 
-`AccessDatasets.py` is used by more than one package (SuperPathPoint's cli/
-today, potentially others later), which is why this test sits in the flat
+`AccessDatasets.py` is used by more than one package (the routing heads, HestFt, WinViT,
+the baselines), which is why this test sits in the flat
 `test_modules/` directory rather than under any one package's `Test<Package>/`
 subdirectory -- filing it under one consumer's jobscript would say something
 false about who it belongs to.

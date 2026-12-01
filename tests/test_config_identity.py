@@ -307,19 +307,11 @@ _MODULES = ('locascope.core.backbones.TileEncoder', 'locascope.core.backbones.Gi
             'locascope.core.stage3_localization.PointLocalizer', 'locascope.core.stage3_localization.PhaseOpenCV',
             'locascope.core.stage3_localization.PhaseLightGlue', 'locascope.core.stage3_localization.PhaseKornia',
             'locascope.core.stage3_localization.PhaseRecipes', 'locascope.core.stage3_localization.Grammar')
-_SUPERPATHPOINT = ('locascope.training.SuperPathPoint.SuperPoint.Backbones', 'locascope.training.SuperPathPoint.SuperPoint.Datasets',
-                   'locascope.training.SuperPathPoint.SuperPoint.Decoders', 'locascope.training.SuperPathPoint.SuperPoint.EncoderBackbone',
-                   'locascope.training.SuperPathPoint.SuperPoint.Heads', 'locascope.training.SuperPathPoint.SuperPoint.HomographicAdaptation',
-                   'locascope.training.SuperPathPoint.SuperPoint.KeypointNet', 'locascope.training.SuperPathPoint.SuperPoint.Losses',
-                   'locascope.training.SuperPathPoint.SuperPoint.Teacher', 'locascope.training.SuperPathPoint.SuperPoint.Trainer',
-                   'locascope.training.SuperPathPoint.common.HomographyConfig')
 
 
 def _project_configs():
     import importlib
     for name in _MODULES:
-        importlib.import_module(name)
-    for name in _SUPERPATHPOINT:
         importlib.import_module(name)
     seen, stack = [], list(CI.IdentifiedConfig.__subclasses__())
     while stack:
@@ -395,9 +387,8 @@ _ALTERNATIVES = {
     'adjacent_to': ('box',), 'cap_sides': (4.0,),
     # stage 3's confidence: the key of PointFit.CONFIDENCE
     'confidence_type': ('ncc',),
-    # stage 3's estimator and warp: the keys of ESTIMATORS, WARPS; the confirmer's kind (CONFIDENCE); DeDoDe's weight names
+    # stage 3's estimator and warp: the keys of ESTIMATORS, WARPS; the confirmer's kind (CONFIDENCE)
     'estimator': ('magsac',), 'warp': ('affine',), 'kind': ('ncc',),
-    'detector': ('L-upright',), 'descriptor': ('B-upright',),
 }
 
 
@@ -530,8 +521,8 @@ def t_nothing_else_hashes_for_identity():
 
 
 #: Library modules that may touch sys.path: the one that defines the paths,
-#: and the teacher, which adds an EXTERNAL checkout when it is built.
-_SYS_PATH_ALLOWED = {'locascope/training/SuperPathPoint/SuperPoint/Teacher.py'}
+#: and the teacher and the RoMa finder (stage 3, pinned commit), which add an EXTERNAL checkout when they are built.
+_SYS_PATH_ALLOWED = {'locascope/core/stage3_localization/PhaseRoma.py'}
 
 
 def t_only_entry_points_set_sys_path():
@@ -548,7 +539,7 @@ def t_only_entry_points_set_sys_path():
                     continue
                 path = Path(dirpath) / name
                 rel = path.relative_to(_ROOT).as_posix()
-                if rel in _SYS_PATH_ALLOWED or 'FewShotEoMT' in rel:
+                if rel in _SYS_PATH_ALLOWED:
                     continue
                 text = path.read_text(errors='replace')
                 if 'sys.path.insert' in text and not main.search(text):
@@ -567,7 +558,6 @@ _RECIPE_MODULES = {
         'locascope.core.tiles.TissueMaskConfig',
         'locascope.core.tiles.TileSampler',
         'locascope.core.query_sim.FovSupply',
-        'locascope.training.SuperPathPoint.common.Corpora',
         'locascope.training.HestFt.Config',
         'locascope.core.stage1_estimation.KnnEstMpp',
         'locascope.core.stage1_estimation.ClassifierEstMpp',
@@ -651,7 +641,6 @@ def t_every_recipe_writes_every_field():
                 path = Path(dirpath) / name
                 rel = path.relative_to(_ROOT).as_posix()
                 if (name.endswith('.py') and 'test_modules' not in rel
-                        and 'FewShotEoMT' not in rel
                         and table.search(path.read_text(errors='replace'))):
                     defined.add(rel)
     unlisted = sorted(defined - set(_RECIPE_MODULES.values()))
@@ -696,8 +685,7 @@ def t_no_config_constant_outside_a_recipe_table():
             for name in files:
                 path = Path(dirpath) / name
                 rel = path.relative_to(_ROOT).as_posix()
-                if (not name.endswith('.py') or 'test_modules' in rel
-                        or 'FewShotEoMT' in rel):
+                if (not name.endswith('.py') or 'test_modules' in rel):
                     continue
                 tree = ast.parse(path.read_text(errors='replace'))
                 for node in tree.body:
@@ -757,8 +745,7 @@ def t_recipe_configs_are_built_only_in_a_recipe():
             for name in files:
                 path = Path(dirpath) / name
                 rel = path.relative_to(_ROOT).as_posix()
-                if (not name.endswith('.py') or 'test_modules' in rel
-                        or 'FewShotEoMT' in rel):
+                if (not name.endswith('.py') or 'test_modules' in rel):
                     continue
                 tree = ast.parse(path.read_text(errors='replace'))
                 in_table = set()
@@ -787,8 +774,7 @@ def t_config_flag_parsers_refuse_abbreviations():
             for name in files:
                 path = Path(dirpath) / name
                 rel = path.relative_to(_ROOT).as_posix()
-                if (not name.endswith('.py') or 'test_modules' in rel
-                        or 'FewShotEoMT' in rel):
+                if (not name.endswith('.py') or 'test_modules' in rel):
                     continue
                 tree = ast.parse(path.read_text(errors='replace'))
                 calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
@@ -832,7 +818,7 @@ def t_cache_paths_are_spelt_in_cache_only():
                 path = Path(dirpath) / name
                 rel = path.relative_to(_ROOT).as_posix()
                 if (not name.endswith('.py') or 'test_modules' in rel
-                        or 'FewShotEoMT' in rel or rel == 'locascope/core/cache/Cache.py'):
+                        or rel == 'locascope/core/cache/Cache.py'):
                     continue
                 tree = ast.parse(path.read_text(errors='replace'))
                 docs = {id(n.value) for n in ast.walk(tree)
@@ -865,7 +851,6 @@ def t_recipes_equal_the_configs_they_replace():
                              RichnessConfig, SamplerConfig)
     from locascope.core.query_sim.FovSupply import FOV_RECIPES
     from locascope.core.query_sim.config import DomainGapConfig
-    from locascope.training.SuperPathPoint.common.Corpora import RECIPES as CORPORA
 
     def same(name, new, old):
         assert new == old, f'{name}: {new} != {old}'
@@ -874,11 +859,11 @@ def t_recipes_equal_the_configs_they_replace():
     old_masks = {'none': TissueMaskConfig(seg=PlaneSegConfig('')),
                  'hsv': TissueMaskConfig(seg=PlaneSegConfig('hsv')),
                  'hest': TissueMaskConfig(seg=HestSegConfig()),
-                 # moved off the class defaults on purpose (2026-11-11, the one UNI2-PCA recipe: the fit sample half from HEST
+                 # moved off the class defaults on purpose (the one UNI2-PCA recipe: the fit sample half from HEST
                  # tissue, the canvas and the flat glass not encoded; batch 128): frozen here as it now is
                  'uni2_pca': TissueMaskConfig(seg=dataclasses.replace(Uni2PcaSegConfig(), fit_tissue_frac=0.5, unscanned_margin=0,
                                                                       skip_blank_sd=2.0, batch_tiles=128))}
-    # added 2026-11-23: HEST with the fine-tuned weights (training/HestFt v2); only model.weights differs from hest
+    # HEST with the fine-tuned weights (training/HestFt v2); only model.weights differs from hest
     hest: TissueMaskConfig = old_masks['hest']
     old_masks['hest_ft'] = dataclasses.replace(hest, seg=dataclasses.replace(hest.seg, model=dataclasses.replace(
         hest.seg.model, weights='/work/u26130998/model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt')))
@@ -924,24 +909,6 @@ def t_recipes_equal_the_configs_they_replace():
     same('plain gap', FOV_RECIPES['plain'].gap, DomainGapConfig())
     assert FOV_RECIPES['plain'].sampler == lattice
 
-    def frozen_sampler_config(*, n, step, max_overlap, overlapping_share,
-                              bucket_frame, inherit_share, inherit_source_rung):
-        return SamplerConfig(
-            n_per_rung=n, seed=0, candidates='lattice',
-            max_tries_per_tile=max(1, 2500 // max(n, 1)),
-            overlap=OverlapConfig(step=step, max_overlap_ratio=max_overlap,
-                                  overlapping_share=overlapping_share),
-            richness=RichnessConfig(bucket_frame=bucket_frame),
-            inherit=InheritConfig(stack_kind='F', share=inherit_share,
-                                  source_rung=inherit_source_rung))
-    old_corpora = {
-        'stageA': dict(n=100, inherit_share=0.0, inherit_source_rung=None,
-                       bucket_frame='per_rung',
-                       step=1.0, max_overlap=0.0, overlapping_share=0.0)}
-    assert set(CORPORA) == set(old_corpora)
-    for k, kw in old_corpora.items():
-        same(f'corpus {k}', CORPORA[k], frozen_sampler_config(**kw))
-
     camera_full = DomainGapConfig(
         rotation_choices=(0, 90, 180, 270), angle_jitter_deg=3.0,
         scale_range=(0.90, 1.15), query_mpp_jitter=0.0,
@@ -966,8 +933,8 @@ def t_recipes_equal_the_configs_they_replace():
         same(f'{k} gap', r.gap, gap)
         same(f'{k} sampler', r.sampler, sampler)
         assert r.rungs == (1.0, 2.0, 4.0, 8.0, 16.0, 32.0) and r.sensor == (256, 256), k
-    return (f'{len(old_masks)} masks, reference-bank, {len(old_corpora)} '
-            f'corpora, 2 routing recipes: same configs, same ids')
+    return (f'{len(old_masks)} masks, reference-bank, '
+            f'2 routing recipes: same configs, same ids')
 
 
 def t_gap_without_codec_is_a_new_id_and_moves_no_old_one():
@@ -1224,15 +1191,31 @@ def t_registry_refuses_a_second_claim():
 
 
 #: head -> {'<config>=<VERSION>,...' (`versions_of(cfg.finder)`) -> short_id of the finder's pins and weights}: A.15 4.8, as check_fingerprint.
-#: A head whose weights are not downloaded yet (a digest left empty in the provider) is skipped with a note, and gets its entry when they are.
+#: Filled from the printouts of jobs 871860 and 881137. A head with no entry does not fail the test, it is only listed as `NOT PINNED, fingerprint <hex>`.
 _LEARNED_PINS: Dict[str, Dict[str, str]] = {
     'loftr': {'LoftrConfig=1': 'a0e51deda1cfeb59'},
     'aliked': {'AlikedExtractorConfig=1,LightGlueMatcherConfig=1': '6c97d45d66b97f66'},
+    'superpoint': {'LightGlueMatcherConfig=1,SuperPointExtractorConfig=1': '77aaf41366e7b174'},
+    'disk': {'DiskExtractorConfig=1,LightGlueMatcherConfig=1': '9ee399a02c5943db'},
+    'keynet-affnet-hardnet': {'AdalamMatcherConfig=1,KeynetAffnetHardnetExtractorConfig=1': 'a1e7ece43f81263d'},
+    'lgsift': {'LgSiftExtractorConfig=1,LightGlueMatcherConfig=1': 'eaa35441dfc0a5a0'},
+    'dedode-b': {'DedodeExtractorConfig=1,DualSoftmaxMatcherConfig=1': '9792a63d9ef29643'},
+    'dedode-g': {'DedodeExtractorConfig=1,DualSoftmaxMatcherConfig=1': '716230047a9c3bd7'},
+    'loftr-builtin': {'LoftrConfig=1': 'a0e51deda1cfeb59'},
+    'roma': {'RomaConfig=1': 'fc2b308c757a89bd'},
+    'roma-builtin': {'RomaConfig=1': 'fc2b308c757a89bd'},
 }
 
-#: Stage.id pins of the arms the old results are migrated to (`sift:ransac-ratio` ... ), filled from the first run's printout; an arm with no entry is
-#: only listed. The label always names the matcher.
-_STAGE3_ID_PINS: Dict[str, str] = {}
+#: Stage.id pins of the arms the old results are migrated to (`sift:ransac-ratio` ... ), from the printout of job 871860. An arm with no
+#: entry is only listed. The label always names the matcher.
+_STAGE3_ID_PINS: Dict[str, str] = {
+    'sift:ransac-ratio': 'sift-nn-ratio-ransac-ratio-4f53cda18c2baa0c',
+    'sift:ransac-ncc-stop': 'sift-nn-ratio-ransac-ncc-stop-29dcb3e6dc06f6d5',
+    'sift:magsac-ncc-stop': 'sift-nn-ratio-magsac-ncc-stop-b98e8f7c9605ab00',
+    'sift:magsac-ncc-stop-ecc': 'sift-nn-ratio-magsac-ncc-stop-ecc-9947af205afeed3c',
+    'aliked:ransac-ncc-stop': 'aliked-lightglue-ransac-ncc-stop-41369989ff9c549f',
+    'loftr:ransac-ncc-stop': 'loftr-ransac-ncc-stop-548776e5ffa838fa',
+}
 
 
 def _heads() -> list:
@@ -1255,7 +1238,6 @@ def t_stage3_grammar() -> str:
                                ('disk:magsac-ncc-stop', 'disk-lightglue', 'magsac-ncc-stop'),
                                ('disk-lightglue:magsac-ncc-stop', 'disk-lightglue', 'magsac-ncc-stop'),
                                ('loftr:ransac-ncc-stop', 'loftr', 'ransac-ncc-stop'),
-                               ('loftr-full:ransac-ncc-stop', 'loftr-full', 'ransac-ncc-stop'),
                                ('sift:ransac-ratio', 'sift-nn-ratio', 'ransac-ratio'),
                                ('sift:magsac-affine-ncc-stop', 'sift-nn-ratio', 'magsac-affine-ncc-stop'),
                                ('sift:ransac-similarity-ncc-stop', 'sift-nn-ratio', 'ransac-similarity-ncc-stop')):
@@ -1452,7 +1434,7 @@ def t_stage3_fit_vocabulary_is_checked() -> str:
 def t_stage3_learned_pins_follow_the_version() -> str:
     """A finder's pins / weights changed under the same VERSIONs fails (bump the provider's config VERSION: the old cache goes stale). Per head
     (each extractor recipe with its default matcher, each joint): no requirement -> every VERSION in the finder is 0; else the fingerprint
-    of the requirements is the one pinned for the VERSIONs the finder carries. A weight not downloaded yet (empty digest) is skipped."""
+    of the requirements is the one pinned for the VERSIONs the finder carries. A weight without a digest fails."""
     from locascope.core import stage3_localization as S3
     from locascope.core.stage3_localization.PointMatching import FINDERS, phase_class
     out = []
@@ -1466,9 +1448,7 @@ def t_stage3_learned_pins_follow_the_version() -> str:
             assert not versions, f'{head}: nothing external, every VERSION stays 0: {versions}'
             continue
         assert versions, f'{head}: it depends on {sorted({**req.pins, **req.weights})} but no config VERSION is set'
-        if any(not d for d in req.weights.values()):
-            out.append(f'{head}: weights not downloaded yet')
-            continue
+        assert all(req.weights.values()), f'{head}: a weight has no sha256 in its provider'
         got = CI.short_id([f'{k}={v}' for k, v in sorted({**req.pins, **req.weights}.items())])
         want = _LEARNED_PINS.get(head, {}).get(key)
         if want is None:

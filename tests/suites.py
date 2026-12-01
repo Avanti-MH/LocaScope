@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """The test registry and the one runner behind `deploy/slurm/TestSuite.sh`.
 
-Every test job script of the repo used to be its own job. Here each of them is a `Suite` in `SUITES`: the commands
+Every test job script of the repo is a `Suite` in `SUITES`: the commands
 it runs (python files and their arguments, the original scripts' ONLY / STAGES subsets included), the environment
 variables its commands need, and a rough duration. One job runs any list of them:
 
-    TESTS="rerank,config,stage2" sbatch deploy/slurm/TestSuite.sh
-    TESTS="rerank:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh
+    TESTS="retriever,config,stage2" sbatch deploy/slurm/TestSuite.sh
+    TESTS="retriever:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh
     TESTS=all sbatch -t 04:00:00 deploy/slurm/TestSuite.sh
     python tests/suites.py --list
 
 `name:sub1,sub2` runs only those subsets of a suite (the old ONLY). A token after `name:` is a subset when the suite
-knows it, else it starts the next suite; a subset that is also a suite's name (`superpathpoint:...,store`) therefore
+knows it, else it starts the next suite; a subset that is also a suite's name therefore
 stays a subset, so put such a suite first or write `store:` for it.
 
 Knobs of the old scripts (DATASET, ENCODER, SLIDES, ...) are read from the environment. Two suites that share a knob name
@@ -20,7 +20,7 @@ Knobs of the old scripts (DATASET, ENCODER, SLIDES, ...) are read from the envir
 
 A suite never stops the next one: each prints its own `ALL PASS` / `FAILED (exit N)`, then a table (suite, result, seconds)
 and the last line of the log, `ALL PASS` or `FAILED (exit N)`. A step that is identical to one already run in this job
-(same command, same environment) is skipped, so `rerank,stage2` does not run the rerank files twice.
+(same command, same environment) is skipped, so `retriever,stage2` does not run the retriever files twice.
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ from typing import Callable, Dict, List, Optional, Set, Tuple
 
 REPO: str = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK: str = '/work/u26130998'
-BRACS: str = f'{WORK}/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test'
 KI67: str = f'{WORK}/datasets/Ki67_with_photo'
 
 
@@ -100,12 +99,6 @@ def single_plan(argv: Tuple[str, ...], env_add: Optional[Dict[str, str]] = None)
 
 OMP1: Dict[str, str] = {'OMP_NUM_THREADS': '1'}
 CUDNN_QUIET: Dict[str, str] = {'PYTHONWARNINGS': 'ignore:Plan failed with a cudnnException:UserWarning'}   # cudnn's plan notices
-
-
-def plan_card(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """tests/TestCard: no slide, no FM (test_card), then 1 slide (test_card_slide). The sample list: CARD_SAMPLES (the driver reads it)."""
-    table: Dict[str, str] = {'card': 'tests/TestCard/test_card.py', 'slide': 'tests/TestCard/test_card_slide.py'}
-    return [Step(label=table[s], argv=(table[s],), env=dict(OMP1)) for s in subs]
 
 
 def plan_coae(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
@@ -226,7 +219,7 @@ def plan_readpath(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
         Step(label='test_tile_sampler.py', argv=('tests/test_tile_sampler.py',)),
         Step(label='test_camera.py --only fingerprint codec', argv=('tests/test_camera.py', '--only', 'fingerprint', 'codec')),
     ]
-    # SafeSlide against a slide with a known hole: not run -- no slide on nano4 has a scanner hole (2026-11-15);
+    # SafeSlide against a slide with a known hole: not run -- no slide on nano4 has a scanner hole;
     # run tests/test_safe_slide.py --wsi <path> --bad-x .. by hand when one turns up.
     for name in slides.split():
         try:
@@ -315,109 +308,33 @@ def plan_stages(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     return steps
 
 
-def plan_superpathpoint(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """The assertions in front of SuperPathPoint (spec.md 12 steps 1-4), one subset per old STAGES name. Every stage but
-    backbone-model and seg is seconds. figures -> result/<job name>/homography_operations__*.png. The numbers worth reading:
-    homography 'image warp matches point warp', seg 'tiling is invariant' and its foreground fraction (BRACS 23-38 %, Ki67 3.5-9)."""
-    tests: str = 'tests/TestSuperPathPoint'
-    wsi_4x: str = f'{BRACS}/Group_AT/Type_ADH/BRACS_1003694.svs'
-    wsi_2x: str = f'{KI67}/S1104233_G7E_110208_mrxs/S1104233,G7E,110208.mrxs'
-    demo_ds: str = '4'
-    tile: str = '256'
-    draws: str = '200'
-    calibrate: str = '2000'
-    seg_fit_tiles: str = '200'
-    seg_plane_tiles: str = '4'
-    demo_mod: Tuple[str, ...] = ('-m', 'locascope.training.SuperPathPoint.cli.demo_homography')
-    steps: List[Step] = []
-
-    def add(label: str, *argv: str, out: str = '') -> None:
-        steps.append(Step(label=label, argv=tuple(argv), mkdir=out))
-
-    for s in subs:
-        if s == 'homography':
-            add(f'homography  (geometry, both warp paths, {draws} draws)', f'{tests}/test_homography.py', '--draws', draws)
-            add(f'homography  (--calibrate: is PRE_TILE_FACTOR 3 enough, {calibrate} draws)', *demo_mod,
-                '--calibrate', calibrate, '--tile-size', tile)
-        elif s == 'ladder':
-            add('ladder  (level resolution, synthetic pyramids)', f'{tests}/test_ds_ladder.py')
-        elif s == 'mask':
-            add('mask  (derived ds, the span decoy, the 0.5 gate, the mask cache)', 'tests/test_tissue_mask.py')
-        elif s == 'sampler':
-            add('sampler  (the three axes, the units, and the random-arm decoy)', 'tests/test_tile_sampler.py')
-        elif s == 'store':
-            add('store  (features, map cache: address, codec)', 'tests/test_store.py')
-            add('store  (corpus: the key and the draw\'s address)', f'{tests}/test_corpora.py')
-            add('store  (label store: threshold/NMS/border/cap, padding, two rounds)', f'{tests}/test_keypoint_label_store.py')
-        elif s == 'decoder':
-            add('decoder  (depth-to-space placement and the dustbin)', f'{tests}/test_detector_decoder.py')
-        elif s == 'ha':
-            add('ha  (direction, the pre-tile masks, counts, identity)', f'{tests}/test_homographic_adaptation.py')
-        elif s == 'student':
-            add('student  (11-19: the cell round trip, the warp direction, one batch)', f'{tests}/test_superpathpoint.py')
-        elif s == 'pretrained':
-            add('pretrained  (the rename, repeat-and-divide, strict)', f'{tests}/test_pretrained_init.py')
-        elif s == 'pretrained-weights':
-            add('pretrained-weights  (sp_v6 into a student equals the teacher)', f'{tests}/test_pretrained_init.py',
-                '--with-weights', '--only', 'fixture')
-        elif s == 'reeval':
-            add('reeval  (the budget binds, the decoy formula, the rebuild)', f'{tests}/test_reeval_density.py')
-        elif s == 'backbone':
-            add('backbone  (trunk stride, the refusals, the frozen parameters)', f'{tests}/test_encoder_backbone.py')
-        elif s == 'backbone-model':
-            add(f'backbone-model  gigapath at tile {tile}  (fixed input size, patch 16)', f'{tests}/test_encoder_backbone.py',
-                '--with-model', '--encoder', 'gigapath', '--tile-size', tile)
-            add('backbone-model  uni2 at tile 224  (patch 14, backbone only)', f'{tests}/test_encoder_backbone.py',
-                '--with-model', '--encoder', 'uni2', '--tile-size', '224')
-            add(f'backbone-model  conch_vit at tile {tile}', f'{tests}/test_encoder_backbone.py',
-                '--with-model', '--encoder', 'conch_vit', '--tile-size', tile)
-        elif s == 'ladder-wsi':
-            add(f'ladder-wsi  4x pyramid  {os.path.basename(wsi_4x)}', f'{tests}/test_ds_ladder.py', '--wsi', wsi_4x, '--tile-size', tile)
-            add(f'ladder-wsi  2x pyramid  {os.path.basename(wsi_2x)}', f'{tests}/test_ds_ladder.py', '--wsi', wsi_2x, '--tile-size', tile)
-            add(f'ladder-wsi  corpus read  {os.path.basename(wsi_4x)}', f'{tests}/test_corpora.py', '--wsi', wsi_4x)
-            add(f'ladder-wsi  corpus read  {os.path.basename(wsi_2x)}', f'{tests}/test_corpora.py', '--wsi', wsi_2x)
-        elif s == 'demo':
-            out: str = job_result_dir(env)
-            add('demo  (synthetic pattern)', *demo_mod, '--tile-size', tile,
-                '--out', f'{out}/homography_operations__synthetic.png', out=out)
-            add(f'demo  (WSI tile, ds {demo_ds})', *demo_mod, '--wsi', wsi_4x, '--ds', demo_ds, '--tile-size', tile,
-                '--out', f'{out}/homography_operations__bracs_ds{demo_ds}.png', out=out)
-        elif s == 'seg':
-            add('seg  (config + helpers, no weights)', 'tests/test_uni2_pca_seg.py')
-            add(f'seg  (+model +slide, level 0, {os.path.basename(wsi_4x)})', 'tests/test_uni2_pca_seg.py',
-                '--wsi', wsi_4x, '--fit-tiles', seg_fit_tiles, '--plane-tiles', seg_plane_tiles)
-    return steps
-
-
 def plan_stage2(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """Everything that stands on stage 2: all of tests/TestRerank (the retriever base, naming, arm specs and tables, the rerank
+    """Everything that stands on stage 2: all of tests/TestRetriever (the retriever base, naming, arm specs and tables, the rerank
     heads), phasetiles' edge_px, the config tests, and the real-data stage 1+2 run of test_locascope_stages (--stages 1,2;
     stage 3's --only checks are not here). Steps already run by another suite of the job are skipped."""
     stage2_env: Dict[str, str] = {**env, 'STAGES_RUN': '1,2'}
     steps: List[Step] = []
-    steps += SUITES['rerank'].plan(stage2_env, SUITES['rerank'].default)
+    steps += SUITES['retriever'].plan(stage2_env, SUITES['retriever'].default)
     steps += SUITES['config'].plan(stage2_env, SUITES['config'].default)
     steps += SUITES['memory'].plan(stage2_env, SUITES['memory'].default)
     steps += SUITES['stages'].plan(stage2_env, ('run',))
     return steps
 
 
-RERANK_TESTS: Tuple[str, ...] = ('test_context', 'test_rerank', 'test_neural', 'test_arm_spec', 'test_naming',
-                                 'test_retriever_arms', 'test_arm_tables', 'test_winvit')
+RETRIEVER_TESTS: Tuple[str, ...] = ('test_context', 'test_rerank', 'test_neural', 'test_arm_spec', 'test_naming',
+                                    'test_retriever_arms', 'test_arm_tables', 'test_winvit')
 CONFIG_TESTS: Tuple[str, ...] = ('test_config_identity', 'test_config_args', 'test_phasetiles_edge', 'test_feature_cosine',
                                'test_photo_list')
-SPP_STAGES: Tuple[str, ...] = ('homography', 'ladder', 'mask', 'sampler', 'store', 'decoder', 'ha', 'student', 'pretrained',
-                               'pretrained-weights', 'reeval', 'backbone', 'backbone-model', 'ladder-wsi', 'demo', 'seg')
 CAMERA_SECTIONS: Tuple[str, ...] = ('sensor', 'reach', 'map', 'seed', 'augment', 'fingerprint', 'codec')
 
 SUITES: Dict[str, Suite] = {s.name: s for s in (
-    Suite('card', 3, ('card', 'slide'), ('card', 'slide'), plan_card, 'the factor card (locascope/training/Card)'),
     Suite('coae', 40, ('coae', 'simgpu', 'slide'), ('coae', 'simgpu', 'slide'), plan_coae, 'CoAE, no training'),
     Suite('simgpu', 3, ('simgpu',), ('simgpu',), plan_simgpu, 'the GPU simulation of CoAE views vs the CPU\'s'),
     Suite('hestft', 1, ('test_hest_ft',), ('test_hest_ft',), single_plan(('tests/test_hest_ft.py',)), 'HEST fine-tuning, synthetic'),
     Suite('routing', 1, ('episodes', 'kxk', 'ordinal'), ('episodes', 'kxk', 'ordinal'), plan_routing, 'the routing-head packages'),
-    Suite('rerank', 3, RERANK_TESTS, RERANK_TESTS, files_plan('tests/TestRerank', RERANK_TESTS), 'stage 2 re-rankers and their base modules'),
-    Suite('superpathpoint', 30, SPP_STAGES, SPP_STAGES, plan_superpathpoint, 'SuperPathPoint stages (spec.md 12 steps 1-4)'),
+    Suite('retriever', 3, RETRIEVER_TESTS, RETRIEVER_TESTS, files_plan('tests/TestRetriever', RETRIEVER_TESTS),
+          'the retriever base, arm grammar / naming / tables, retriever arms, the second-phase slot, WinViT'),
+    Suite('ladder', 1, ('test_ds_ladder',), ('test_ds_ladder',), single_plan(('tests/test_ds_ladder.py',)), 'DsLadder: level resolution, footprints, reach'),
     Suite('datasets', 2, ('test_access_datasets',), ('test_access_datasets',), single_plan(('tests/test_access_datasets.py',)), 'AccessDatasets'),
     Suite('ainn', 15, ('tile_encoder', 'resume', 'encoders'), ('tile_encoder', 'resume', 'encoders'), plan_ainn, 'locascope/core model code'),
     Suite('analyze', 1, ('test_analyze_locascope',), ('test_analyze_locascope',), single_plan(('tests/test_analyze_locascope.py',)), 'AnalyzeLocaScope'),
@@ -428,14 +345,14 @@ SUITES: Dict[str, Suite] = {s.name: s for s in (
     Suite('store', 15, ('cache', 'store'), ('cache', 'store'), plan_store, 'the feature / map caches and stores'),
     Suite('tissuemask', 30, ('pca_seg', 'tissue_mask'), ('pca_seg', 'tissue_mask'), plan_tissuemask, 'Uni2PcaSeg and TissueMask'),
     Suite('memory', 2, ('test_stage2_memory',), ('test_stage2_memory',), single_plan(('tests/test_stage2_memory.py',)), 'stage 2 memory record (map bytes = formula; ids unchanged)'),
-    Suite('stage2', 19, (), (), plan_stage2, 'rerank + config + stage 1+2 real-data run', composite=True),
+    Suite('stage2', 19, (), (), plan_stage2, 'retriever + config + stage 1+2 real-data run', composite=True),
 )}
 
 
 # ---------------------------------------------------------------- the runner
 
 def parse_tests(spec: str) -> List[Tuple[str, Tuple[str, ...]]]:
-    """'rerank,config:test_config_args,stage2' -> [(suite, subs), ...]; `all` = every non-composite suite."""
+    """'retriever,config:test_config_args,stage2' -> [(suite, subs), ...]; `all` = every non-composite suite."""
     out: List[Tuple[str, Tuple[str, ...]]] = []
     current: Optional[str] = None
     subs: List[str] = []

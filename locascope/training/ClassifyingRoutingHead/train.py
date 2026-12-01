@@ -1213,7 +1213,7 @@ def main() -> int:
                          'encoder with all its heads (baseline 2) or one head '
                          'with its trunk (baseline 3)')
     ap.add_argument('--wandb-project', default='classifying-routing-head')
-    # Reads WANDB_MODE, same convention as SuperPathPoint/FewShotEoMT's own
+    # Reads WANDB_MODE, like every training loop's own
     # --wandb-mode: `wandb.init(mode=...)` takes an EXPLICIT argument, which
     # beats the env var, so the default has to read it rather than hardcode a
     # literal (deploy/slurm/_env.sh has the full note).
