@@ -4,7 +4,7 @@
 and the report side of `bench_stage2_retriever.py` (rows of every family in one CSV, one report
 with a block per mode).
 
-    python tests/TestRerank/test_retriever_arms.py
+    python tests/TestRetriever/test_retriever_arms.py
 
 No slide, no model, no GPU: lists and maps are arrays, the "slide" is a pool size.
 
@@ -45,7 +45,7 @@ import torch                                                     # noqa: E402
 from locascope.cli.metrics import analyze_stage2_metrics as analyze                        # noqa: E402
 from locascope.cli.bench.BenchCommon import (Answer, Answers, Pools, listed_places, listed_windows, pools_of,   # noqa: E402
                          ranked_ranks)
-from tests.TestRerank.test_context import TILE, cset                              # noqa: E402
+from tests.TestRetriever.test_context import TILE, cset                           # noqa: E402
 from locascope.core.stage2_retrieval.ArmSpec import MethodInfo                    # noqa: E402
 from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet, ShiftedCandidate   # noqa: E402
 from locascope.cli.metrics.RetrievalReport import paired_stats, truth_rank   # noqa: E402

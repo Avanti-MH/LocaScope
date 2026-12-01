@@ -3,7 +3,7 @@
 `locascope/cli/bench/BenchCommon.py` (`write_phase`, `truth_rows`, `phase_ids`, `phase_record`,
 `stage_hexid`) and `locascope/cli/bench/ArmTables.py` (a slide's sink, completeness).
 
-    python tests/TestRerank/test_arm_tables.py
+    python tests/TestRetriever/test_arm_tables.py
 
 No slide, no model, no GPU: lists are arrays, the geometry is a slide with no mask, the cache a temporary
 directory.
@@ -56,7 +56,7 @@ from locascope.core.stage2_retrieval.RerankerScorers import ColumnRanker        
 from locascope.core.stage2_retrieval.Retriever import Extra, RetrievalOutput    # noqa: E402
 from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import LATTICE_READS, RetrieverSlidingWinSimRot   # noqa: E402
 from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet, RerankedCandidate   # noqa: E402
-from tests.TestRerank.test_context import TILE, _Slide                            # noqa: E402
+from tests.TestRetriever.test_context import TILE, _Slide                         # noqa: E402
 
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 

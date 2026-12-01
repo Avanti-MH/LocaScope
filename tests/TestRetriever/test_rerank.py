@@ -3,7 +3,7 @@
 does around its scoring. No method uses it now (the reranker methods were deleted), so a fake one that reads no
 features stands in: it writes the columns, `ColumnRanker` does the rest.
 
-    python tests/TestRerank/test_rerank.py
+    python tests/TestRetriever/test_rerank.py
 
 No slide, no model, no GPU.
 
@@ -37,7 +37,7 @@ import numpy as np                                               # noqa: E402
 import torch                                                     # noqa: E402
 
 from locascope.core.config import ConfigIdentity as CI                                      # noqa: E402
-from tests.TestRerank.test_context import TILE, _Grid, cset, make_source        # noqa: E402
+from tests.TestRetriever.test_context import TILE, _Grid, cset, make_source     # noqa: E402
 from locascope.cli.bench.BenchCommon import stored_candidates                               # noqa: E402
 from locascope.core.stage2_retrieval.Context import ScoringInput, incoming_table            # noqa: E402
 from locascope.core.stage2_retrieval.RerankerScorers import ColumnRanker                    # noqa: E402

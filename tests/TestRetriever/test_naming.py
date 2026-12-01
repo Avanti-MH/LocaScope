@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for `stage2_retrieval/Naming.py`: one name for a stage 2 entry, whoever writes it.
 
-    python tests/TestRerank/test_naming.py
+    python tests/TestRetriever/test_naming.py
 
 No slide, no model, no GPU.
 
@@ -125,7 +125,7 @@ def t_g_a_window_embedder_on_a_coae_encoder_is_named_by_the_checkpoint_and_its_u
 
 
 def t_g2_a_window_embedder_that_is_not_trained_is_named_by_its_embedder_and_the_trained_ones_keep_their_names() -> str:
-    for op in ('pca512', 'pca1024', 'pca512all', 'rand512', 'anc512', 'anc1024', 'vit512-RankInfoNCE+SwDistill+OSA+CVCF', 'vit1024-RankInfoNCE+SwDistill+OvlMask+SubJitter', 'vit1024-RankInfoNCE+CatInfoNCE+OSAphs+CVCF+SubJitter'):
+    for op in ('pca512', 'pca1024', 'pca512all', 'rand512', 'anc512', 'anc1024', 'vit512-RankInfoNCE+SubJitter', 'vit1024-RankInfoNCE', 'vit1024-RankInfoNCE+SubJitter'):
         text: str = f'Uni2CoAE+RPV2:WinEmbed::cls+{op}'
         assert arm_label(parse_arm(text)) == f'winembed-Uni2CoAE-RPV2-cls-{op.replace("+", "-")}', arm_label(parse_arm(text))
     assert arm_label(parse_arm('gigapath:WinEmbed::cls_avg')) == 'winembed-gigapath-cls-avg'

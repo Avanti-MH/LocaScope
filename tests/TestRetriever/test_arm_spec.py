@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the name of an arm: `stage2_retrieval/ArmSpec.py`.
 
-    python tests/TestRerank/test_arm_spec.py
+    python tests/TestRetriever/test_arm_spec.py
 
 Pure text: no slide, no model, no GPU.
 
@@ -266,17 +266,21 @@ def t_the_window_embedder_takes_an_optional_embedder_as_its_operation_and_the_ol
         assert op in WINEMBED_EMBEDDERS, op
         assert phase_configs(parse_arm(f'{base}+{op}'))[0].weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt'
     # a trained WinViT: the operation is `vit<width>-<code>`, a pattern checked against the abbreviation table (no list of the combinations)
-    for op in ('vit1024-RankInfoNCE+SwDistill+OSA+CVCF', 'vit1024-RankInfoNCE+CatInfoNCE+OSAphs+CVCF+SubJitter', 'vit1024-RankInfoNCE+CatCos+OSA+CVCF+SubJitter', 'vit512-RankInfoNCE+SwDistill+OvlMask+SubJitter', 'vit1024-RankInfoNCE+SwDistill+OSA+CVCF+TokCorr+TopoAlign+NRP+NearNeg+SelfNeg+SharedNeg+OvlMask+MQR+SubJitter'):
+    for op in ('vit1024-RankInfoNCE', 'vit1024-RankInfoNCE+SubJitter', 'vit512-RankInfoNCE+SubJitter'):
         assert op not in WINEMBED_EMBEDDERS, op
         arm_v: ArmSpec = parse_arm(f'{base}+{op}')
         assert arm_v.text() == f'{base}+{op}', arm_v.text()
         cfg_v: RetrieverWinEmbedConfig = phase_configs(arm_v)[0]
         assert cfg_v.embedder == op and cfg_v.weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt', cfg_v.weights
-    assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+SwDistill+Nope'), 'an unknown abbreviation'
-    for old_op in ('vit1024-RankInfoNCE+SubJitter+NegNoGrad', 'vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlSoft+SubJitter', 'vit1024-RankInfoNCE+SwDistill+CatInfoNCE+OA+CVC'):
+    assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+Nope'), 'an unknown abbreviation'
+    for old_op in ('vit1024-RankInfoNCE+SubJitter+NegNoGrad', 'vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlSoft+SubJitter', 'vit1024-RankInfoNCE+SwDistill+CatInfoNCE+OA+CVC',
+                   'vit1024-RankInfoNCE+SwDistill+OSA+CVCF', 'vit512-RankInfoNCE+SelfNeg+SharedNeg+OvlMask+SubJitter', 'vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlGrade+SubJitter',
+                   'vit1024-RankVCReg+SubJitter'):
         old_arm: ArmSpec = parse_arm(f'{base}+{old_op}')       # a retired mechanism (Mechanisms.RETIRED) is read: the old weights stay evaluable, with their old ids
         assert old_arm.text() == f'{base}+{old_op}' and phase_configs(old_arm)[0].weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{old_op}--best.pt', old_arm.text()
     assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+SubJitter+Nope'), 'an abbreviation that is neither current nor retired'
+    for deleted in ('RankNCEVCReg', 'CatCos', 'VCReg', 'OSAphs', 'TokCorr', 'TopoAlign', 'NRP', 'NearNeg', 'MQR'):
+        assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+{deleted}+SubJitter'), f'{deleted}: deleted with no weight, result or cache naming it'
     assert 'out of order' in refused(f'{base}+vit1024-SwDistill+RankInfoNCE'), 'abbreviations out of order'
     assert 'out of order' in refused(f'{base}+vit1024-RankInfoNCE+RankInfoNCE'), 'an abbreviation twice'
     assert 'not a mechanism' in refused(f'{base}+vit1024-RDCA'), 'the old letter codes are gone: one contract, no alias'
@@ -403,7 +407,7 @@ def t_region_growth_is_the_arms_edge_and_edge_zero_keeps_every_id() -> str:
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig         # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig                         # noqa: PLC0415
     from locascope.core.tiles.TissueMask import TissueRegion                                                      # noqa: PLC0415
-    op: str = 'vit1024-RankInfoNCE+SwDistill+OSA+CVCF'
+    op: str = 'vit1024-RankInfoNCE+SubJitter'
     plain_text: str = f'uni2:WinEmbed::cls_avg+{op}@300'
     grown_text: str = f'uni2:WinEmbed::cls_avg-edge1024+{op}@300'
     # (a) edge 0 is the old config: the field is at its baseline, so it is no identity part and every old id stays

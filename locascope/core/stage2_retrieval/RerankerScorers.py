@@ -1,5 +1,5 @@
 """What every method that reorders a candidate list does around its scoring: `ColumnRanker`, a `Retriever` whose
-upstream is a list. No method uses it now (the reranker methods were deleted); `tests/TestRerank` keeps it as
+upstream is a list. No method uses it now (the reranker methods were deleted); `tests/TestRetriever` keeps it as
 the one place the `rerank_scores` table and the `columns` extra of a reordering phase are made.
 
 `ColumnRanker` reads the first `topk_in` of the list, makes the table of what came in, gets the features

@@ -4,7 +4,7 @@ checkpoints, the retriever that loads them (`RetrieverWinEmbed.WindowEmbeddings`
 (`RetrieverNeuralHead.py`), and the training code's pieces (`training/WinEmbed`: labels, losses,
 metrics, steps, the embedding's loss).
 
-    python tests/TestRerank/test_neural.py
+    python tests/TestRetriever/test_neural.py
 
 No slide, no encoder, no GPU. The networks are tiny and untrained, so what is
 tested is what must be true of ANY weights -- shapes, that a checkpoint rebuilds
@@ -31,8 +31,8 @@ import torch                                                     # noqa: E402
 
 from types import SimpleNamespace                                                    # noqa: E402
 
-from tests.TestRerank.test_context import cset, make_source, unit                 # noqa: E402
-from tests.TestRerank.test_rerank import random_candidates                        # noqa: E402
+from tests.TestRetriever.test_context import cset, make_source, unit              # noqa: E402
+from tests.TestRetriever.test_rerank import random_candidates                     # noqa: E402
 from locascope.core.networks.Checkpoints import build_rerank_from_checkpoint, save_rerank_checkpoint   # noqa: E402
 from locascope.core.networks.WinEmbedChoices import build_rerank                           # noqa: E402
 from locascope.core.networks.WinEmbedNet import ProjCfg, WinProjector                       # noqa: E402

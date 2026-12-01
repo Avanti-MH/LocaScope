@@ -5,7 +5,7 @@
 sources, `WindowBatch`, boxes, on-demand tiles, `separated`, the greedy pass behind
 `min_sep_tiles`) and the sliding window's scores (`RetrieverSlidingWinSimRot.list_windows`).
 
-    python tests/TestRerank/test_context.py
+    python tests/TestRetriever/test_context.py
 
 No slide, no model, no GPU: grids are random unit vectors, the "slide" is a
 function of the pixel position, the "encoder" a function of the pixels.
