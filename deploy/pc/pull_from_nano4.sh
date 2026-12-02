@@ -53,7 +53,9 @@ done
 mkdir -p "$MNT"
 if mountpoint -q "$MNT"; then echo "FAILED: $MNT is already mounted ($UMOUNT -u $MNT)" >&2; exit 2; fi
 echo "== mounting $NANO4_USER@nano4.nchc.org.tw:$REMOTE on $MNT (read-only)"
-sshfs -p 2222 -o ro,reconnect,ServerAliveInterval=15,ServerAliveCountMax=4 "$NANO4_USER@nano4.nchc.org.tw:$REMOTE" "$MNT"
+# follow_symlinks: on the data-transfer node some of these folders are symbolic links (to the project's storage); without it rsync
+# opens them with O_NOFOLLOW and fails with "Too many levels of symbolic links" (2026-12-02: everything but LocaScope/ failed)
+sshfs -p 2222 -o ro,reconnect,follow_symlinks,ServerAliveInterval=15,ServerAliveCountMax=4 "$NANO4_USER@nano4.nchc.org.tw:$REMOTE" "$MNT"
 trap '"$UMOUNT" -u "$MNT" 2>/dev/null || true' EXIT
 
 # /./ keeps the path below /work/u26130998 (-R); a source that is not there stops before anything is copied
