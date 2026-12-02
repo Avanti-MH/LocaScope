@@ -7,9 +7,9 @@ framing (`GpuSims.frames` against `Sims.frame`) and the timings (printed).
     python tests/TestCoAE/test_sim_gpu.py
 
     COAE_SIM_OUT=<dir>   also write every printed number line to <dir>/sim_gpu.txt
-    COAE_SIM_REAL=0      no real scan canvases: the synthetic ones alone (the default reads the training slides' scans)
+    COAE_SIM_REAL=0      no real scan canvases: the synthetic ones alone (the default reads one slide's scan)
 
-A GPU is used when there is one; the real canvases are read only then. Only training slides' scans are read: no photo. Every threshold
+A GPU is used when there is one; the real canvases are read only then. Only one slide's scan is read: no photo. Every threshold
 is a limit set before anything was measured (the printed numbers are what to read): a failed one goes back, it is not loosened here.
 The CPU's reference is `core.query_sim.pipeline.simulate_with_gt` (`jpeg` False in the labs: no codec), the `augment` functions
 and cv2 itself.
@@ -123,9 +123,10 @@ _INPUTS: Optional[Inputs] = None
 
 
 def real_reads() -> List[np.ndarray]:
-    """The first 8 readable, non-blank places of each rung of 4 training slides (`Supply._read`): reference squares of the scans."""
+    """The first 8 readable, non-blank places of each rung of one slide (`Supply._read`): reference squares of the scan. A test of the image operations,
+    not a training: any slide does, so it is the first of ki67_with_photo (its scan only)."""
     from locascope.training.CoAE.Supply import Supply
-    cfg: CoaeConfig = replace(CFG, data=replace(CFG.data, places=8, mask='uni2_pca', slides=4))
+    cfg: CoaeConfig = replace(CFG, data=replace(CFG.data, dataset='ki67_with_photo', forbidden=(), places=8, mask='uni2_pca', slides=1))
     sup: Supply = Supply(cfg, 0, 1, DEV, pool=False)
     try:
         reads: List[np.ndarray] = []
@@ -160,7 +161,7 @@ def inputs() -> Inputs:
             reals.append(frame(ref, draw_geometry(random.Random(i), LEVELS['large']), PHOTO))
         canv: np.ndarray = np.concatenate([syn, np.stack(reals)[:96]])
         _INPUTS = Inputs(canv, reads[:48] + stripes_and_checker(big), [False] * len(reads[:48]) + [True] * 2, True)
-        say(f'REAL: {len(reads)} reference reads of {reads[0].shape[0]} px -> {len(reals[:96])} real canvases (scans of training slides), 8 synthetic')
+        say(f'REAL: {len(reads)} reference reads of {reads[0].shape[0]} px -> {len(reals[:96])} real canvases (one slide scan), 8 synthetic')
     else:
         say(note)
         worst: List[np.ndarray] = stripes_and_checker(big)

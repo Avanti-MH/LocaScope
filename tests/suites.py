@@ -144,7 +144,7 @@ CUDNN_QUIET: Dict[str, str] = {'PYTHONWARNINGS': 'ignore:Plan failed with a cudn
 
 
 def simgpu_step(env: Dict[str, str], label: str) -> Step:
-    """test_sim_gpu: the real scan canvases (4 training slides, uni2_pca masks: deep); without deep, the synthetic canvases alone."""
+    """test_sim_gpu: real scan canvases (one slide, its uni2_pca mask: deep); without deep, the synthetic canvases alone."""
     out: str = job_result_dir(env)
     run_env: Dict[str, str] = {**OMP1, **CUDNN_QUIET, 'COAE_SIM_OUT': out}
     lite: Step = Step(label=f'{label}  (synthetic canvases)', argv=('tests/TestCoAE/test_sim_gpu.py',),
