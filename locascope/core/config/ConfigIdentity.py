@@ -11,6 +11,10 @@ descriptions, kept apart on purpose:
              (`record_diff`). A difference means the stored thing is not the
              asked-for thing: a cache recomputes, a checkpoint or a results
              pairing refuses, and either way the message names the field.
+             The comparison of the environment alone can be relaxed, to read on
+             one machine what another wrote: LOCASCOPE_CACHE_ENV=relaxed (the
+             default is strict). A record written under it carries its writer's
+             own environment, as every record does.
 
 What each config MEANS stays with the thing it configures; this module knows
 nothing about any model.
@@ -70,9 +74,10 @@ import dataclasses
 import hashlib
 import json
 import numbers
+import os
 import sys
 import typing
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, Type
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Type
 
 # torch is imported where a model is BUILT, not here. Every config in the repo
 # goes through this module -- the mask recipe, the sampler's, query_sim's -- and
@@ -245,6 +250,23 @@ _ENV_DISTS = ('numpy', 'scipy', 'scikit-learn', 'opencv-python',
               'timm', 'safetensors')
 _ENV: Optional[Dict[str, str]] = None
 
+#: The variable that says how `record_diff` compares the environment, and its
+#: values; unset or empty is the first.
+ENV_CHECK_VAR: str = 'LOCASCOPE_CACHE_ENV'
+ENV_CHECKS: Tuple[str, ...] = ('strict', 'relaxed')
+#: The difference lines `relaxed` has accepted and printed in this process.
+_ENV_ACCEPTED: Set[str] = set()
+
+
+def env_check() -> str:
+    """The environment comparison asked for: the value of `ENV_CHECK_VAR`,
+    'strict' when it is unset or empty. A value outside `ENV_CHECKS` raises: a
+    misspelt one is never taken for either."""
+    mode: str = os.environ.get(ENV_CHECK_VAR) or 'strict'
+    if mode not in ENV_CHECKS:
+        raise ValueError(f'{ENV_CHECK_VAR}={mode!r} is not one of {", ".join(ENV_CHECKS)}')
+    return mode
+
 
 def environment() -> Dict[str, str]:
     """`{name: version}` of the python and the libraries in `_ENV_DISTS`, read
@@ -319,20 +341,33 @@ def record_diff(stored: Optional[Dict[str, Any]], want: Dict[str, Any]) -> List[
     it is not the one asked for. Every key `want` carries is compared -- the
     five `record` writes and whatever a caller adds (a bench's tables, its
     limit); a key only `stored` has is provenance (`members`, `source`) and
-    is not."""
+    is not.
+
+    With `env_check()` 'relaxed' (`LOCASCOPE_CACHE_ENV`), a difference of
+    `env` is accepted: it is left out of the result and printed once per
+    process. Every other key is compared the same in both modes."""
+    mode: str = env_check()
     if not stored:
         return ['no identity record']
-    out = []
+    out: List[str] = []
     for key in ('id', 'upstream', 'versions', 'env'):
         a, b = stored.get(key), want.get(key)
         if a == b:
             continue
+        lines: List[str] = []
         if isinstance(a, dict) and isinstance(b, dict):
             for k in sorted(set(a) | set(b)):
                 if a.get(k) != b.get(k):
-                    out.append(f'{key}.{k}: stored {a.get(k)!r}, now {b.get(k)!r}')
+                    lines.append(f'{key}.{k}: stored {a.get(k)!r}, now {b.get(k)!r}')
         else:
-            out.append(f'{key}: stored {a!r}, now {b!r}')
+            lines.append(f'{key}: stored {a!r}, now {b!r}')
+        if key == 'env' and mode == 'relaxed':
+            for line in lines:
+                if line not in _ENV_ACCEPTED:
+                    _ENV_ACCEPTED.add(line)
+                    print(f'  [cache env relaxed] accepted {line}', flush=True)
+        else:
+            out.extend(lines)
     if stored.get('parts') != want.get('parts'):
         sa, sb = set(stored.get('parts') or ()), set(want.get('parts') or ())
         out += [f'part only in stored: {p}' for p in sorted(sa - sb)]

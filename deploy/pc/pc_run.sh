@@ -8,7 +8,8 @@
 # A job gets <DATA>/log/<JobName> (overwritten by the next job of that name), <DATA>/result/<JobName>/ (kept as it is) and a line
 # in <DATA>/log/AJobList (id, name, log, result). Inside, it has JOB_NAME and RESULT_DIR; the last line of its log is ALL PASS or
 # FAILED (exit N). The start time in the log is the host's, with its zone (the container has no time zone).
-# Knobs: DATA, MOUNT, IMAGE as in shell.sh, with the same defaults (the other knobs of shell.sh pass through).
+# Knobs: DATA, MOUNT, IMAGE as in shell.sh, with the same defaults (the other knobs of shell.sh pass through, among them
+# LOCASCOPE_CACHE_ENV=relaxed: the job accepts a cache entry written under another python / library environment).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

@@ -11,7 +11,9 @@
 #        a program with a path written into it needs MOUNT set to that path), IMAGE (default locascope-pc),
 #        SHM (shared memory for DataLoader workers, default 16g), REBUILD=1 (build the image again, after requirements.txt or the
 #        Dockerfile changed, or to update Claude Code), CONTAINER_NAME (the container's name; none by default),
-#        DETACH=1 (run in the background, no input or terminal: what pc_run.sh uses).
+#        DETACH=1 (run in the background, no input or terminal: what pc_run.sh uses),
+#        LOCASCOPE_CACHE_ENV (passed into the container when set: strict, the default, or relaxed, which accepts a cache entry
+#        written under another python / library environment).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -32,7 +34,7 @@ name=(); [ -n "${CONTAINER_NAME:-}" ] && name=(--name "$CONTAINER_NAME")
 # WSL's passwd / group, read-only: the uid gets its WSL name inside (the prompt, whoami) instead of "I have no name!"
 exec docker run --rm "${tty[@]}" "${name[@]}" --gpus all --shm-size "${SHM:-16g}" \
   --user "$(id -u):$(id -g)" -e HOME="$MOUNT/.pc_home" \
-  -e HF_HOME="$MOUNT/model_weights" -e PYTHONPATH="$MOUNT/LocaScope" \
+  -e HF_HOME="$MOUNT/model_weights" -e PYTHONPATH="$MOUNT/LocaScope" -e LOCASCOPE_CACHE_ENV \
   -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro \
   -v "$DATA:$MOUNT" -w "$MOUNT/LocaScope" \
   "$IMAGE" "${@:-bash}"

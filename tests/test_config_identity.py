@@ -13,13 +13,14 @@ holds the repo to rule 5.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import json
 import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Iterator, List, Optional, Tuple
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
@@ -199,6 +200,21 @@ def t_versions_follow_the_owner():
     assert Child().identity_id() == Child().identity_id()
 
 
+@contextlib.contextmanager
+def env_check_set(value: Optional[str]) -> Iterator[None]:
+    """`CI.ENV_CHECK_VAR` set to `value` (None: unset) inside, the caller's own put back after."""
+    saved: Optional[str] = os.environ.pop(CI.ENV_CHECK_VAR, None)
+    try:
+        if value is not None:
+            os.environ[CI.ENV_CHECK_VAR] = value
+        yield
+    finally:
+        os.environ.pop(CI.ENV_CHECK_VAR, None)
+        if saved is not None:
+            os.environ[CI.ENV_CHECK_VAR] = saved
+
+
+@env_check_set(None)
 def t_record_names_what_differs():
     want = CI.record(Outer(), seg_id='hest-1')
     assert CI.record_diff(dict(want), want) == []
@@ -221,6 +237,33 @@ def t_record_names_what_differs():
     assert CI.record_diff(older, full) == \
         ["tables: stored ['output'], now ['output', 'matches']"]
     assert CI.record_diff(dict(full, members=['x'], source='a/b.svs'), full) == []
+
+
+def t_env_check_modes():
+    """`LOCASCOPE_CACHE_ENV`: strict (the default) reports an environment difference, relaxed accepts it and nothing
+    else, any other value raises."""
+    want: Dict[str, object] = CI.record(Outer(), seg_id='hest-1')
+    moved: Dict[str, object] = dict(want, env=dict(want['env'], numpy='0.0.1'))
+    for value in (None, '', 'strict'):
+        with env_check_set(value):
+            diff: List[str] = CI.record_diff(moved, want)
+            assert len(diff) == 1 and diff[0].startswith('env.numpy'), (value, diff)
+    with env_check_set('relaxed'):
+        assert CI.record_diff(moved, want) == [], CI.record_diff(moved, want)
+        up: Dict[str, object] = dict(moved, upstream={'seg_id': 'hest-2'})
+        assert CI.record_diff(up, want) == \
+            ["upstream.seg_id: stored 'hest-2', now 'hest-1'"], CI.record_diff(up, want)
+        other: Dict[str, object] = dict(moved, id='0' * CI.ID_HEX)
+        diff = CI.record_diff(other, want)
+        assert len(diff) == 1 and diff[0].startswith('id:'), diff
+        assert CI.record_diff(None, want) == ['no identity record']
+    with env_check_set('loose'):
+        try:
+            CI.record_diff(dict(want), want)                     # nothing differs: the value is refused all the same
+        except ValueError as e:
+            assert CI.ENV_CHECK_VAR in str(e) and 'loose' in str(e), e
+        else:
+            raise AssertionError('record_diff took a value outside ENV_CHECKS')
 
 
 def t_routing_data_record_moves_with_what_makes_the_tiles():
@@ -1484,6 +1527,7 @@ def main() -> int:
     check('short_id tracks the parts',        t_short_id_tracks_the_parts)
     check('versions follow the owner',        t_versions_follow_the_owner)
     check('record_diff names the field',      t_record_names_what_differs)
+    check('env check: strict, relaxed, refused', t_env_check_modes)
     check('environment',                      t_environment_names_the_libraries)
     check('routing data record',              t_routing_data_record_moves_with_what_makes_the_tiles)
 
