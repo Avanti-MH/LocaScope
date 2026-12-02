@@ -1,5 +1,5 @@
 #!/bin/bash
-# ExpAndVisualization / phasetiles: steps of the step-by-step demo, in order, in one job.  STEP="s00_pick s01_filters" sbatch -J ExpPhasetilesDemo phasetiles/run.sh
+# ExpAndVisualization / phasetiles: steps of the step-by-step demo, in order, in one job.  STEP="s00_pick s01_filters" sbatch -J ExpPhasetilesDemo ExpAndVisualization/phasetiles/run.sh
 #SBATCH --job-name=ExpPhasetilesDemo
 #SBATCH --partition=8gpus
 #SBATCH --time=00:30:00
@@ -9,14 +9,14 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
 #SBATCH --ntasks-per-node=1
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 STEP="${STEP:?STEP=<script names without .py, space separated>, e.g. "s00_pick s01_filters"}"
 ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
 RESULTS=$(python -m ExpAndVisualization.core.paths RESULTS)
 rc=0

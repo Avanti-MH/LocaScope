@@ -22,8 +22,8 @@
 #SBATCH --mem=400G
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn062,25a-hgpn069,25a-hgpn083,25a-hgpn149,25a-hgpn167,25a-hgpn008,25a-hgpn009,25a-hgpn039,25a-hgpn165,25a-hgpn057,25a-hgpn147,25a-hgpn150
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 MODE="${MODE:-run}"
 case "$MODE" in
   run|report) ;;
@@ -33,7 +33,7 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
 source deploy/slurm/_realtest.sh            # realtest_cpusets, realtest_pin
 export PYTHONUNBUFFERED=1
@@ -54,7 +54,7 @@ EXTRA="${EXTRA:-}"
 [ -n "${SAVE_PHOTOS:-}" ] && EXTRA="$EXTRA --save-photos"
 # the 16 slides of ki67_with_photo, the biggest first (the order of _realtest.sh's groups: 15 0 14 5 3 2 are the big ones, then the small ones)
 SLIDE_ORDER=(15 0 14 5 3 2 1 9 11 13 4 6 7 8 10 12)
-LOGDIR=/work/u26130998/log
+LOGDIR=$LOCASCOPE_OUTPUT_ROOT/log
 
 # gapdemo_unit <n>: unit n = one slide under one arm, all its simulated shots; the arrays are filled below. Returns the exit code of the run.
 gapdemo_unit() {

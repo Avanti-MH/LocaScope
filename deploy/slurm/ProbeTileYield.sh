@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=4                 # CPU cores per task
 #SBATCH --mem=64G                         # one slide's mask at a time, plus the CPU-built encoder
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT, named by --job-name
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT, named by --job-name
+#SBATCH -e ../log/%x         # STDERR
 
 # ---------------- Load modules ----------------
 ml purge

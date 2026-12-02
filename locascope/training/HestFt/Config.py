@@ -69,7 +69,7 @@ class HestFtConfig(IdentifiedConfig):
     strategies too (Crops.SAMPLERS, Augment.AUGMENTS). `train_parts` are the parameter prefixes that learn; every BatchNorm is frozen.
     `ink_edits` is the directory of the user's hand-painted ink (one `slide=<stem>.json` a slide, written by the demo's scalescope): the
     cells inside a slide's painted shapes are BACKGROUND, over HEST and uni2_pca alike, applied last (over the fixes A-D too); '' = not
-    used (Teacher.labels_id adds each slide's edit content to the labels id when it is set). The directory is in the run id.
+    used (Teacher.labels_id adds each slide's edit content to the labels id when it is set). The directory is named below the results root (`paths.RESULT_DIR`; an absolute path is used as it is), and that name is in the run id.
     `scales` are the ds the crops are read at (multi-scale training: ds 4, 8 and 16): every scale gets `crops_per_slide`
     crops, read as the deployed plane at that ds, with the ds 4 labels pooled to it (Teacher.Labels.coarsen); evaluation makes each
     checkpoint's masks at every scale. (4.0,) = the single-scale run of v1.
@@ -171,7 +171,7 @@ RECIPES: Dict[str, HestFtConfig] = {
         anchor='near', anchor_frac=1e-6, min_anchor_cells=1, band_px=4,
         fix=TeacherFixConfig(anchor_px=512, ink=True, ink_frac=0.25, ink_hue_lo=35, ink_hue_hi=130, ink_s_min=80, ink_v_max=140,
                              ink_black_v=50, edge=True, edge_aspect=5.0, edge_width_px=300, blank=True, blank_std=4.0, thumb_ds=16.0),
-        ink_edits='/work/u26130998/result/MaskEdits/ink',
+        ink_edits='MaskEdits/ink',
         crop=512, crops_per_slide=96, val_crops_per_slide=32, scales=(4.0, 8.0, 16.0),
         sampler='added-edge-uniform', sampler_mix=(0.4, 0.3, 0.3), augment='geom+hed',
         train_parts=('backbone.layer4', 'classifier'),

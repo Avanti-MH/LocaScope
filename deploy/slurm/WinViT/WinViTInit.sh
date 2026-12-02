@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads
 #SBATCH --mem=1600G                       # 200G per GPU, the H200 cap
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT
+#SBATCH -e ../log/%x         # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -56,7 +56,7 @@ if [ "$SMOKE" = "1" ]; then
       Smoke*) ;;
       *) echo "SMOKE=1 needs a job name that starts with Smoke: sbatch -J SmokeWinViTInit ..."; exit 2 ;;
     esac
-    EXTRA="--out /work/u26130998/result/$SLURM_JOB_NAME --feature-cache-job $SLURM_JOB_NAME $EXTRA"
+    EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME --feature-cache-job $SLURM_JOB_NAME $EXTRA"
   fi
   EXTRA="--min-windows-per-dim 0.1 $EXTRA"       # 2 slides give few windows at a coarse level
 fi

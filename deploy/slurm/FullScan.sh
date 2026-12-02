@@ -9,8 +9,8 @@
 #SBATCH --mem=200G                       # host RAM (the H200 cap per GPU)
 #SBATCH --ntasks-per-node=1              # Tasks per node
 #SBATCH --array=0-7                      # 8 tasks, one GPU each: the 16 slides in 8 groups (see GROUPS_)
-#SBATCH -o /work/u26130998/log/%x_g%a # STDOUT
-#SBATCH -e /work/u26130998/log/%x_g%a # STDERR
+#SBATCH -o ../log/%x_g%a # STDOUT
+#SBATCH -e ../log/%x_g%a # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -19,9 +19,9 @@ ml load cuda/12.6
 
 # ---------------- Activate environment ----------------
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
-export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers' weights (the compute nodes have no internet)
+export TORCH_HOME=$LOCASCOPE_OUTPUT_ROOT/model_weights/torch     # the learned matchers' weights (the compute nodes have no internet)
 
 # ---------------- Full Scan: every real photo against every window of its slide ----------------
 #
@@ -43,8 +43,8 @@ export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers
 #
 # The cache is RealTest's; a job named Smoke* writes its own (result/cache/<job name>), so a smoke run never lands in the real one.
 # The recipes share a log name here: give each its own at submit time,
-#   RECIPE=ds4 sbatch -J FullScan -o /work/u26130998/log/%x_ds4_g%a -e /work/u26130998/log/%x_ds4_g%a deploy/slurm/FullScan.sh
-#   RECIPE=ds8-ov50 sbatch -J FullScan -o /work/u26130998/log/%x_ds8-ov50_g%a -e /work/u26130998/log/%x_ds8-ov50_g%a deploy/slurm/FullScan.sh
+#   RECIPE=ds4 sbatch -J FullScan -o ../log/%x_ds4_g%a -e ../log/%x_ds4_g%a deploy/slurm/FullScan.sh
+#   RECIPE=ds8-ov50 sbatch -J FullScan -o ../log/%x_ds8-ov50_g%a -e ../log/%x_ds8-ov50_g%a deploy/slurm/FullScan.sh
 # A smoke run:   RECIPE=ds8 LIMIT=3 SLIDES=4 sbatch -J SmokeFullScan --array=0 deploy/slurm/FullScan.sh
 # Bad nodes:     added by .claude/tools/submit.sh (sbatch --exclude=... otherwise)
 

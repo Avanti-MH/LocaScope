@@ -28,6 +28,7 @@ on the wrong side, because the side is the nesting.
 """
 from __future__ import annotations
 
+import os
 import sys
 import time
 from dataclasses import dataclass, replace
@@ -42,6 +43,7 @@ from locascope.core.backbones.HestSeg import HEST_ARCH, HestSegConfig           
 from locascope.core.tiles.TissueMask import SlideMask, TissueMask                     # noqa: E402
 from locascope.core.backbones.TissueSeg import PlaneSegConfig, TissueSegConfig        # noqa: E402
 from locascope.core.backbones.Uni2PcaSeg import Uni2PcaSegConfig                      # noqa: E402
+from locascope.paths import MODEL_WEIGHTS_DIR                                        # noqa: E402
 
 
 @register('tissue-mask')
@@ -244,7 +246,7 @@ MASK_RECIPES: Dict[str, TissueMaskConfig] = {
             model=ModelConfig(source='torchvision', arch=HEST_ARCH,
                               dtype='fp32', weights=None)),
         min_region_ratio=0.01, merge=True),
-    # HEST fine-tuned on HEST + anchored uni2_pca labels (training/HestFt, run hestft-dcf7c6d2dc724020 = recipe v2: the A-D teacher,
+    # HEST fine-tuned on HEST + anchored uni2_pca labels (training/HestFt, run hestft-dcf7c6d2dc724020 = recipe v2 as it was then (its ink_edits an absolute path; the recipe's id is now c330d302de4e06b1): the A-D teacher,
     # the user's hand-painted ink, crops at ds 4, 8, 16; 100 @pure-train slides, 9000 steps; best.pt = ckpt_8100 copied to model_weights).
     # Same network, read and ds as `hest`;
     # only the weights differ, so its seg_id differs by the weights' content.
@@ -253,7 +255,7 @@ MASK_RECIPES: Dict[str, TissueMaskConfig] = {
             method='hest', limit_bounds=True, ds=4.0, seg_chunk_px=4_000_000,
             read_chunk_px=4_000_000, stitch_overlap=128,
             model=ModelConfig(source='torchvision', arch=HEST_ARCH,
-                              dtype='fp32', weights='/work/u26130998/model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt')),
+                              dtype='fp32', weights=os.path.join(MODEL_WEIGHTS_DIR, 'hest_tissue_seg', 'hestft-v2-dcf7c6d2.pt'))),
         min_region_ratio=0.01, merge=True),
     # UNI2-PCA, the one recipe (the plain stratified fit with every tile encoded is not used: on Ki67 MRXS it
     # fitted PC1 to the scanner's camera frames, 28-33 % "tissue", IoU 0.08-0.17 with HEST ds 4):

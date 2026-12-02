@@ -9,8 +9,8 @@
 #SBATCH --mem=200G
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn069,25a-hgpn083,25a-hgpn062,25a-hgpn149
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 
 # =============================================================================
 #  CoAE (locascope/training/CoAE/spec.md), one arm a job. The settings come in as COAE_* variables and go to train.py as flags; the
@@ -63,7 +63,7 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1
 export PYTHONWARNINGS="ignore:Plan failed with a cudnnException:UserWarning"   # cudnn's plan notices
@@ -117,8 +117,8 @@ FLAGS+=" --workers 4 ${COAE_ARGS:-}"                  # reader threads of the pr
 # the names: only train.py knows them (CoaeConfig.arm, the code; CoaeConfig.dir_name, the directory); flags that make no arm stop the job here
 ARM=$(python -m locascope.training.CoAE.train --print-arm --out /dev/null $FLAGS) || { echo "the flags do not make an arm"; exit 2; }
 DIR=$(python -m locascope.training.CoAE.train --print-dir --out /dev/null $FLAGS) || { echo "the flags do not make a directory name"; exit 2; }
-OUT="/work/u26130998/result/$JOB/$DIR"
-exec >> "/work/u26130998/log/${JOB}_${DIR}" 2>&1      # a log a run (jobs of one name run side by side; log/<job> keeps only the start)
+OUT="$LOCASCOPE_OUTPUT_ROOT/result/$JOB/$DIR"
+exec >> "$LOCASCOPE_OUTPUT_ROOT/log/${JOB}_${DIR}" 2>&1      # a log a run (jobs of one name run side by side; log/<job> keeps only the start)
 echo "======== the recipe of this job ========"
 echo "  job $SLURM_JOB_ID name $JOB partition $SLURM_JOB_PARTITION gpus $CUDA_VISIBLE_DEVICES ($NGPU) cpus $SLURM_CPUS_PER_TASK"
 echo "  cpus: nproc $(nproc), SLURM_CPUS_PER_TASK $SLURM_CPUS_PER_TASK, allowed $(taskset -cp $$ | sed 's/.*: //')"

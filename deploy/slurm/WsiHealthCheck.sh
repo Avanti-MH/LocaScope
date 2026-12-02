@@ -7,8 +7,8 @@
 #SBATCH --gpus-per-node=1                 # GPUs per node (do not set 0)
 #SBATCH --cpus-per-task=2                 # CPU cores per task
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x           # STDOUT
-#SBATCH -e /work/u26130998/log/%x           # STDERR
+#SBATCH -o ../log/%x           # STDOUT
+#SBATCH -e ../log/%x           # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -20,7 +20,7 @@ conda activate locascope
 source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 
 # Runs write outside the checkout; see locascope/paths.py
-RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
+RESULT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result"
 
 # =============================================================================
 # One SLURM job, every WSI diagnostic, in funnel order -- routed through

@@ -9,8 +9,8 @@
 #SBATCH --mem=120G
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn069,25a-hgpn083,25a-hgpn062,25a-hgpn149
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 
 # =============================================================================
 #  Fill the mask store: one tissue mask per slide, for the recipe you name.
@@ -50,14 +50,14 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh        # HF_HOME; must be exported before python starts
 export PYTHONUNBUFFERED=1
 
 JOB="${SLURM_JOB_NAME:-BuildMaskStore}"
 TASK="${SLURM_ARRAY_TASK_ID:-}"
 # One job, one log: the job's first call starts it afresh; a later call in the same job (ExpUni2PcaMask runs one a pair) appends.
-LOG="/work/u26130998/log/${JOB}${TASK:+_$TASK}"
+LOG="$LOCASCOPE_OUTPUT_ROOT/log/${JOB}${TASK:+_$TASK}"
 grep -q "  job ${SLURM_JOB_ID:-none} " "$LOG" 2>/dev/null || : > "$LOG"
 exec >> "$LOG" 2>&1
 
@@ -69,7 +69,7 @@ case "$SEG" in uni2_pca*) UNI=1 ;; *) UNI=0 ;; esac
 [ $UNI = 1 ] && FLAGS+=(--workers "$WORKERS")
 [ "$SEG" = "hest" ] && [ -n "$HEST_DTYPE" ] && FLAGS+=(--hest-dtype "$HEST_DTYPE")
 [ $UNI = 0 ] && FLAGS+=(--seg-batch "$SEG_BATCH" --read-workers "$READ_WORKERS")
-OUT="/work/u26130998/result/$JOB"
+OUT="$LOCASCOPE_OUTPUT_ROOT/result/$JOB"
 if [ -n "$TASK" ]; then FLAGS+=(--part "$TASK" --parts "$PARTS"); OUT="$OUT/part$TASK"; fi
 FLAGS+=(--out "$OUT")
 

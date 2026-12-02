@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=48                        # 12 per GPU, the H200 cap: render threads + main
 #SBATCH --ntasks-per-node=1                       # Tasks per node
 #SBATCH --mem=800G                                # host RAM, 200G per GPU, the H200 cap
-#SBATCH -o /work/u26130998/log/%x   # STDOUT
-#SBATCH -e /work/u26130998/log/%x   # STDERR
+#SBATCH -o ../log/%x   # STDOUT
+#SBATCH -e ../log/%x   # STDERR
 
 ml purge
 ml load miniconda3/26.1.1
@@ -341,7 +341,7 @@ else
         echo "  sbatch --gpus-per-node=$PARALLEL ..."
         exit 2
     fi
-    LOG="/work/u26130998/log/${SLURM_JOB_NAME:-PrototypicalRoutingHead}"
+    LOG="$LOCASCOPE_OUTPUT_ROOT/log/${SLURM_JOB_NAME:-PrototypicalRoutingHead}"
     # Warm the caches before the queues start, split N ways: shard i
     # (--cache-shard i/N, card i) segments and draws every N-th slide of the
     # train, cross-domain and val lists, then exits. Without it the N queues

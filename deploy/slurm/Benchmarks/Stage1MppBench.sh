@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=12                    # the H200 cap per GPU: renders and openslide reads for the FoVs
 #SBATCH --mem=200G                            # the H200 cap per GPU (1 GPU here; 400G was refused)
 #SBATCH --ntasks-per-node=1                   # Tasks per node
-#SBATCH -o /work/u26130998/log/%x             # STDOUT
-#SBATCH -e /work/u26130998/log/%x             # STDERR
+#SBATCH -o ../log/%x             # STDOUT
+#SBATCH -e ../log/%x             # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -52,7 +52,7 @@ STAGE1="${STAGE1:-knn:gigapath knn:uni2 classic:default}"    # recipe methods; S
 # Trained checkpoints, each a method: directories (their *.pt), globs or files. All of them are: 33 prototype files (11 trainings x 6rung/best/native) and 132 classifier files (44 trainings x
 # best/best_unweighted/last). A method takes ~10-14 min over the 20 slides, so one job for all of them
 # would take more than a day: split them over jobs by a glob each (CHECKPOINTS=..., STAGE1=none), e.g.
-#   R=/work/u26130998/result
+#   R=$LOCASCOPE_OUTPUT_ROOT/result
 #   CHECKPOINTS="$R/PrototypicalRoutingHead/weights"                       prototypes (33)
 #   CHECKPOINTS="$R/ClassifyingRoutingHead/weights/*--gigapath--frozen--*--best.pt"      classifiers on gigapath, best
 #   CHECKPOINTS="$R/ClassifyingRoutingHead/weights/*--convnext_v2--finetuned--*.pt"      classifiers on convnext_v2
@@ -68,7 +68,7 @@ ANALYZE="${ANALYZE:-1}"
 # method after the first reads it instead of rendering it. Off by default; a render entry that has photos is read
 # from either way. Not an analysis flag, so it is kept out of ARGS.
 SAVE_PHOTOS="${SAVE_PHOTOS:-0}"
-R=/work/u26130998/result
+R=$LOCASCOPE_OUTPUT_ROOT/result
 W=$R/ClassifyingRoutingHead/weights
 P=$R/PrototypicalRoutingHead/weights
 # CKPT_SET picks the default CHECKPOINTS (CHECKPOINTS=... overrides it):

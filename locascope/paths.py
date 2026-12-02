@@ -36,6 +36,13 @@ HOLED_DATASETS_DIR = os.path.join(DATA_ROOT, 'datasets_holed')
 #: Model weights: HF_HOME's default (`locascope/__init__.py` sets the same) and
 #: the CONCH checkpoint directory under it.
 MODEL_WEIGHTS_DIR = os.path.join(OUTPUT_ROOT, 'model_weights')
+#: torch hub's home, what a job that needs it exports as TORCH_HOME. The learned matchers' weights are the files of
+#: `hub/checkpoints` under it (`core/stage3_localization/PointMatching.WEIGHTS_DIR`).
+TORCH_HOME_DIR: str = os.path.join(MODEL_WEIGHTS_DIR, 'torch')
+#: The clones of third-party code a provider imports from at a pinned commit (`RoMa`, `DeDoDe`).
+REPOS_DIR: str = os.path.join(OUTPUT_ROOT, 'repo')
+#: DemoLocaScope, the demo's own directory beside this repo: its landmark files and ncc files are read from here, never written.
+DEMO_DIR: str = os.path.join(OUTPUT_ROOT, 'DemoLocaScope')
 
 
 def encoder_tag(encoder: str, head: str = '') -> str:

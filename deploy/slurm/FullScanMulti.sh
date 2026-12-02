@@ -8,15 +8,15 @@
 #SBATCH --cpus-per-task=96               # 12 per GPU (the H200 cap per GPU), split by realtest_cpusets / realtest_pin (_realtest.sh)
 #SBATCH --mem=400G                       # as RealTestMulti.sh
 #SBATCH --ntasks-per-node=1              # Tasks per node
-#SBATCH -o /work/u26130998/log/%x        # STDOUT: the main log; at the end every task log is appended to it and removed
-#SBATCH -e /work/u26130998/log/%x        # STDERR
+#SBATCH -o ../log/%x        # STDOUT: the main log; at the end every task log is appended to it and removed
+#SBATCH -e ../log/%x        # STDERR
 
 # SEVERAL FULL SCAN RECIPES IN ONE JOB, ONE WORK QUEUE. The units are (recipe, slide): RECIPES x the 16 slides, the largest slide first (order: see below).
 # 8 GPU workers, each pinned to its own GPU and its own 12 cpus (`realtest_cpusets` / `realtest_pin`, deploy/slurm/_realtest.sh: the pinning RealTestMulti.sh
 # uses), take the next unit from a flock-protected counter when their previous one ends: no barrier between recipes. A unit is one `fullscan_task` call
 # (deploy/slurm/_fullscan.sh, FullScan.sh's own code) for one slide, one --slide-index; a failed unit is logged and the worker moves on, the job exits 1 if any failed.
 # The knobs (STAGE3 STAGE3_TOPK SEG LIMIT DRY EXTRA) are FullScan.sh's, shared by all units; SLIDES, if set, is the slide list in the order given.
-# Logs: /work/u26130998/log/<job>_<recipe>_s<slide>, appended to the job's own log in queue order at the end and removed.
+# Logs: $LOCASCOPE_OUTPUT_ROOT/log/<job>_<recipe>_s<slide>, appended to the job's own log in queue order at the end and removed.
 # TIME: 64 units over 8 workers; a unit is one slide, ds4 regions about 1 h for the biggest; ds4-bbox reads the whole tissue box and can be several times that
 # for the biggest slides: if 12 h runs out, split RECIPES over two jobs.
 #
@@ -30,9 +30,9 @@ ml load cuda/12.6
 
 # ---------------- Activate environment ----------------
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh    # HF_HOME, PRETEST (once, for the job)
-export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers' weights (the compute nodes have no internet)
+export TORCH_HOME=$LOCASCOPE_OUTPUT_ROOT/model_weights/torch     # the learned matchers' weights (the compute nodes have no internet)
 source deploy/slurm/_realtest.sh
 source deploy/slurm/_fullscan.sh
 
@@ -41,7 +41,7 @@ RECIPES="${RECIPES:-ds4-bbox ds8-bbox ds4 ds8}"
 export STAGE3="${STAGE3:-sift:magsac-ncc-stop}"
 CACHE_JOB=RealTest
 case "$JOB" in Smoke*|Exp*) CACHE_JOB="${JOB%Multi}" ;; esac     # a smoke or an experiment writes its own cache (result/cache/<job without Multi>), never RealTest's
-LOGDIR=/work/u26130998/log
+LOGDIR=$LOCASCOPE_OUTPUT_ROOT/log
 NGPU="${SLURM_GPUS_ON_NODE:-8}"; [ "$NGPU" -gt 8 ] && NGPU=8
 
 # The work queue: one unit = (recipe, slide), the slides largest first (SLIDES, if set, is the list in the order given), each slide's recipes together.

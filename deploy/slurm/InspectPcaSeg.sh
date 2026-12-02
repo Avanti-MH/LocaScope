@@ -7,8 +7,8 @@
 #SBATCH --gpus-per-node=1                 # GPUs per node (不要設0)
 #SBATCH --cpus-per-task=8                 # the tile loader's workers
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT, named by --job-name
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT, named by --job-name
+#SBATCH -e ../log/%x         # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -56,8 +56,8 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # finer than the ds 32 hsv masks this project uses, and a derived fact rather
 # than a choice. See Uni2PcaSeg.LEVEL.
 
-BRACS=/work/u26130998/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test
-KI67=/work/u26130998/datasets/Ki67_with_photo
+BRACS=$LOCASCOPE_DATA_ROOT/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test
+KI67=$LOCASCOPE_DATA_ROOT/datasets/Ki67_with_photo
 
 SLIDES=(
   "$BRACS/Group_AT/Type_ADH/BRACS_1003694.svs"     # stands in for BRACS_1228 (20.8% tissue, the 68.0% one), no longer on disk

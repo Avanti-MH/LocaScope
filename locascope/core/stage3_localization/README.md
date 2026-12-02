@@ -60,7 +60,7 @@ dedode-b、dedode-g→`dual-softmax`）。名字以各表的名字切，不盲�
 config、同一個 `Stage.id`（`sift-nn-ratio-magsac-ncc-stop-<hex>`）；joint 的 label 就是它的名字（`loftr`）。例：`sift:ransac-ratio`、`x2:sift:magsac-ncc-stop-ecc`、`disk-lightglue:magsac-ncc-stop`、`loftr:ransac-ncc-stop`。`loftr` 一律不縮小（`LoftrConfig(side=0)`，圖原尺寸右/下裁到 8 的倍數）。
 `loftr-builtin`（`side=840`，長邊至多 840、照片同比例縮、邊長取 8 的倍數，點換回原解析度）是 LoFTR 原本的做法，只給擬真值用（以 recipe 欄位帶，
 預設 0 = 不縮小，所以 `loftr` 不變）。
-`roma`（`PhaseRoma.py`，joint）：RoMa outdoor，clone `/work/u26130998/repo/RoMa` 在 commit `77f8d688…`（HEAD 與 23 個原始檔的 sha256 都檢查），權重
+`roma`（`PhaseRoma.py`，joint）：RoMa outdoor，clone `<OUTPUT_ROOT>/repo/RoMa`（`paths.REPOS_DIR`） 在 commit `77f8d688…`（HEAD 與 23 個原始檔的 sha256 都檢查），權重
 `roma_outdoor.pth`＋`dinov2_vitl14_pretrain.pth` 只讀本地。`roma` = 量測：原尺寸、只做 coarse（tensor 輸入、`upsample_preds=False`、`use_custom_corr=False`）；
 照片與 crop 一對必須同尺寸（不同就 `ValueError`，不補邊：補 0 會讓 coarse 全域比對崩掉，ExpDiagRoma 881096：76 內點對未補邊的數千）；邊長不是 14 的倍數也 `ValueError`。
 `roma-builtin` = RoMa 自己的做法（PIL、coarse 560、upsample 864，圖被縮成方形），只給擬真值用。

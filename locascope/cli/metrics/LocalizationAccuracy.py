@@ -20,6 +20,7 @@ level-0 length / ds is level px and / (ds * kappa) is photo px. A homography `H_
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
@@ -27,6 +28,8 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tup
 import cv2
 import numpy as np
 import pandas as pd
+
+from locascope.paths import DEMO_DIR
 
 #: Thresholds, fixed before any result: the share of the photo's diagonal, level px, corner-error px (SuperGlue / LoFTR's 3 / 5 / 10), NCC.
 CENTRE_FRACTIONS: Tuple[float, ...] = (0.01, 0.02, 0.05)
@@ -386,7 +389,7 @@ PSEUDO_VOTERS: Tuple[str, ...] = ('sift', 'aliked', 'loftr', 'roma', 'dedode-b')
 SCORE_FAMILY: Dict[str, str] = {'lgsift': 'sift'}
 PSEUDO_GT_FILE: str = 'pseudo_gt.csv'              # under the job's result directory: one row per photo (MODE=pseudogt)
 PSEUDO_GT_LOO_FILE: str = 'pseudo_gt_loo.csv'        # one row per (photo, left-out voter): the H* of the others (what a voter is scored against)
-HUMAN_DIR: str = '/work/u26130998/DemoLocaScope/result/verify/landmarks'
+HUMAN_DIR: str = os.path.join(DEMO_DIR, 'result', 'verify', 'landmarks')
 #: the demo page owns the landmark files (DemoLocaScope verify.py `landmark_file`: `<slide>_<index>[.relabel].csv`, the slide with its commas; verify_rules.LANDMARK_COLUMNS)
 HUMAN_COLS: Tuple[str, str, str, str] = ('photo_x', 'photo_y', 'slide_x', 'slide_y')
 HUMAN_MIN_PAIRS: int = 4
@@ -636,7 +639,7 @@ def merge_gt(pseudo: Optional[GtTable], human: Optional[GtTable]) -> Optional[Gt
     full: Dict[str, Tuple[Reference, Tuple[int, int]]] = dict(human.full) if human is not None else {}
     if pseudo is not None:
         full.update(pseudo.full)
-    only_human: FrozenSet[str] = frozenset(human.full) - frozenset(pseudo.full if pseudo is not None else {})
+    only_human: FrozenSet[str] = frozenset(human.full if human is not None else {}) - frozenset(pseudo.full if pseudo is not None else {})
     return GtTable(full, dict(pseudo.left) if pseudo is not None else {}, only_human)
 
 

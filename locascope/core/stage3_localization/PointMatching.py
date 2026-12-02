@@ -3,6 +3,7 @@ import importlib
 import time                                  # TEMPORARY (stage 3 timing split)
 import threading
 import json
+import os
 from dataclasses import dataclass
 from importlib import metadata
 from typing import Any, ClassVar, Dict, Iterator, List, Optional, Protocol, Tuple
@@ -13,6 +14,7 @@ import torch
 
 from locascope.core.config.ConfigIdentity import (ID_HEX, IdentifiedConfig, file_fingerprint,  # noqa: E402
                                                   register)
+from locascope.paths import OUTPUT_ROOT, TORCH_HOME_DIR                              # noqa: E402
 from locascope.core.stage2_retrieval.Context import rotate_query                    # noqa: E402
 
 
@@ -23,10 +25,10 @@ def _timed(timing: Dict[str, float], key: str, since: float) -> None:
     timing[key] = timing.get(key, 0.0) + (time.perf_counter() - since)
 
 
-#: Where the learned matchers' weights are (TORCH_HOME=/work/u26130998/model_weights/torch; the compute nodes have no internet).
-WEIGHTS_DIR: str = '/work/u26130998/model_weights/torch/hub/checkpoints'
+#: Where the learned matchers' weights are: torch hub's `hub/checkpoints` under `paths.TORCH_HOME_DIR` (the compute nodes have no internet).
+WEIGHTS_DIR: str = os.path.join(TORCH_HOME_DIR, 'hub', 'checkpoints')
 #: torch hub's directory over `WEIGHTS_DIR` (`hub/checkpoints` is where `load_state_dict_from_url` looks for a file by its URL's last part)
-TORCH_HUB_DIR: str = '/work/u26130998/model_weights/torch/hub'
+TORCH_HUB_DIR: str = os.path.join(TORCH_HOME_DIR, 'hub')
 
 
 def use_local_hub() -> None:
@@ -66,6 +68,13 @@ class Requirements:
     the provider moves with it.'''
     pins: Dict[str, str]
     weights: Dict[str, str]
+
+    def portable_parts(self) -> List[str]:
+        '''`<name>=<value>` of every pin and every weight, sorted by name; a weight is named by its path below the output root
+        (`model_weights/torch/hub/checkpoints/<file>`, `repo/<clone>/<file>`). What the fingerprint test hashes: the same on
+        every machine, where `weights`' own keys (the paths `check_installed` opens) are not.'''
+        named: Dict[str, str] = {**self.pins, **{os.path.relpath(path, OUTPUT_ROOT): digest for path, digest in self.weights.items()}}
+        return [f'{name}={value}' for name, value in sorted(named.items())]
 
 
 # ── the small configs: bases (not dataclasses; the subclasses are) ────────────

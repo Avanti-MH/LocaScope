@@ -9,8 +9,8 @@
 #SBATCH --mem=160G
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn062,25a-hgpn069,25a-hgpn083,25a-hgpn149,25a-hgpn167,25a-hgpn008,25a-hgpn009,25a-hgpn039,25a-hgpn165,25a-hgpn057
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 
 # =============================================================================
 #  locascope/training/HestFt: fine-tune HEST's tissue segmenter on the teacher's labels (HEST + the anchored, user-tuned uni2_pca), then
@@ -38,16 +38,16 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh        # HF_HOME; must be exported before python starts
 export PYTHONUNBUFFERED=1
 
 JOB="${SLURM_JOB_NAME:-HestFt}"
-LOG="/work/u26130998/log/${JOB}_${MODE}"
+LOG="$LOCASCOPE_OUTPUT_ROOT/log/${JOB}_${MODE}"
 : > "$LOG"
 exec >> "$LOG" 2>&1
 
-OUT="/work/u26130998/result/$JOB"
+OUT="$LOCASCOPE_OUTPUT_ROOT/result/$JOB"
 echo "======== job $SLURM_JOB_ID name $JOB mode $MODE recipe $RECIPE ========"
 case "$MODE" in
   train) python -u -m locascope.training.HestFt.train --recipe "$RECIPE" --out "$OUT" $EXTRA ;;

@@ -27,6 +27,7 @@ import numpy as np
 
 from locascope.core.config.ConfigIdentity import short_id
 from locascope.core.tiles.TissueMask import SlideMask
+from locascope.paths import RESULT_DIR
 
 OPS: Tuple[str, ...] = ('add', 'erase')
 _KINDS: Tuple[str, ...] = ('Polygon', 'LineString')
@@ -43,8 +44,8 @@ class InkShape:
 
 
 def ink_edit_path(edits_dir: str, stem: str) -> Path:
-    """The edit file of slide `stem` in `edits_dir`."""
-    return Path(edits_dir) / f'slide={stem}.json'
+    """The edit file of slide `stem` in `edits_dir`: a directory below the results root (`MaskEdits/ink`), so a recipe holds no mount; an absolute path is used as it is."""
+    return Path(RESULT_DIR, edits_dir) / f'slide={stem}.json'
 
 
 def parse_ink_features(features: Any) -> List[InkShape]:

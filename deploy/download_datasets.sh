@@ -6,7 +6,7 @@
 #   datasets/PLISM/{PLISM_sm,PLISM_sm_en.csv,wsi/<stain>_AT2.svs}           PLISM (Ochi et al., Sci Data 2024)          19.2 GB + 13 x ~1.75 GB
 #
 # A plain script, not a Slurm job: it needs the internet. nano4's compute nodes have none and its login node may not run long programs
-# (CLAUDE.md), so run it on a machine with internet (a PC / WSL) and copy the tree over (nano4 data-transfer node, sftp/rsync, port 2222).
+# (CLAUDE.md), so run it on a machine with internet (a PC / WSL) and copy the tree over (nano4 data-transfer node, sftp, port 2222).
 # Every download resumes (wget -c) and is skipped when its file is already complete; re-running is safe.
 #
 #   bash deploy/download_datasets.sh plism                  # everything below is optional per dataset
@@ -16,7 +16,10 @@
 #
 # Knobs: LOCASCOPE_DATA_ROOT (default: the folder above this repo, as locascope/paths.py), DATASETS_DIR (overrides the target folder),
 #        KEEP_ARCHIVES=0 (delete PLISM_sm.tar.gz / HyReCo.zip after a verified extraction; default 1 = keep),
-#        BRACS_HOST (default histoimage.na.icar.cnr.it), BRACS_PARTS (default "BRACS_WSI BRACS_RoI BRACS.xlsx").
+#        BRACS_HOST (default histoimage.na.icar.cnr.it).
+# BRACS downloads the files named in deploy/bracs_files.txt (the ones this project uses: 174 WSIs, 1,683 RoI images, 3 .xlsx,
+#        about 307 GB; one path below the FTP root a line). BRACS_LIST=<file> takes another list; BRACS_PARTS="<paths>" mirrors whole
+#        folders instead, e.g. BRACS_PARTS="BRACS_WSI BRACS_RoI BRACS.xlsx" for the full release.
 # Access: PLISM is open (CC BY 4.0, figshare+). BRACS needs a registration on https://www.bracs.icar.cnr.it, which gives the FTP account.
 # HyReCo needs a free IEEE account on https://ieee-dataport.org (DOI 10.21227/pzj5-bs61); the download link it gives is personal and
 # expires, so it is passed in, never written here.
@@ -91,11 +94,19 @@ download_bracs() {
   : "${BRACS_PASS:?BRACS_PASS: its password}"
   local host="${BRACS_HOST:-histoimage.na.icar.cnr.it}" part
   echo "== BRACS -> $DATASETS_DIR/$host"
-  for part in ${BRACS_PARTS:-BRACS_WSI BRACS_RoI BRACS.xlsx}; do
-    echo "  mirroring           $host/$part"
-    # -r -np -nc: the remote tree under datasets/<host>/ (wget names the top folder after the host); -c resumes a partial file
-    wget -c -r -np -nv --user="$BRACS_USER" --password="$BRACS_PASS" -P "$DATASETS_DIR" "ftp://$host/$part"
-  done
+  if [ -n "${BRACS_PARTS:-}" ]; then
+    for part in $BRACS_PARTS; do
+      echo "  mirroring           $host/$part"
+      # -r -np: the remote tree under datasets/<host>/ (wget names the top folder after the host); -c resumes a partial file
+      wget -c -r -np -nv --user="$BRACS_USER" --password="$BRACS_PASS" -P "$DATASETS_DIR" "ftp://$host/$part"
+    done
+    return 0
+  fi
+  local list="${BRACS_LIST:-$REPO/deploy/bracs_files.txt}"
+  [ -f "$list" ] || die "no file list $list"
+  echo "  downloading         $(grep -c . "$list") files of $list"
+  # -x: each file under datasets/<host>/<its path>, as the mirror would put it; -c resumes a partial file and leaves a complete one
+  grep . "$list" | sed "s#^#ftp://$host/#" | wget -c -x -nv --user="$BRACS_USER" --password="$BRACS_PASS" -P "$DATASETS_DIR" -i -
 }
 
 # ---------------------------------------------------------------- HyReCo (IEEE DataPort, personal expiring link)
@@ -115,7 +126,7 @@ download_hyreco() {
 }
 
 need wget; need md5sum; need tar
-[ $# -gt 0 ] || { sed -n '2,24p' "${BASH_SOURCE[0]}"; exit 2; }
+[ $# -gt 0 ] || { sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 2; }
 mkdir -p "$DATASETS_DIR"
 for ds in "$@"; do
   case "$ds" in

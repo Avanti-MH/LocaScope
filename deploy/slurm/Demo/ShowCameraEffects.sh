@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT
+#SBATCH -e ../log/%x         # STDERR
 
 # ---------------- Load modules ----------------
 ml purge

@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads, photo renders, the slidewin search
 #SBATCH --mem=600G                       # above the measured host peak of 361 GB on 8 GPUs (jobs 858946 / 859142)
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT
+#SBATCH -e ../log/%x         # STDERR
 
 # =============================================================================
 #  locascope/training/WinViT/train.py -- WinViT, from the start WinViTInit.sh wrote (the +anc1024 file)
@@ -73,7 +73,7 @@ winvit_defaults() {
 
 # winvit_init_default: the start (the +anc1024 file WinViTInit.sh writes) of ENCODER / POOLING.
 winvit_init_default() {
-  echo "/work/u26130998/result/WinEmbed/weights/pure-train--${ENCODER}--${POOLING}--anc1024--best.pt"
+  echo "$LOCASCOPE_OUTPUT_ROOT/result/WinEmbed/weights/pure-train--${ENCODER}--${POOLING}--anc1024--best.pt"
 }
 
 # winvit_train_screen: the training of ENCODER from INIT (WinViT/train.py) on the GPUS x NODES the caller names, the merge of its rank logs (log/$SLURM_JOB_NAME.r<rank>), the
@@ -82,7 +82,7 @@ winvit_init_default() {
 # ENCODER POOLING INIT RESULT_NAME GPUS NODES. Prints to its stdout; returns the exit status (the screening's, when the training was fine).
 winvit_train_screen() {
   local launch="python -u" head_node status screen_status wdir best code arm diag_best log extra="$EXTRA"
-  [ "$DRY_RUN" != "1" ] && extra="--out /work/u26130998/result/$RESULT_NAME $extra"
+  [ "$DRY_RUN" != "1" ] && extra="--out $LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME $extra"
   [ "$DRY_RUN" = "1" ] && extra="--dry-run $extra"
   if [ "$DRY_RUN" != "1" ] && [ ! -f "$INIT" ]; then echo "INIT is not a file: $INIT (WinViTInit writes it)"; return 2; fi
   # One process per GPU the run was given (`torchrun`), with several nodes a torchrun on each, joined at the first (as WinEmbed.sh).
@@ -113,7 +113,7 @@ winvit_train_screen() {
 
   # With several processes each wrote its own log, <log>.r<rank>; this file has the settings, the epochs and the validation. merge_pieces (_logs.sh) appends the
   # pieces to it, by rank, and deletes them: one log.
-  log="/work/u26130998/log/${SLURM_JOB_NAME:-WinViT}"
+  log="$LOCASCOPE_OUTPUT_ROOT/log/${SLURM_JOB_NAME:-WinViT}"
   if [ "$GPUS" -gt 1 ] || [ "$NODES" -gt 1 ]; then
     merge_pieces "$log" "$log.r[0-9]*"
   fi
@@ -122,7 +122,7 @@ winvit_train_screen() {
   # result/$RESULT_NAME/weights/ (LOCASCOPE_WEIGHTS_FROM makes the arm read them, StageInterface.weights_path, for these children only); the arm is the one the trainer's file name gives.
   screen_status=$status
   if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$SCREEN" != "0" ] && [ "$DRY_RUN" != "1" ]; then
-    wdir="/work/u26130998/result/$RESULT_NAME/weights"
+    wdir="$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/weights"
     best=$(ls -t "$wdir"/*--"$ENCODER"--"$POOLING"--vit1024-*--best.pt 2>/dev/null | head -n 1)
     if [ -z "$best" ]; then
       echo "screening: no vit1024 --best.pt for $ENCODER $POOLING in $wdir"; screen_status=2
@@ -130,10 +130,10 @@ winvit_train_screen() {
       code="${best##*--vit1024-}"; code="${code%--best.pt}"
       arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EDGE:+-edge${SCREEN_EDGE}}+vit1024-${code}@300"   # SCREEN_EDGE level px (default 1024: the arm of the LocalizationReport's WinViT row); '' = no edge
       echo ""; echo "======== screening RealTest  arm $arm  weights $best ========"
-      cd /work/u26130998/LocaScope || return 2
+      cd "${LOCASCOPE_ROOT:?}" || return 2
       source deploy/slurm/_realtest.sh
       (
-        export PHOTO_LIST="${SCREEN_LIST:-/work/u26130998/result/RealTestLists/screen_v1_run.tsv}"
+        export PHOTO_LIST="${SCREEN_LIST:-$LOCASCOPE_OUTPUT_ROOT/result/RealTestLists/screen_v1_run.tsv}"
         export STAGE1="prototype:uni2-attn-set-transformer-attn-score-cross-on"
         export EXTRA=""                                   # EXTRA above is the training's; realtest_task passes its own to locate_photo
         export LOCASCOPE_WEIGHTS_FROM="$wdir"
@@ -147,12 +147,12 @@ winvit_train_screen() {
   # The topology diagnostics (WinViTDiag.sh, the same entry the job of its own uses) of this run's best checkpoint and of the Wa it started from (INIT): only after a training that
   # returned 0, not for SMOKE=1, off with DIAG=0. result/$RESULT_NAME/topodiag.tsv; a failure is said and does not change the exit status.
   if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$DIAG" != "0" ] && [ "$DRY_RUN" != "1" ]; then
-    diag_best=$(ls -t "/work/u26130998/result/$RESULT_NAME/weights"/*--"$ENCODER"--"$POOLING"--vit1024-*--best.pt 2>/dev/null | head -n 1)
+    diag_best=$(ls -t "$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/weights"/*--"$ENCODER"--"$POOLING"--vit1024-*--best.pt 2>/dev/null | head -n 1)
     if [ -z "$diag_best" ]; then
       echo "diagnostics: no vit1024 --best.pt for $ENCODER $POOLING"
     else
       echo ""; echo "======== diagnostics (WinViTDiag.sh)  $diag_best  and the start $INIT ========"
-      cd /work/u26130998/LocaScope || return 2
+      cd "${LOCASCOPE_ROOT:?}" || return 2
       SLURM_JOB_NAME="$RESULT_NAME" PRETEST="" DIAG_FOOTER=0 ENCODER="$ENCODER" POOLING="$POOLING" CKPTS="$diag_best $INIT" EXTRA="" bash deploy/slurm/WinViT/WinViTDiag.sh \
         || echo "======== diagnostics FAILED (exit $?) ========"
     fi

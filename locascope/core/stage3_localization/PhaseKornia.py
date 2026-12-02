@@ -6,9 +6,10 @@ weight tables); a config's VERSION moves with them. Every model is built after
 `use_local_hub()`: the weights come from the local torch hub directory, no network.
 
 `dual-softmax` is the DeDoDe paper's matcher (kornia has none), written from
-`/work/u26130998/repo/DeDoDe/` at commit `DEDODE_COMMIT`; it is the matcher
+the clone `DEDODE_REPO` (`paths.REPOS_DIR`/DeDoDe) at commit `DEDODE_COMMIT`; it is the matcher
 of the `dedode` extractor.'''
 
+import os
 import threading
 from dataclasses import dataclass
 from typing import Any, ClassVar, Dict, List, Optional, Tuple
@@ -24,6 +25,7 @@ from locascope.core.stage3_localization.PointMatching import (WEIGHTS_DIR, Extra
                                                               Features, FinderConfig, MatcherBase,
                                                               MatcherConfig, PhaseClock, Requirements,
                                                               unrotate_points, use_local_hub)
+from locascope.paths import REPOS_DIR                                                # noqa: E402
 
 PINS: Dict[str, str] = {'kornia': '0.7.4', 'kornia_rs': '0.2.0'}
 
@@ -345,7 +347,7 @@ class DedodeExtractor:
 #: the DeDoDe repo the dual-softmax matcher is copied from, and the two files that hold it (path -> sha256; the files are part of the
 #: matcher's requirements, so a different checkout is refused). The commit is the repo's HEAD when cloned.
 DEDODE_COMMIT: str = '6d156183f4dc84cd704ae779eebc8350995c5b06'
-DEDODE_REPO: str = '/work/u26130998/repo/DeDoDe'
+DEDODE_REPO: str = os.path.join(REPOS_DIR, 'DeDoDe')
 DEDODE_DUAL_SOFTMAX_FILES: Dict[str, str] = {
     f'{DEDODE_REPO}/DeDoDe/matchers/dual_softmax_matcher.py': 'f3b85f0c3efd49856a9209eecf20ee053f21c04c0ff69e1564dfafaa970b572d',
     f'{DEDODE_REPO}/DeDoDe/utils.py': 'd0c486e0278c59f4941cfb99531e9f22a70aaad1585d51bd4b304751bb92569d'}

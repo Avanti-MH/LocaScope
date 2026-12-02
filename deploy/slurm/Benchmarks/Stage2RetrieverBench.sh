@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=8                 # openslide reads + the CPU transform
 #SBATCH --mem=200G                        # the H200 cap per GPU (1 GPU here); the reference streams a tile row at a time
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x          # STDOUT, named by --job-name
-#SBATCH -e /work/u26130998/log/%x          # STDERR
+#SBATCH -o ../log/%x          # STDOUT, named by --job-name
+#SBATCH -e ../log/%x          # STDERR
 #
 # %x, so a second encoder's run does not overwrite the first one's log the way
 # it would have overwritten its CSV. #SBATCH cannot read a shell variable --
@@ -30,7 +30,7 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 
 
 # Runs write outside the checkout; see locascope/paths.py
-RESULT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-/work/u26130998}/result"
+RESULT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result"
 
 # ---------------- the stage 2 retriever bench ---------------------------------
 #
@@ -303,7 +303,7 @@ if [ "$SHARDS" -le 1 ]; then
   python -m $BENCH $ARGS
   status=$?
 else
-  LOG="/work/u26130998/log/${SLURM_JOB_NAME:-Stage2RetrieverBench}"
+  LOG="$LOCASCOPE_OUTPUT_ROOT/log/${SLURM_JOB_NAME:-Stage2RetrieverBench}"
   CARDS=$(nvidia-smi -L | wc -l)
   if [ "$CARDS" -lt "$SHARDS" ]; then
     echo "SHARDS=$SHARDS but this job sees $CARDS card(s): ask for them with"

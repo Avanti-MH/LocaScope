@@ -9,8 +9,8 @@
 #SBATCH --mem=200G                       # the H200 cap per GPU
 #SBATCH --array=0-19%8                   # one task per slide: 2 datasets x N_WSI 10 (8 at a time)
 #SBATCH --ntasks-per-node=1              # Tasks per node
-#SBATCH -o /work/u26130998/log/%x_%a        # STDOUT, one log per slide
-#SBATCH -e /work/u26130998/log/%x_%a        # STDERR
+#SBATCH -o ../log/%x_%a        # STDOUT, one log per slide
+#SBATCH -e ../log/%x_%a        # STDERR
 
 # ---------------- Load modules ----------------
 ml purge

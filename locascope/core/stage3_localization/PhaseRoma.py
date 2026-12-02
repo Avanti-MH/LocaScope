@@ -11,6 +11,7 @@ Two ways to run it, one config (`RomaConfig`):
   `roma-builtin`  (`coarse_res` 560, `upsample_res` 864)  RoMa's own default: both images resized to squares (coarse 560, then
                   upsampled to 864); used for the pseudo ground truth only.'''
 
+import os
 import sys
 import threading
 from dataclasses import dataclass
@@ -24,11 +25,12 @@ from locascope.core.config.ConfigIdentity import register                       
 from locascope.core.stage2_retrieval.Context import rotate_query                    # noqa: E402
 from locascope.core.stage3_localization.PointMatching import (WEIGHTS_DIR, FinderConfig, PhaseClock,  # noqa: E402
                                                               Requirements, unrotate_points)
+from locascope.paths import REPOS_DIR                                                # noqa: E402
 
 PINS: Dict[str, str] = {'einops': '0.8.2', 'loguru': '0.8.0'}
 
 #: the RoMa clone (research code, MIT) and the commit it is at (the repo's HEAD when cloned)
-ROMA_REPO: str = '/work/u26130998/repo/RoMa'
+ROMA_REPO: str = os.path.join(REPOS_DIR, 'RoMa')
 ROMA_COMMIT: str = '77f8d68803526dcddfd9b7a46bc76125bdc25f15'
 
 #: the sources `import romatch` and the outdoor model's inference read (path in the clone -> sha256); the benchmarks, datasets, losses,

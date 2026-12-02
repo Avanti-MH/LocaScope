@@ -7,8 +7,8 @@
 #SBATCH --gpus-per-node=1                          # GPUs per node (不要設0)
 #SBATCH --cpus-per-task=2                          # headers only, no pixel
 #SBATCH --ntasks-per-node=1                        # Tasks per node
-#SBATCH -o /work/u26130998/log/%x                  # STDOUT
-#SBATCH -e /work/u26130998/log/%x                  # STDERR
+#SBATCH -o ../log/%x                  # STDOUT
+#SBATCH -e ../log/%x                  # STDERR
 
 ml purge
 ml load miniconda3/26.1.1

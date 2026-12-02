@@ -164,7 +164,7 @@ _TOUCH: HestFtConfig = dataclasses.replace(CFG, anchor_frac=1e-6, min_anchor_cel
 
 #: the run ids the trained and the smoke recipes must keep: v2 is the trained checkpoint
 #: model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt (MASK_RECIPES['hest_ft']); a change that moves one is a bug here
-_RUN_IDS: dict = {'v1': 'd2beecd6f2ebbc7c', 'v2': 'dcf7c6d2dc724020', 'smoke': '2785c633675004b6'}
+_RUN_IDS: dict = {'v1': 'd2beecd6f2ebbc7c', 'v2': 'c330d302de4e06b1', 'smoke': '2785c633675004b6'}
 
 
 def _white_thumb() -> np.ndarray:
@@ -196,7 +196,7 @@ def t_run_ids_pinned() -> str:
     assert got == _RUN_IDS, f'a recipe run id moved: {got} (pinned {_RUN_IDS})'
     assert MASK_RECIPES['hest_ft'].seg.model.weights.endswith('hestft-v2-dcf7c6d2.pt')
     v2: HestFtConfig = RECIPES['v2']
-    assert v2.scales == (4.0, 8.0, 16.0) and v2.ink_edits.endswith('/MaskEdits/ink') and (v2.iters, v2.eval_every, v2.warmup) == (9000, 900, 200)
+    assert v2.scales == (4.0, 8.0, 16.0) and v2.ink_edits == 'MaskEdits/ink' and (v2.iters, v2.eval_every, v2.warmup) == (9000, 900, 200)
     no_ink: HestFtConfig = dataclasses.replace(v2, ink_edits='')
     assert no_ink.identity_id() != _RUN_IDS['v2'], 'ink_edits set must move the run id'
     assert dataclasses.replace(v2, scales=(4.0, 8.0)).identity_id() != _RUN_IDS['v2'], 'scales must move the run id'

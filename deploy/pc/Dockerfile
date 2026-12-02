@@ -20,12 +20,12 @@ ENV DISABLE_AUTOUPDATER=1
 
 COPY requirements.txt /opt/locascope/requirements.txt
 RUN pip install --no-cache-dir -r /opt/locascope/requirements.txt
+# The learned matchers of stage 3, same versions as nano4. LightGlue goes in with --no-deps: its dependencies would add opencv-python
+# beside opencv-python-headless (the rest of them are in requirements.txt or the line above).
+RUN pip install --no-cache-dir kornia==0.7.4 kornia_rs==0.2.0 \
+ && pip install --no-cache-dir --no-deps git+https://github.com/cvg/LightGlue.git@5a650c444718caffc2669dc0094cde908f42dd73
 
-# the nano4 layout: the data folder is mounted at /work/u26130998 (shell.sh), so every literal path of the programs holds
-ENV LOCASCOPE_OUTPUT_ROOT=/work/u26130998 \
-    HF_HOME=/work/u26130998/model_weights \
-    HF_HUB_OFFLINE=1 \
-    PYTHONPATH=/work/u26130998/LocaScope \
+# No path of the data folder is in the image: shell.sh mounts it (MOUNT) and gives HOME, HF_HOME and PYTHONPATH at run time.
+ENV HF_HUB_OFFLINE=1 \
     PYTHONUNBUFFERED=1 \
     MPLBACKEND=Agg
-WORKDIR /work/u26130998/LocaScope

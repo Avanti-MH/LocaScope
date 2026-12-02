@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads and photo renders
 #SBATCH --mem=1600G                       # 200G per GPU, the H200 cap
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT
+#SBATCH -e ../log/%x         # STDERR
 
 # ---------------- Load modules / activate environment ----------------
 # Called from WinViT.sh (a child `bash`), the locascope env is already active and `conda activate` is not defined in the child:
@@ -57,7 +57,7 @@ for f in "${CK[@]}"; do
   if [ "$DRY_RUN" != "1" ] && [ ! -f "$f" ]; then echo "not a file: $f"; footer 2; exit 2; fi
 done
 JOB="${SLURM_JOB_NAME:-ExpWinViTDiag}"
-OUT="/work/u26130998/result/$JOB"
+OUT="$LOCASCOPE_OUTPUT_ROOT/result/$JOB"
 GPUS="${DIAG_GPUS:-${SLURM_GPUS_ON_NODE:-1}}"
 SHARDS=$(( N < GPUS ? N : GPUS ))
 PROBE_FLAG=""

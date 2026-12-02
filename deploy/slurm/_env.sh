@@ -2,6 +2,26 @@
 # not a job: it sets what has to be true BEFORE python starts.
 #
 # ---------------------------------------------------------------------------
+# The roots: the ONE place a jobscript learns where things are
+# ---------------------------------------------------------------------------
+# A jobscript starts in the checkout (sbatch from the repo root, or `bash deploy/slurm/X.sh` from it) or with LOCASCOPE_ROOT
+# set, and cds there before it sources this file: sbatch runs a COPY of the script, so the root cannot come from the
+# script's own path. The three variables are exported: python reads the same two roots (locascope/paths.py), and what
+# this script starts (srun workers, `bash deploy/slurm/Y.sh`) inherits them.
+#   LOCASCOPE_ROOT          the checkout
+#   LOCASCOPE_OUTPUT_ROOT   result/ log/ model_weights/ repo/ DemoLocaScope/   (default: the directory above the checkout)
+#   LOCASCOPE_DATA_ROOT     datasets/                                          (default: the same)
+# `#SBATCH -o ../log/%x` cannot read a variable: it is the default layout, written relative to the checkout. With
+# LOCASCOPE_OUTPUT_ROOT somewhere else, give sbatch `-o "$LOCASCOPE_OUTPUT_ROOT/log/%x" -e "$LOCASCOPE_OUTPUT_ROOT/log/%x"`.
+export LOCASCOPE_ROOT="${LOCASCOPE_ROOT:-$PWD}"
+if [ ! -f "$LOCASCOPE_ROOT/locascope/paths.py" ]; then
+  echo "_env.sh: $LOCASCOPE_ROOT is not the LocaScope checkout (submit from the repo root, or set LOCASCOPE_ROOT)" >&2
+  exit 2
+fi
+export LOCASCOPE_OUTPUT_ROOT="${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$LOCASCOPE_ROOT")}"
+export LOCASCOPE_DATA_ROOT="${LOCASCOPE_DATA_ROOT:-$(dirname "$LOCASCOPE_ROOT")}"
+
+# ---------------------------------------------------------------------------
 # HF_HOME, and why a Python-side default cannot do this job
 # ---------------------------------------------------------------------------
 # huggingface_hub reads HF_HOME and HF_HUB_CACHE into module-level constants at
@@ -28,7 +48,7 @@
 # It lives in /work rather than $HOME because $HOME is a small quota and the
 # weights are ~7 GB before CONCH. LOCASCOPE_OUTPUT_ROOT is honoured for the same
 # reason _paths.py honours it -- one knob moves everything a run touches.
-export HF_HOME="${HF_HOME:-${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$PWD")}/model_weights}"
+export HF_HOME="${HF_HOME:-$LOCASCOPE_OUTPUT_ROOT/model_weights}"
 
 # Offline runs are NOT set here. A missing weight file would then fail with a
 # connection error rather than downloading, and the first run of a new encoder
@@ -62,18 +82,18 @@ export HF_HOME="${HF_HOME:-${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$PWD")}/model_wei
 # outside the checkout where an `rm -rf` of the tree or a `git clean` cannot
 # take it and nothing can be staged by accident. Same knob, same reason, as
 # HF_HOME above.
-export WANDB_DIR="${WANDB_DIR:-${LOCASCOPE_OUTPUT_ROOT:-$(dirname "$PWD")}}"
+export WANDB_DIR="${WANDB_DIR:-$LOCASCOPE_OUTPUT_ROOT}"
 
 # The repo root on PYTHONPATH. Every module imports by its full name (`locascope.core.cache.Cache`).
 # Entry points start as `python -m locascope.cli.x`, which already puts the working directory (the repo
 # root: jobs are submitted from the checkout) on sys.path; the tests are still started by path
 # (`python tests/test_x.py`), which puts only the test's own directory there, so the repo root stays here.
-export PYTHONPATH="${PWD}${PYTHONPATH:+:${PYTHONPATH}}"
+export PYTHONPATH="${LOCASCOPE_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 
 # torch.compile (the tile encoders, `compile` on Uni2EncoderConfig / CoaeEncoderConfig) keeps its Inductor and Triton kernels here, not in /tmp:
 # a second job reads them back instead of compiling again.
-export TORCHINDUCTOR_CACHE_DIR=/work/u26130998/result/cache/torch_compile/inductor
-export TRITON_CACHE_DIR=/work/u26130998/result/cache/torch_compile/triton
+export TORCHINDUCTOR_CACHE_DIR=$LOCASCOPE_OUTPUT_ROOT/result/cache/torch_compile/inductor
+export TRITON_CACHE_DIR=$LOCASCOPE_OUTPUT_ROOT/result/cache/torch_compile/triton
 mkdir -p "$TORCHINDUCTOR_CACHE_DIR" "$TRITON_CACHE_DIR"
 
 

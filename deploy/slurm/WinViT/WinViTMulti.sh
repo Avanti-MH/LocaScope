@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap
 #SBATCH --mem=600G                        # a node, as WinViT.sh (measured host peak 361 GB on 8 GPUs)
 #SBATCH --ntasks-per-node=1               # Tasks per node: one worker a node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT: the main log; at the end every variant's log is appended to it and removed
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT: the main log; at the end every variant's log is appended to it and removed
+#SBATCH -e ../log/%x         # STDERR
 
 # =============================================================================
 #  SEVERAL WinViT VARIANTS IN ONE JOB, ONE WORK QUEUE. A unit is a variant = an encoder (a CoAE `Uni2CoAE+<arm>`). One worker a node (`srun`, one task a node), each takes
@@ -39,22 +39,22 @@ if [ "${1:-}" != "worker" ]; then
 
   # ---------------- Activate environment ----------------
   conda activate locascope
-  cd /work/u26130998/LocaScope || exit 2
+  cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
   source deploy/slurm/_env.sh    # HF_HOME, PYTHONPATH; PRETEST (once, in the batch part; the workers get it emptied)
 fi
-cd /work/u26130998/LocaScope || exit 2
-export TORCH_HOME=/work/u26130998/model_weights/torch     # the learned matchers' weights (the compute nodes have no internet)
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
+export TORCH_HOME=$LOCASCOPE_OUTPUT_ROOT/model_weights/torch     # the learned matchers' weights (the compute nodes have no internet)
 source deploy/slurm/WinViT/WinViT.sh      # winvit_defaults, winvit_init_default, winvit_train_screen (functions only)
 
-SELF=/work/u26130998/LocaScope/deploy/slurm/WinViT/WinViTMulti.sh
+SELF=$LOCASCOPE_ROOT/deploy/slurm/WinViT/WinViTMulti.sh
 JOB="${SLURM_JOB_NAME:-ExpWinViTMulti}"
-LOGDIR=/work/u26130998/log
+LOGDIR=$LOCASCOPE_OUTPUT_ROOT/log
 QDIR="$LOGDIR/${JOB}_queue"
 VARIANTS="${VARIANTS:-Uni2CoAE+RPV2 Uni2CoAE+RP2 Uni2CoAE+RV2 Uni2CoAE+xV2.weightV1}"
 POOLING="${POOLING:-cls}"
 CLEAN_CACHE="${CLEAN_CACHE:-1}"
 RESULT_CODE="RankInfoNCE+SubJitter"                  # the run's mechanism code (rank loss, slidewin_top + random_level negatives, subtile placement): the folder name's second half
-CACHE_DIR=/work/u26130998/result/cache/WinEmbed
+CACHE_DIR=$LOCASCOPE_OUTPUT_ROOT/result/cache/WinEmbed
 read -ra VARIANT_LIST <<< "$VARIANTS"
 
 # winvit_clean_cache <encoder>: delete ONLY this encoder's training feature cache files (the encoder's '+' is '_' in the file names), print the count and size.

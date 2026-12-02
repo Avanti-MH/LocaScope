@@ -603,7 +603,7 @@ FoV 從 `supply_for` 取（與 pipeline bench 同一批照片）。job 名是 `S
 
 能不改就不改；必要的改動如下，**每一項動手前需要明確批准**。
 
-> 下表是環境改動的清單。`locascope_environment.yml` 在 repo 外（`/work/u26130998/`），
+> 下表是環境改動的清單。`locascope_environment.yml` 在 repo 外（repo 的上一層），
 > repo 內的 `environment.yml` 已含 `faiss-cpu==1.13.0`。「狀態」欄沒有逐項重核。
 
 | 檔案 | 改動 | 原因 | 狀態 |

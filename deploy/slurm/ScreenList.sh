@@ -9,8 +9,8 @@
 #SBATCH --mem=32G
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn062,25a-hgpn069,25a-hgpn083,25a-hgpn149,25a-hgpn167,25a-hgpn008,25a-hgpn009,25a-hgpn039
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 
 # =============================================================================
 #  THE SCREENING LISTS (result/RealTestLists/README.md): rebuilt from the RealTest cache.
@@ -30,17 +30,17 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1
 
-OUT=${OUT:-/work/u26130998/result/ScreenList}
-REF=${REF:-/work/u26130998/result/RealTestLists}
+OUT=${OUT:-$LOCASCOPE_OUTPUT_ROOT/result/ScreenList}
+REF=${REF:-$LOCASCOPE_OUTPUT_ROOT/result/RealTestLists}
 export OUT
 if [ "$OUT" = "$REF" ]; then echo "OUT is REF: the lists in use would be overwritten"; echo "FAILED (exit 2)"; exit 2; fi
 mkdir -p "$OUT" || exit 2
-cd /work/u26130998/DemoLocaScope || exit 2
-export PYTHONPATH="/work/u26130998/LocaScope:/work/u26130998/DemoLocaScope${PYTHONPATH:+:$PYTHONPATH}"
+cd "$LOCASCOPE_OUTPUT_ROOT/DemoLocaScope" || exit 2
+export PYTHONPATH="$LOCASCOPE_ROOT:$LOCASCOPE_OUTPUT_ROOT/DemoLocaScope${PYTHONPATH:+:$PYTHONPATH}"
 
 # ---- 1. region class and number of arms that found it, per photo ----------------------------------------------------
 python -u - <<'PY'

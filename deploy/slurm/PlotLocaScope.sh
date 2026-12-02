@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=64G
 #SBATCH --ntasks-per-node=1              # Tasks per node
-#SBATCH -o /work/u26130998/log/%x          # STDOUT
-#SBATCH -e /work/u26130998/log/%x          # STDERR
+#SBATCH -o ../log/%x          # STDOUT
+#SBATCH -e ../log/%x          # STDERR
 
 ml purge
 ml load miniconda3/26.1.1
@@ -60,7 +60,7 @@ source deploy/slurm/_env.sh
 #
 #   anything else
 #     EXTRA    flags passed to plot_locascope.py as they are, e.g. the output
-#              directory:  EXTRA="--out /work/u26130998/result/PlotReal"
+#              directory:  EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/PlotReal"
 
 # which cache
 REAL="${REAL:-}"

@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=36                         # DataLoader workers + main; 12 per GPU is the cap
 #SBATCH --ntasks-per-node=1                        # Tasks per node
 #SBATCH --mem=600G                                 # host RAM, 200G per GPU, the H200 cap
-#SBATCH -o /work/u26130998/log/%x      # STDOUT
-#SBATCH -e /work/u26130998/log/%x      # STDERR
+#SBATCH -o ../log/%x      # STDOUT
+#SBATCH -e ../log/%x      # STDERR
 
 ml purge
 ml load miniconda3/26.1.1
@@ -338,7 +338,7 @@ elif [ "$PARALLEL" = "1" ]; then
     pids=(); i=0
     QPIECES=""
     for e in $QUEUES; do
-        LOGQ="/work/u26130998/log/${SLURM_JOB_NAME:-ClassifyingRoutingHead}.$e"
+        LOGQ="$LOCASCOPE_OUTPUT_ROOT/log/${SLURM_JOB_NAME:-ClassifyingRoutingHead}.$e"
         QPIECES+=" $LOGQ"
         mkdir -p "$OUT/$e"
         CUDA_VISIBLE_DEVICES=$i run_queue "$e" "$OUT/$e" \

@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=8                 # read_grid uses the CpuBudget's workers
 #SBATCH --mem=96G                         # a region read whole at level 1
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/DiagReadExp/%x   # STDOUT, named by --job-name
-#SBATCH -e /work/u26130998/log/DiagReadExp/%x   # STDERR
+#SBATCH -o ../log/DiagReadExp/%x   # STDOUT, named by --job-name
+#SBATCH -e ../log/DiagReadExp/%x   # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -59,7 +59,7 @@ PHASE_LEVELS="${PHASE_LEVELS:-1 2 3}"
 MASK_CACHE_JOB="${MASK_CACHE_JOB:-Masks}"
 
 JOB="${SLURM_JOB_NAME:-DiagReadExp}"
-RES_DIR=/work/u26130998/result/DiagReadExp/$JOB
+RES_DIR=$LOCASCOPE_OUTPUT_ROOT/result/DiagReadExp/$JOB
 mkdir -p "$RES_DIR"
 
 ARGS=(--slides $SLIDES --flows $FLOWS --n "$N" --grid-levels $GRID_LEVELS

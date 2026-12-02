@@ -37,11 +37,12 @@ from locascope.core.slides.AccessDatasets import locate
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.tiles.TissueMask import SlideMask
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker, TissueMaskConfig
+from locascope.paths import DEMO_DIR, RESULT_DIR
 from locascope.training.WinEmbed.RealPhotos import CENTRE_TOL_PX, DATASET, LISTS, RealPhoto, list_path
 
 PHOTO_SUFFIXES: Tuple[str, ...] = ('.bmp', '.png', '.jpg', '.jpeg', '.tif', '.tiff')
-NCC_DIR: str = '/work/u26130998/DemoLocaScope/cache/realtest/RealTest'
-REALTEST_ROOT: str = '/work/u26130998/result/cache/RealTest'
+NCC_DIR: str = os.path.join(DEMO_DIR, 'cache', 'realtest', 'RealTest')
+REALTEST_ROOT: str = os.path.join(RESULT_DIR, 'cache', 'RealTest')
 MASK_JOB: str = 'Masks'                         # the cache job whose HEST masks are read (never written)
 REGION_SEG: str = 'hest-caadecfe1e1afe67'       # the segmentation and the region prep of RealTest's stage 2: its `seg=` and `region=` directories
 REGION_ID: str = '4f53cda18c2baa0c'

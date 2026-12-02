@@ -1,11 +1,11 @@
 #!/bin/bash
 # ExpAndVisualization: the evaluation set, the one scorer, the card, the tests (core/; spec_evalset, milestone 1).
-#   MODE=dataset SET=tile256 RUN=fresh|resume sbatch -J ExpEvalSetDataset run.sh      -> results/evalset/<SET>/   (SET: a key of core.evalsets.sets.EVALSETS)
-#   MODE=analysis ANALYSIS=<module of domaingap_analysis> STEP=score|report NAMES=a,b|all PART=k/n(score only) RUN=resume sbatch -J ExpEvalSetCard run.sh
+#   MODE=dataset SET=tile256 RUN=fresh|resume sbatch -J ExpEvalSetDataset ExpAndVisualization/run.sh      -> results/evalset/<SET>/   (SET: a key of core.evalsets.sets.EVALSETS)
+#   MODE=analysis ANALYSIS=<module of domaingap_analysis> STEP=score|report NAMES=a,b|all PART=k/n(score only) RUN=resume sbatch -J ExpEvalSetCard ExpAndVisualization/run.sh
 #                                                                                         -> results/scores/<set>/<feature tag>/<cell>.npz (STEP=score; RUN=resume skips the files that are current, a time-out loses one cell)
 #                                                                                         -> results/domaingap_analysis/<EXP>/{per_query.tsv,long.tsv,table.md,*.png,run.json} (STEP=report)
 #   M1Real: MODE=analysis ANALYSIS=M1_real STEP=score|report RUN=resume
-#   MODE=test TESTS=card,outside,datasets,queries,scorer sbatch -J ExpEvalSetTest run.sh   -> the log ends with ALL PASS or FAILED (exit N)
+#   MODE=test TESTS=card,outside,datasets,queries,scorer sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh rewrites a score file with ONLY this job's sources: every source another experiment wrote into it is lost. Use RUN=resume (it merges per source); never run two jobs that write the same feature's files at once.
 #   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the analysis files A-F.
@@ -19,8 +19,8 @@
 #SBATCH --mem=150G
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn062,25a-hgpn069,25a-hgpn083,25a-hgpn149,25a-hgpn167,25a-hgpn008,25a-hgpn009,25a-hgpn039,25a-hgpn165,25a-hgpn057,25a-hgpn147,25a-hgpn150
-#SBATCH -o /work/u26130998/log/%x
-#SBATCH -e /work/u26130998/log/%x
+#SBATCH -o ../log/%x
+#SBATCH -e ../log/%x
 MODE="${MODE:?MODE=dataset|analysis|test}"
 RUN="${RUN:-resume}"
 case "$RUN" in
@@ -31,7 +31,7 @@ ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
 export PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4
 echo "======== MODE $MODE   RUN $RUN   SET ${SET:-} ANALYSIS ${ANALYSIS:-} STEP ${STEP:-} TESTS ${TESTS:-} ========"

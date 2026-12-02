@@ -8,8 +8,8 @@
 #SBATCH --cpus-per-task=96               # 12 per GPU (the H200 cap per GPU), split by hand below
 #SBATCH --mem=400G                       # measured peak 133 GB (859107)
 #SBATCH --ntasks-per-node=1              # Tasks per node
-#SBATCH -o /work/u26130998/log/%x        # STDOUT: the main log; at the end every task log is appended to it and removed
-#SBATCH -e /work/u26130998/log/%x        # STDERR
+#SBATCH -o ../log/%x        # STDOUT: the main log; at the end every task log is appended to it and removed
+#SBATCH -e ../log/%x        # STDERR
 
 # SEVERAL ARMS ON REALTEST IN ONE JOB. RealTest.sh is an 8-task array and every task counts against the 8gpus QOS, so 4 arms
 # there are 32 slots. Here one job holds the node and runs, for each arm in turn, the same 8 tasks RealTest.sh runs
@@ -19,7 +19,7 @@
 # ARMS: newline- or ';'-separated `<label>|<STAGE2>[|<STAGE3>]`; STAGE3 defaults to the job's STAGE3. Every other knob
 # (PHOTO_LIST STAGE1 STAGE3 SEG LIMIT SLIDES STAGE2_K STAGE2_BATCH STAGE3_TOPK EXTRA PRETEST) is as in RealTest.sh and shared by
 # all arms. The job name is RealTestMulti (ExpRealTestMulti for a photo list, which needs an Exp* name); the cache is RealTest.sh's, the job name without "Multi" (result/cache/RealTest/ or ExpRealTest/), so both scripts share their results.
-# Logs: /work/u26130998/log/<job>_<label>_g<task>; the job's own log has the settings, the timestamps and the exit codes.
+# Logs: $LOCASCOPE_OUTPUT_ROOT/log/<job>_<label>_g<task>; the job's own log has the settings, the timestamps and the exit codes.
 #
 # CPUs: the code reads its budget from the process's CPU affinity (locascope/host/cpu.py cpus_available -> sched_getaffinity),
 # so each task is pinned to its own 12 of the job's 96 cpus (task t: cpus 12t..12t+11 of the allowed list) and gets
@@ -37,7 +37,7 @@ ml load cuda/12.6
 
 # ---------------- Activate environment ----------------
 conda activate locascope
-cd /work/u26130998/LocaScope || exit 2
+cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh    # HF_HOME, PRETEST (once, for the job)
 source deploy/slurm/_realtest.sh
 

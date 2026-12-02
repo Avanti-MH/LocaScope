@@ -104,11 +104,11 @@ realtest_pin() {
 # GPU t mod N, a GPU's tasks one after the other (8 GPUs: one task each, side by side; 4 GPUs: two each). Each GPU's worker is pinned to its own share of the job's cpus,
 # 12 or fewer (allowed / N); the code reads its budget from the affinity: locascope/host/cpu.py cpus_available. The knobs
 # (PHOTO_LIST STAGE1 SEG LIMIT SLIDES STAGE2_K STAGE2_BATCH STAGE3_TOPK EXTRA) are read from the environment; the children run as SLURM_JOB_NAME=<cache_job>
-# (the cache is result/cache/<cache_job>/). Task logs: /work/u26130998/log/<this job>_<label>_g<t>, appended to the job's own log at the end and removed.
+# (the cache is result/cache/<cache_job>/). Task logs: $LOCASCOPE_OUTPUT_ROOT/log/<this job>_<label>_g<t>, appended to the job's own log at the end and removed.
 # Returns 0, or 1 if a task failed.
 realtest_arm() {
   local label="$1" s2="$2" s3="$3" cache_job="$4"
-  local logdir=/work/u26130998/log ntask=8
+  local logdir=$LOCASCOPE_OUTPUT_ROOT/log ntask=8
   local jobname="${SLURM_JOB_NAME:-RealTestMulti}"
   local ngpu="${SLURM_GPUS_ON_NODE:-$ntask}"
   [ "$ngpu" -gt "$ntask" ] && ngpu=$ntask

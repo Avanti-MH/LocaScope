@@ -9,8 +9,8 @@
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads and photo renders
 #SBATCH --mem=1600G                       # 200G per GPU, the H200 cap
 #SBATCH --ntasks-per-node=1               # Tasks per node
-#SBATCH -o /work/u26130998/log/%x         # STDOUT
-#SBATCH -e /work/u26130998/log/%x         # STDERR
+#SBATCH -o ../log/%x         # STDOUT
+#SBATCH -e ../log/%x         # STDERR
 
 # ---------------- Load modules ----------------
 ml purge
@@ -74,7 +74,7 @@ if [ "$SMOKE" = "1" ]; then
       Smoke*) ;;
       *) echo "SMOKE=1 needs a job name that starts with Smoke: sbatch -J SmokeWinEmbed ..."; exit 2 ;;
     esac
-    EXTRA="--out /work/u26130998/result/$SLURM_JOB_NAME $EXTRA"
+    EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME $EXTRA"
   fi
   EXTRA="--max-visits 3 --fov-per-visit 8 --val-fov-per-visit 4 --steps-per-visit 4 $EXTRA"
 fi
@@ -82,7 +82,7 @@ fi
 # An experiment (job name Exp*) keeps its weights with its log, under result/<job name>/, as a smoke run does: they never
 # sit in result/WinEmbed/weights/, where an arm reads the real ones. There is no `make clean-exp`: rm -rf the directory.
 case "${SLURM_JOB_NAME:-}" in
-  Exp*) [ "$DRY_RUN" != "1" ] && EXTRA="--out /work/u26130998/result/$SLURM_JOB_NAME $EXTRA" ;;
+  Exp*) [ "$DRY_RUN" != "1" ] && EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME $EXTRA" ;;
 esac
 [ "$DRY_RUN" = "1" ] && EXTRA="--dry-run $EXTRA"
 
@@ -122,7 +122,7 @@ status=$?
 
 # With several processes each wrote its own log, <log>.r<rank>; this file has the settings, the epochs and the validation. merge_pieces (_logs.sh) appends the
 # pieces to it, by rank, and deletes them: one log.
-LOG="/work/u26130998/log/${SLURM_JOB_NAME:-WinEmbed}"
+LOG="$LOCASCOPE_OUTPUT_ROOT/log/${SLURM_JOB_NAME:-WinEmbed}"
 if [ "$GPUS" -gt 1 ] || [ "$NODES" -gt 1 ]; then
   merge_pieces "$LOG" "$LOG.r[0-9]*"
 fi

@@ -866,7 +866,7 @@ def t_recipes_equal_the_configs_they_replace():
     # HEST with the fine-tuned weights (training/HestFt v2); only model.weights differs from hest
     hest: TissueMaskConfig = old_masks['hest']
     old_masks['hest_ft'] = dataclasses.replace(hest, seg=dataclasses.replace(hest.seg, model=dataclasses.replace(
-        hest.seg.model, weights='/work/u26130998/model_weights/hest_tissue_seg/hestft-v2-dcf7c6d2.pt')))
+        hest.seg.model, weights=os.path.join(_paths.MODEL_WEIGHTS_DIR, 'hest_tissue_seg', 'hestft-v2-dcf7c6d2.pt'))))
     assert set(MASK_RECIPES) == set(old_masks)
     for k, old in old_masks.items():
         same(f'mask {k}', MASK_RECIPES[k], old)
@@ -1191,19 +1191,19 @@ def t_registry_refuses_a_second_claim():
 
 
 #: head -> {'<config>=<VERSION>,...' (`versions_of(cfg.finder)`) -> short_id of the finder's pins and weights}: A.15 4.8, as check_fingerprint.
-#: Filled from the printouts of jobs 871860 and 881137. A head with no entry does not fail the test, it is only listed as `NOT PINNED, fingerprint <hex>`.
+#: Filled from the printouts of jobs 871860 and 881137. Since the weights are named below the output root (`Requirements.portable_parts`) the values are those of the same pins and digests under the new names (2026-12-02); no VERSION moved. A head with no entry does not fail the test, it is only listed as `NOT PINNED, fingerprint <hex>`.
 _LEARNED_PINS: Dict[str, Dict[str, str]] = {
-    'loftr': {'LoftrConfig=1': 'a0e51deda1cfeb59'},
-    'aliked': {'AlikedExtractorConfig=1,LightGlueMatcherConfig=1': '6c97d45d66b97f66'},
-    'superpoint': {'LightGlueMatcherConfig=1,SuperPointExtractorConfig=1': '77aaf41366e7b174'},
-    'disk': {'DiskExtractorConfig=1,LightGlueMatcherConfig=1': '9ee399a02c5943db'},
-    'keynet-affnet-hardnet': {'AdalamMatcherConfig=1,KeynetAffnetHardnetExtractorConfig=1': 'a1e7ece43f81263d'},
-    'lgsift': {'LgSiftExtractorConfig=1,LightGlueMatcherConfig=1': 'eaa35441dfc0a5a0'},
-    'dedode-b': {'DedodeExtractorConfig=1,DualSoftmaxMatcherConfig=1': '9792a63d9ef29643'},
-    'dedode-g': {'DedodeExtractorConfig=1,DualSoftmaxMatcherConfig=1': '716230047a9c3bd7'},
-    'loftr-builtin': {'LoftrConfig=1': 'a0e51deda1cfeb59'},
-    'roma': {'RomaConfig=1': 'fc2b308c757a89bd'},
-    'roma-builtin': {'RomaConfig=1': 'fc2b308c757a89bd'},
+    'loftr': {'LoftrConfig=1': '4e6abf713eb6f9fc'},
+    'aliked': {'AlikedExtractorConfig=1,LightGlueMatcherConfig=1': 'fd75112ccee17311'},
+    'superpoint': {'LightGlueMatcherConfig=1,SuperPointExtractorConfig=1': 'ccabc43bb4bb20ed'},
+    'disk': {'DiskExtractorConfig=1,LightGlueMatcherConfig=1': '681cb671103e4ad6'},
+    'keynet-affnet-hardnet': {'AdalamMatcherConfig=1,KeynetAffnetHardnetExtractorConfig=1': '1f2c8e397b191467'},
+    'lgsift': {'LgSiftExtractorConfig=1,LightGlueMatcherConfig=1': 'b114884bfd0ca219'},
+    'dedode-b': {'DedodeExtractorConfig=1,DualSoftmaxMatcherConfig=1': 'fc8c27cf1c2e3a84'},
+    'dedode-g': {'DedodeExtractorConfig=1,DualSoftmaxMatcherConfig=1': '7429e3ababf1ed39'},
+    'loftr-builtin': {'LoftrConfig=1': '4e6abf713eb6f9fc'},
+    'roma': {'RomaConfig=1': '3408a42d4df3dbd0'},
+    'roma-builtin': {'RomaConfig=1': '3408a42d4df3dbd0'},
 }
 
 #: Stage.id pins of the arms the old results are migrated to (`sift:ransac-ratio` ... ), from the printout of job 871860. An arm with no
@@ -1449,7 +1449,7 @@ def t_stage3_learned_pins_follow_the_version() -> str:
             continue
         assert versions, f'{head}: it depends on {sorted({**req.pins, **req.weights})} but no config VERSION is set'
         assert all(req.weights.values()), f'{head}: a weight has no sha256 in its provider'
-        got = CI.short_id([f'{k}={v}' for k, v in sorted({**req.pins, **req.weights}.items())])
+        got = CI.short_id(req.portable_parts())
         want = _LEARNED_PINS.get(head, {}).get(key)
         if want is None:
             out.append(f'{head} {key}: NOT PINNED, fingerprint {got}')

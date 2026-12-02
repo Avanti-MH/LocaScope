@@ -2,6 +2,7 @@
 """Unit test for the TileEncoder template.
 
     python tests/TestAiNNModel/test_tile_encoder.py
+    python tests/TestAiNNModel/test_tile_encoder.py --no-weights   # fakes only: no download
 
 No GPU. About a second, and one 5 MB download the first time -- vit_tiny, for
 the last section only; everything else runs on fakes. Three fake models stand
@@ -1085,7 +1086,10 @@ def t_layer_tokens_stand_in_for_a_tensor():
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    argparse.ArgumentParser().parse_args()
+    ap: argparse.ArgumentParser = argparse.ArgumentParser()
+    ap.add_argument('--no-weights', action='store_true',
+                    help='skip the last section (it builds vit_tiny: a 5 MB download the first time); the rest runs on fakes')
+    args: argparse.Namespace = ap.parse_args()
 
     print('features()')
     check('works where the reduction is arithmetic', t_features_for_vector_and_spatial)
@@ -1160,9 +1164,12 @@ def main() -> int:
           t_spec_refuses_a_crop_that_does_not_divide)
     check('follows a variant',                t_spec_follows_a_variant)
 
-    print('config fields are honoured  (builds vit_tiny, 5 MB)')
-    check('identity moves only where it should', t_identity_moves_only_where_it_should)
-    check('weights= is actually loaded',      t_weights_field_is_actually_loaded)
+    if args.no_weights:
+        print('config fields are honoured  (skipped: --no-weights)')
+    else:
+        print('config fields are honoured  (builds vit_tiny, 5 MB)')
+        check('identity moves only where it should', t_identity_moves_only_where_it_should)
+        check('weights= is actually loaded',      t_weights_field_is_actually_loaded)
 
     bad = [n for n, e in _RESULTS if e is not None]
     print(f'\n{len(_RESULTS) - len(bad)}/{len(_RESULTS)} passed')
