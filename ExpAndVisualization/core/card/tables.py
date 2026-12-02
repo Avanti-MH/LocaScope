@@ -35,7 +35,7 @@ class TableSpec:
     echo: Tuple[str, ...] = ()         # gap_plane: features read and drawn faint, the reference points of the figure
     against: Tuple[str, ...] = ()      # gap_plane: the features each feature is paired with (the differences of x, y and z_loss), among `features` and `echo`
     y_source: str = 'photo:H'          # gap_plane: the source whose `consumed` is y; its geometry names the twin group of x
-    sim_y: Tuple[str, ...] = ('sim-ad-chroma4:invH-H', 'sim-ad-chroma4:invH')      # gap_plane: the simulation's y: the first of these sources the feature's file has
+    sim_y: Tuple[str, ...] = ('sim-ad-chroma4:invH-H',)      # gap_plane: the simulation's y: the first of these sources the feature's file has; must be in the geometry of y_source's twin group (photo:H -> invH-H)
     sim_more: Tuple[str, ...] = ()     # gap_plane: further simulated sources drawn when the file has them
 
 
@@ -136,8 +136,8 @@ def population_side(arr: Dict[str, np.ndarray], w: np.ndarray, boot: Boot, ok: n
 
 def population_gap(arr: Dict[str, np.ndarray], ident: Dict[str, np.ndarray], w: np.ndarray, boot: Boot, ok: np.ndarray) -> Tuple[Dict[str, float], Dict[str, np.ndarray]]:
     """The population `consumed`, `spread` and z of a source `arr` and its `z_loss` = 1 - z(arr) / z(ident) on the queries `ok` (all terms of both finite there), `ident` being the same
-    queries' source without the domain gap (`wsi:raw`): the point values and the values of every resample. Unlike `consumed`, `z_loss` does not rise when the source's vectors all move
-    away from the negatives (mu falls, L and H grow together; a rank does not change)."""
+    queries' source without the domain gap (`wsi:raw`), and `z_ident` = z of `ident`: the point values and the values of every resample. Unlike `consumed`, `z_loss` does not rise when the
+    source's vectors all move away from the negatives (mu falls, L and H grow together; a rank does not change)."""
     p_pts: Dict[str, float]
     p_bts: Dict[str, np.ndarray]
     i_pts: Dict[str, float]
@@ -145,8 +145,8 @@ def population_gap(arr: Dict[str, np.ndarray], ident: Dict[str, np.ndarray], w: 
     p_pts, p_bts = population_side(arr, w, boot, ok, None)
     i_pts, i_bts = population_side(ident, w, boot, ok, None)
     with np.errstate(invalid='ignore', divide='ignore'):
-        pts: Dict[str, float] = {'consumed': p_pts['consumed'], 'spread': p_pts['spread'], 'z': p_pts['z'], 'z_loss': 1.0 - p_pts['z'] / i_pts['z']}
-        bts: Dict[str, np.ndarray] = {'consumed': p_bts['consumed'], 'spread': p_bts['spread'], 'z': p_bts['z'], 'z_loss': 1.0 - p_bts['z'] / i_bts['z']}
+        pts: Dict[str, float] = {'consumed': p_pts['consumed'], 'spread': p_pts['spread'], 'z': p_pts['z'], 'z_ident': i_pts['z'], 'z_loss': 1.0 - p_pts['z'] / i_pts['z']}
+        bts: Dict[str, np.ndarray] = {'consumed': p_bts['consumed'], 'spread': p_bts['spread'], 'z': p_bts['z'], 'z_ident': i_bts['z'], 'z_loss': 1.0 - p_bts['z'] / i_bts['z']}
     return pts, bts
 
 

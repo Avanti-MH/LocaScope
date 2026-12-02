@@ -309,26 +309,32 @@ CLAIMS['m'] = (MIRROR_CONTEXT + '\n\n(m) CLAIM. In the phase signal `sig:lp-8+24
                'each, on the main figure photo:H / `turn-known` and the secondary photo:raw / `realistic`): (1) consumed(lp) - consumed(uni2) has the upper end of its interval below 0; (2) the same of '
                'z_loss (else `consumed only`: the common shift went, the positive\'s z did not); (3) consumed(lp) - consumed(`sig:grey`) below 0 and grey\'s own difference to uni2 not below 0 '
                '(else "the choice of phase rests on a-d, not on a smaller gap"). x (`effect`, already known to be lowest for lp but outside the band) is listed, not in the rule; the geometry '
-               'controls are x-axis ticks only (they have no consumed). This is the claim\'s test that can fail: no `sig:` consumed had been seen when the rule was written.')
+               'controls are x-axis ticks only (they have no consumed). This is the claim\'s test that can fail: no `sig:` consumed had been seen when the rule was written.'
+               ' UPDATE (2026-12-03): rule (3) is now judged on z of the photo, not on consumed: z_photo(lp) - z_photo(sig:grey) has the lower end of its interval above 0 and grey\'s own z_photo - z_photo(uni2) has not; '
+               'consumed and spread carry the query domain\'s common shift (it changes no rank) and are not comparable across features, z is. THIS CHANGE WAS MADE AFTER the gap-plane numbers (consumed, z_loss '
+               'of every signal) had been seen: rule (3) is no longer a test fixed before the numbers. Rules (1) and (2) are unchanged. The main `outside` figure of D is replaced by `effect_pair` (effect of '
+               'each signal minus that of uni2, paired); the z plane (x = z of wsi:raw, y = z of the photo) shows the gap and the discriminability of each signal on the axes of C\'s.')
 
 
 def verdict_m(long: pd.DataFrame) -> str:
     """The gap plane's rule for the phase signal (`outside.gap_rule_phase`; spec_fixes 14.4), hard and easy each, on the main figure (photo:H, `turn-known`) and the secondary one
-    (photo:raw, `realistic`): (1) consumed(`sig:lp-8+24`) - consumed(FM) has the upper end of its interval below 0; (2) z_loss(lp) - z_loss(FM) too (else `consumed only`); (3) consumed(lp) -
-    consumed(`sig:grey`) below 0 and grey's own difference to the FM not below 0. x (`effect`) and the geometry controls are listed, not in the rule: a phase signal is sensitive to shifts and
+    (photo:raw, `realistic`): (1) consumed(`sig:lp-8+24`) - consumed(FM) has the upper end of its interval below 0; (2) z_loss(lp) - z_loss(FM) too (else `consumed only`); (3) z_photo(lp) -
+    z_photo(`sig:grey`) has the lower end of its interval above 0 and grey's own z_photo - z_photo(FM) does not have its lower end above 0 (on z of the photo since 2026-12-03, changed
+    after the numbers were seen). x (`effect`) and the geometry controls are listed, not in the rule: a phase signal is sensitive to shifts and
     scales, so its controls sit high on x (a single tile's signal distance is sensitive to turn and scale)."""
-    return gap_verdict(long, gap_rule_phase(LOCAL_PHASE, GREY_CONTROL, FM_FEATURE))
+    return gap_verdict(long, gap_rule_phase(LOCAL_PHASE, GREY_CONTROL, FM_FEATURE)) + ' [rule 3 reads z of the photo since 2026-12-03, changed after the numbers were seen]'
 
 
 def exp_mirror() -> Experiment:
-    """(m) C's `outside` test on the phase signals: the FM row against the ladder of signals, the paired closeness of the local phase and of the grey control to the FM."""
+    """(m) C's `outside` test on the phase signals: the FM row against the ladder of signals, the paired closeness of each signal to the FM."""
     rows: Tuple[str, ...] = (f'{FM_FEATURE}|*', f'sig:*|*{SEARCHED}|*')
-    pairs: Tuple[TableSpec, ...] = tuple(TableSpec('outside_pair', TWIN_RECIPE, rows=(f'{f}|*{SEARCHED}|H', f'{FM_FEATURE}|*|H'), frame='twin') for f in (LOCAL_PHASE, GREY_CONTROL))
+    pairs: Tuple[TableSpec, ...] = tuple(TableSpec('outside_pair', TWIN_RECIPE, rows=(f'{f}|*{SEARCHED}|H', f'{FM_FEATURE}|*|H'), frame='twin') for f in MIRROR_SIGNALS)
     gap: Dict[str, Any] = dict(frame='twin', features=GAP_SIGNALS, echo=(FM_FEATURE,), against=(FM_FEATURE,) + GAP_AGAINST)
     gap_tables: Tuple[TableSpec, ...] = (TableSpec('gap_plane', GAP_MAIN, **gap),
                                          TableSpec('gap_plane', GAP_RAW, y_source='photo:raw', sim_y=('sim-ad-chroma4:invH',), sim_more=('sim-ood-heavy:invH', 'sim-ood-soft:invH'), **gap))
-    figures: Tuple[FigureSpec, ...] = (FigureSpec('outside', TWIN_RECIPE, frame='twin'), FigureSpec('gap_plane', GAP_MAIN, frame='twin', tag='_H'),
-                                       FigureSpec('gap_plane', GAP_RAW, frame='twin', tag='_raw'))
+    figures: Tuple[FigureSpec, ...] = (FigureSpec('effect_pair', TWIN_RECIPE, frame='twin'), FigureSpec('gap_plane', GAP_MAIN, frame='twin', tag='_H'),
+                                       FigureSpec('gap_plane', GAP_RAW, frame='twin', tag='_raw'), FigureSpec('z_plane', GAP_MAIN, frame='twin', tag='_H'),
+                                       FigureSpec('z_plane', GAP_RAW, frame='twin', tag='_raw'))
     return Experiment(MIRROR_NAME, 'Does the real photo come back inside the cloud of the WSI and the simulators in the phase signals (C\'s test)?', 'tile256', (), (), MIRROR_FEATURES, (),
                       (TableSpec('outside', TWIN_RECIPE, rows=rows, frame='twin'), TableSpec('from_wsi', TWIN_RECIPE, rows=rows, frame='twin')) + pairs + gap_tables,
                       figures, twin_groups=(GROUP_H, GROUP_RAW), claim=CLAIMS['m'], verdict=verdict_m)

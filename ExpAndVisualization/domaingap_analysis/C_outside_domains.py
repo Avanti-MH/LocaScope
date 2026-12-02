@@ -35,6 +35,9 @@ self-similarity the gap eats, in the unit of the distance to the other places), 
 each): x = the lower end of the interval of (effect - the null band's centre) of uni2 above 0, and y = the lower end of the interval of (consumed(photo:H) - consumed(wsi:invH-H), paired)
 above 0; both = holds; x only = "outside, but eats no more than the resampling"; y only = "eats a lot, but is not farther out than an unseen simulation". It was written after uni2's
 consumed and every effect had been seen: not a prediction. A feature missing a file is listed in the figure's note, not drawn.
+The z plane (`z_plane_H`, `z_plane_raw`; 2026-12-03) draws the same features on x = z of wsi:raw (no gap: how well the places are told apart) and y = z of the photo; the diagonal =
+the gap costs nothing. It is not in the rule; z is drawn because consumed and spread carry the query domain's common shift and do not compare across features. photo:H / turn-known is a
+ceiling.
 
     python -m ExpAndVisualization.domaingap_analysis.C_outside_domains <score|report> [all] [resume|fresh]
 """
@@ -138,7 +141,8 @@ def experiment() -> Experiment:
         TableSpec('gap_plane', GAP_RAW, frame='twin', features=GAP_FEATURES, against=(FM_FEATURE,), y_source='photo:raw', sim_y=('sim-ad-chroma4:invH',),
                   sim_more=('sim-ood-heavy:invH', 'sim-ood-soft:invH')))
     figures: Tuple[FigureSpec, ...] = (FigureSpec('outside', TWIN_RECIPE, frame='twin'), FigureSpec('gap_plane', GAP_MAIN, frame='twin', tag='_H'),
-                                       FigureSpec('gap_plane', GAP_RAW, frame='twin', tag='_raw'))
+                                       FigureSpec('gap_plane', GAP_RAW, frame='twin', tag='_raw'), FigureSpec('z_plane', GAP_MAIN, frame='twin', tag='_H'),
+                                       FigureSpec('z_plane', GAP_RAW, frame='twin', tag='_raw'))
     return Experiment('C_outside_domains', 'Do the real photos lie outside the domains of the WSI and of the five simulator families?', 'tile256', (), (), FEATURES, (), tables,
                       figures, twin_groups=(GROUP_H, GROUP_RAW), claim=(__doc__ or '').split('    python -m')[0].strip(), verdict=verdict)
 

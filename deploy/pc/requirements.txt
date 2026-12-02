@@ -14,3 +14,4 @@ opencv-python-headless==4.10.0.84
 openslide-python==1.4.2
 python-dotenv==1.2.1
 einops==0.8.2
+loguru==0.8.0

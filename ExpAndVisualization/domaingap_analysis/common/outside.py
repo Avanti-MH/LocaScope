@@ -33,7 +33,7 @@ from ExpAndVisualization.core.card.tables import (TableSpec, aligned, counts_col
                                                   population_side, select_rows, strata, table)
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
 from ExpAndVisualization.core.figures import (DPI, HUES, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec, family_of, feature_label,   # noqa: E402
-                                               figure, flush_headers, mark, mix, ramp, source_colour, source_label, style_axes)
+                                               feature_of, figure, flush_headers, mark, mix, ramp, source_colour, source_label, style_axes)
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORES, score_path, twins_path                              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import interval_of, long_rows                            # noqa: E402
 
@@ -545,6 +545,75 @@ def draw_view(long: pd.DataFrame, spec: FigureSpec, out: Path, view: View) -> Pa
     return path
 
 
+EFFECT_PAIR_FILE: str = 'effect_pair.png'
+
+
+@figure('effect_pair')
+def effect_pair_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
+    """y = effect(representation) - effect(reference) per query (the `outside_pair` table's d_effect with its paired 95 % interval over slides), x = the representations sorted by
+    that value within the panel, hard and easy side by side; the 0 line (below = the photo nearer the simulations' range than in the reference). The geometry controls are not drawn
+    (they are in the `outside` table). Read from long.tsv."""
+    tab: pd.DataFrame = long_rows(out, 'outside_pair', spec.recipe)
+    if not len(tab):
+        raise ValueError(f'effect_pair: no rows of `outside_pair [{spec.recipe}]` in {out / "long.tsv"}')
+    firsts: List[str] = [str(r).partition(' - ')[0] for r in tab['row']]
+    seconds: List[str] = [str(r).rpartition(' - ')[2] for r in tab['row']]
+    refs: List[str] = list(dict.fromkeys(feature_of(s) for s in seconds))
+    if len(refs) != 1:
+        raise ValueError(f'effect_pair: one reference expected, got {refs}')
+    if not all(f.endswith('|H') for f in firsts + seconds):
+        raise ValueError('effect_pair: every pair must be of the H group')
+    tab = tab.assign(feature=[feature_of(f) for f in firsts])
+    labels: Dict[str, str] = dict(spec.labels)
+    fig: plt.Figure
+    axes: np.ndarray
+    fig, axes = plt.subplots(1, len(STRATA_ORDER), figsize=(10.0, 4.6), squeeze=False, sharey=True)
+    fig.subplots_adjust(left=0.08, right=0.98, top=0.88, bottom=0.30, wspace=0.08)
+    vals: List[float] = [0.0] + [v for c in ('d_effect', 'd_effect_lo', 'd_effect_hi') for v in tab[tab['col'].isin(STRATA_ORDER)][c].astype(float) if np.isfinite(v)]
+    pad: float = 0.05 * (max(vals) - min(vals) or 1.0)
+    p: int
+    st: str
+    for p, st in enumerate(STRATA_ORDER):
+        ax: plt.Axes = axes[0][p]
+        style_axes(ax)
+        d: pd.DataFrame = tab[tab['col'] == st].sort_values('d_effect')                 # ascending: the nearest (most negative) first
+        i: int
+        r: pd.Series
+        for i, (_, r) in enumerate(d.iterrows()):
+            y: float = float(r['d_effect'])
+            mark(ax, float(i), y, PHOTO_MARKER, ink_of(str(r['feature'])), yerr=(y - float(r['d_effect_lo']), float(r['d_effect_hi']) - y), capsize=2.0, size=PHOTO_PX * OUTSIDE_SCALE)
+        ax.axhline(0.0, color=REFERENCE, ls='--', lw=1.0, zorder=1)
+        ax.set_xlim(-0.6, len(d) - 0.4)
+        ax.set_ylim(min(vals) - pad, max(vals) + pad)
+        ax.set_xticks(np.arange(len(d)))
+        ax.set_xticklabels([feature_label(f, labels) for f in d['feature']], rotation=60, ha='right', rotation_mode='anchor', fontsize=7)
+        ax.set_title(st, loc='left', fontsize=9)
+        if p == 0:
+            ax.set_ylabel(f'effect - effect of {feature_label(refs[0], labels)} (paired)', fontsize=8)
+    head_colour: str = 'colour = representation'
+    head_ref: str = 'reference'
+    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
+    handles += [Line2D([], [], marker=PHOTO_MARKER, color=ink_of(f), ls='', markersize=MARKER_PX * PX * OUTSIDE_SCALE, markeredgecolor='white', label=feature_label(f, labels))
+                for f in dict.fromkeys(tab['feature'])]
+    handles += [Line2D([], [], ls='', label=head_ref),
+                Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=f'0 = as far outside as {feature_label(refs[0], labels)}; below = nearer the simulations\' range')]
+    leg: Legend = axes[0][-1].legend(handles=handles, fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0, labelspacing=0.8)
+    leg._legend_box.align = 'left'
+    plt.setp(leg.get_texts(), color=INK)
+    flush_headers(leg, [head_colour, head_ref])
+    note: str = ('effect = mean over the 5 left-out families of log a(photo) - log median a(the 8 draws of the left-out family); here its paired difference to the reference per query, '
+                 'mean and 95 % interval over slides; twin group H (the photo aligned by H: a ceiling condition). The geometry controls (wsi:invH-H*r2, *s0.95, *s1.05) are not drawn: '
+                 'they are the cfx_ / ctrl_ columns of the `outside` table. The signals are sensitive to geometry (a single tile\'s signal distance moves with turn and scale), '
+                 'so their controls sit far out: read the table before reading a low value here as invariance.')
+    fig.suptitle(f'Is the photo nearer the simulations\' range than in {feature_label(refs[0], labels)}? paired effect, per representation [{spec.recipe}]', x=0.08, y=0.985, ha='left',
+                 fontsize=9, color=INK)
+    fig.text(0.08, 0.0, textwrap.fill(note, 170), ha='left', va='top', fontsize=6.5, color=INK_SOFT)
+    path: Path = out / EFFECT_PAIR_FILE
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    plt.close(fig)
+    return path
+
+
 # ----------------------------------------------------------------------------------------------------------------------------------
 # the gap plane: x = `effect` (is the photo farther out than an unseen simulation), y = `consumed` (how much of the self-similarity the gap eats)
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -571,6 +640,12 @@ BAND_STEP: float = 0.018                              # each further feature's b
 BAND_PT: float = 3.0                                  # the width of a bar, points
 Z_LOSS_DY: Tuple[int, ...] = (5, 16, -9, -20)         # the vertical offsets (points) the z_loss numbers of a panel take in turn
 MISSING_INK: str = '#c00000'                          # the line that names what is not drawn
+#: the frame of `z_plane` is square and taken from the data (both axes (lo, hi)): lo = min(Z_FRAME_FLOOR, smallest mark - Z_FRAME_PAD_LO * span), hi = largest mark + Z_FRAME_PAD_HI * span
+Z_FRAME_FLOOR: float = -1.0
+Z_FRAME_PAD_LO: float = 0.05
+Z_FRAME_PAD_HI: float = 0.08
+CEILING: Dict[str, str] = {GAP_MAIN: 'CEILING: the turn is known and the photo is aligned by H (oracle geometry); conclusions read the photo:raw / realistic figure'}
+Z_DIAGONAL_LABEL: str = 'y = x: the gap costs nothing'
 
 
 def ink_of(feature: str) -> str:
@@ -579,7 +654,7 @@ def ink_of(feature: str) -> str:
 
 
 def pair_col(stat: str, ref: str, end: str = '') -> str:
-    """The table column of the difference `stat` (`dx`, `dy`, `dz`) of a feature minus the feature `ref` (`end` '' | '_lo' | '_hi')."""
+    """The table column of the difference `stat` (`dx`, `dy`, `dz`, `dzp`, `dzw`) of a feature minus the feature `ref` (`end` '' | '_lo' | '_hi')."""
     return f'{stat}@{ref}{end}'
 
 
@@ -679,7 +754,8 @@ def gap_frame(pq: pd.DataFrame, pt: pd.DataFrame, queries: pd.DataFrame, feature
 def gap_row(feature: str, st: str, g: pd.DataFrame, spec: TableSpec, roles: Roles, sim_src: Sequence[str]) -> Tuple[Dict[str, Any], pd.DataFrame]:
     """The table row of a feature in a stratum and the frame of the queries it is computed on (those that have both x and y; a query missing either is in neither). x: `effect` and its
     interval, the pseudo-photos' band and centre, `d0` = effect - centre, the geometry controls' effect; y: `consumed`, `z_loss`, `spread` with intervals, the simulation's `consumed`,
-    the WSI back-and-forth's (`geo_y`, `roles.wsi[-1]`) and its paired difference to the photo's (`d_geo`)."""
+    the WSI back-and-forth's (`geo_y`, `roles.wsi[-1]`) and its paired difference to the photo's (`d_geo`); `z_photo` / `z_wsi` = population z of the photo and of wsi:raw with
+    intervals."""
     sub: pd.DataFrame = g[g['group'] == st]
     ok_x: np.ndarray = np.isfinite(sub['effect'].to_numpy(dtype=np.float64))
     ok_y: np.ndarray = finite_terms(sub, 'p') & finite_terms(sub, 'i')
@@ -689,7 +765,7 @@ def gap_row(feature: str, st: str, g: pd.DataFrame, spec: TableSpec, roles: Role
     v: pd.DataFrame = sub[valid]
     boot: Boot = Boot(v['slide'].to_numpy())
     w: np.ndarray = np.ones(len(v))
-    row: Dict[str, Any] = {'row': feature, 'col': st, 'y_source': spec.y_source, 'echo': float(feature in spec.echo),
+    row: Dict[str, Any] = {'row': feature, 'col': st, 'sim_wanted': ', '.join(spec.sim_y), 'y_source': spec.y_source, 'echo': float(feature in spec.echo),
                            'missing': GAP_NONE if has_x and has_y else ('' if has_x else 'x') + ('' if has_y else 'y'),
                            'n_x': float(ok_x.sum()), 'n_y': float(ok_y.sum()), **counts_columns(boot, len(v))}
     if has_x:
@@ -714,6 +790,8 @@ def gap_row(feature: str, st: str, g: pd.DataFrame, spec: TableSpec, roles: Role
         k: str
         for k in ('consumed', 'z_loss', 'spread'):
             row.update(resample_columns(k, pts[k], bts[k]))
+        row.update(resample_columns('z_photo', pts['z'], bts['z']))          # z of spec.y_source (the photo) on the row's queries
+        row.update(resample_columns('z_wsi', pts['z_ident'], bts['z_ident']))  # z of wsi:raw, same queries: no gap
         picked: bool = False
         j: int
         for j, src in enumerate(sim_src):
@@ -742,7 +820,8 @@ def gap_row(feature: str, st: str, g: pd.DataFrame, spec: TableSpec, roles: Role
 
 
 def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
-    """The paired differences feature a minus feature `ref` (b) on the queries both have complete (the same resamples of slides): `dx` = effect, `dy` = consumed, `dz` = z_loss."""
+    """The paired differences feature a minus feature `ref` (b) on the queries both have complete (the same resamples of slides): `dx` = effect, `dy` = consumed, `dz` = z_loss,
+    `dzp` = z of the photo, `dzw` = z of wsi:raw."""
     idx: pd.Index = a.index.intersection(b.index)
     fa: pd.DataFrame = a.loc[idx]
     fb: pd.DataFrame = b.loc[idx]
@@ -760,7 +839,7 @@ def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
     b_pts, b_bts = population_gap(terms_of(fb, 'p'), terms_of(fb, 'i'), w, boot, ok)
     stat: str
     key: str
-    for stat, key in (('dy', 'consumed'), ('dz', 'z_loss')):
+    for stat, key in (('dy', 'consumed'), ('dz', 'z_loss'), ('dzp', 'z'), ('dzw', 'z_ident')):
         out.update(resample_columns(pair_col(stat, ref), a_pts[key] - b_pts[key], a_bts[key] - b_bts[key]))
     return out
 
@@ -771,7 +850,10 @@ def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
                           'from the negatives together); spread = H / sd. sim_y = consumed of `sim_source` (x of the simulation is null_mean); geo_y = consumed of `geo_source` '
                           '(the WSI back-and-forth: no gap), d_geo = consumed(photo) - geo_y paired. dx / dy / dz @ <feature> = this feature minus that one on the queries both have '
                           '(effect, consumed, z_loss; one set of resamples of slides). n_x / n_y = queries with x / y, n = queries with both (the row\'s). cfx_<control> = effect of a '
-                          'geometry control (x ticks).'))
+                          'geometry control (x ticks). z_photo / z_wsi = population z = mean(s_pos - mu) / mean(sd) of y_source / of wsi:raw on the row\'s queries '
+                          '(z_loss = 1 - z_photo / z_wsi); dzp / dzw @ <feature> = the paired differences of z_photo / z_wsi. Compare features by z (a common shift of a query\'s scores '
+                          'changes neither its rank nor z); consumed and spread carry the query domain\'s common shift and are not comparable across features (see the note of the parts '
+                          'table). sim_y is read only from sim_wanted (a source in the geometry of the photo\'s twin group); a feature without it has no sim_y.'))
 def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """The gap plane, one row a feature and stratum (hard, easy): x (`effect` of the twin group of `spec.y_source`'s geometry, its interval, the null band, `d0`), y (`consumed`,
     `z_loss`, `spread` of `spec.y_source` under `spec.recipe`), the simulation's y, the WSI back-and-forth's y and the geometry controls' x, and the paired differences to each of
@@ -781,6 +863,11 @@ def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     group: Tuple[str, ...] = next(g for g, photo in PHOTO.items() if photo == spec.y_source)
     roles: Roles = roles_of(group)
     sim_src: List[str] = list(spec.sim_y) + list(spec.sim_more)
+    sim_geometry: Set[str] = {s.partition(':')[2] for s in group if s.startswith('sim-')}     # GROUP_H: {'invH-H'}; GROUP_RAW: {'invH'}
+    wrong: List[str] = [s for s in sim_src if s.partition(':')[2] not in sim_geometry]
+    if wrong:
+        raise ValueError(f'gap_plane [{spec.recipe}, {spec.y_source}]: the simulated sources {wrong} are not in the geometry {sorted(sim_geometry)} of the photo\'s twin group; '
+                         'a circle from another geometry is not comparable to the photo')
     sources: Dict[str, str] = {'p': spec.y_source, 'i': 'wsi:raw', 'c': roles.wsi[-1], **{f's{j}': s for j, s in enumerate(sim_src)}}
     feats: List[str] = list(spec.features) + [e for e in spec.echo if e not in spec.features]
     es: Any = EvalSet.load(EVALSET_ROOT / GAP_EVALSET)
@@ -866,19 +953,20 @@ def gap_rule_outside(fm: str) -> GapRule:
 
 def gap_rule_phase(phase: str, control: str, fm: str) -> GapRule:
     """D (the phase signal `phase` makes the gap smaller), against the FM `fm` and the intensity control `control`: (1) consumed(phase) - consumed(fm) has the upper end of its interval below
-    0; (2) z_loss(phase) - z_loss(fm) too (else `consumed only`: the common shift went, the positive's z did not); (3) consumed(phase) - consumed(control) below 0 and the control's own
-    difference to the FM not below 0. x is not in the rule."""
+    0; (2) z_loss(phase) - z_loss(fm) too (else `consumed only`: the common shift went, the positive's z did not); (3) z_photo(phase) - z_photo(control) has the lower end of its interval
+    above 0, and the control's own z_photo - z_photo(fm) does not have its lower end above 0. x is not in the rule. Rule 3 reads z of the photo since 2026-12-03 (changed after the numbers
+    were seen; it read consumed before)."""
     def word(long: pd.DataFrame, recipe: str, st: str) -> Optional[str]:
         r: Optional[pd.Series] = gap_row_of(long, recipe, phase, st)
         c: Optional[pd.Series] = gap_row_of(long, recipe, control, st)
-        if not (known(r, pair_col('dy', fm, '_hi'), pair_col('dz', fm, '_hi'), pair_col('dy', control, '_hi')) and known(c, pair_col('dy', fm, '_hi'))):
+        if not (known(r, pair_col('dy', fm, '_hi'), pair_col('dz', fm, '_hi'), pair_col('dzp', control, '_lo')) and known(c, pair_col('dzp', fm, '_lo'))):
             return None
         if not float(r[pair_col('dy', fm, '_hi')]) < 0.0:                                      # type: ignore[index]
             return 'consumed is not lower than the FM (rule 1)'
         if not float(r[pair_col('dz', fm, '_hi')]) < 0.0:                                      # type: ignore[index]
             return 'consumed only: z_loss is not lower (rule 2)'
-        if not float(r[pair_col('dy', control, '_hi')]) < 0.0 or float(c[pair_col('dy', fm, '_hi')]) < 0.0:      # type: ignore[index]
-            return 'not the phase\'s credit: the intensity control is as low (rule 3)'
+        if not float(r[pair_col('dzp', control, '_lo')]) > 0.0 or float(c[pair_col('dzp', fm, '_lo')]) > 0.0:      # type: ignore[index]
+            return 'not the phase\'s credit: the photo\'s z is not above the intensity control\'s, or the control\'s is above the FM\'s too (rule 3, on z of the photo)'
         return 'holds'
     return word
 
@@ -912,6 +1000,29 @@ def gap_colour(feature: str, echo: float) -> str:
     return mix(ink_of(feature), 255, ECHO_LIGHTEN) if echo else ink_of(feature)
 
 
+def frame_check(kind: str, spec: FigureSpec, fig: plt.Figure, marks: List[Tuple[str, str, str, str, float]], frame: Tuple[Tuple[float, float], Tuple[float, float]]) -> None:
+    """Prints the span of the marks against the frame; raises (after closing `fig`) when nothing is drawn or a value lies outside the frame."""
+    (x0, x1), (y0, y1) = frame
+    seen_x: List[float] = [m[4] for m in marks if m[2] == 'x']
+    seen_y: List[float] = [m[4] for m in marks if m[2] == 'y']
+    if not seen_x or not seen_y:
+        raise ValueError(f'{kind}{spec.tag} [{spec.recipe}]: no feature has both axes in the table; nothing to draw')
+    print(f'{kind}{spec.tag} [{spec.recipe}]: marks span x {min(seen_x):.3f} .. {max(seen_x):.3f}, y {min(seen_y):.3f} .. {max(seen_y):.3f}; frame x {x0} .. {x1}, y {y0} .. {y1}',
+          flush=True)
+    limits: Dict[str, Tuple[float, float]] = {'x': (x0, x1), 'y': (y0, y1)}
+    outside: List[str] = list(dict.fromkeys(f'{f} [{s}] {what} = {value:.3f} ({axis})' for f, s, axis, what, value in marks if value < limits[axis][0] or value > limits[axis][1]))
+    if outside:
+        plt.close(fig)
+        raise ValueError(f'{kind}{spec.tag} [{spec.recipe}]: values outside the frame x {x0} .. {x1}, y {y0} .. {y1}: {"; ".join(outside)}')
+
+
+def red_lines(fig: plt.Figure, lines: List[str]) -> None:
+    """The lines that name what is not drawn, under the title in MISSING_INK; the top margin moves down for each wrapped line."""
+    text: str = '\n'.join(textwrap.fill(line, 160) for line in lines)
+    fig.subplots_adjust(top=0.87 - 0.025 * text.count('\n'))                     # room under the title for the red line(s)
+    fig.text(0.07, 0.952, text, ha='left', va='top', fontsize=8, color=MISSING_INK)
+
+
 @figure('gap_plane')
 def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """x = `effect`, y = `consumed`, hard and easy in two panels, read from the `gap_plane` table of the report (`spec.recipe`). A feature: a filled triangle at (effect, consumed) with
@@ -934,6 +1045,7 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     marks: List[Tuple[str, str, str, str, float]] = []       # every value drawn: (feature, stratum, axis, what, value)
     drawn: Set[str] = set()                                  # the features with a triangle in some panel
     undrawn: Dict[str, List[str]] = {}                       # feature -> per stratum it is not drawn in, the axes it misses
+    no_circle: Dict[str, List[str]] = {}                     # feature -> the strata it is drawn in without a simulation circle
     sim_names: List[str] = []
     ctrl_shapes: Dict[str, str] = {}
     p: int
@@ -964,6 +1076,8 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             marks += [(feature, st, 'x', n, float(r[n])) for n in ('effect', 'effect_lo', 'effect_hi', 'null_lo', 'null_hi')]
             marks += [(feature, st, 'y', n, float(r[n])) for n in ('consumed', 'consumed_lo', 'consumed_hi')]
             sim_y: Optional[float] = finite_or(r, 'sim_y')
+            if sim_y is None:
+                no_circle.setdefault(feature, []).append(st)
             if sim_y is not None:
                 ax.plot([float(r['null_mean'])], [sim_y], marker='o', ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=colour, markeredgewidth=1.2,
                         zorder=3)
@@ -996,17 +1110,7 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         ax.set_xlabel('effect (how far outside: log distance of the photo to the cloud / that of an unseen simulation)', fontsize=8)
         if p == 0:
             ax.set_ylabel(f'consumed of {y_source} (the gap against the spacing of the places)', fontsize=8)
-    seen_x: List[float] = [m[4] for m in marks if m[2] == 'x']
-    seen_y: List[float] = [m[4] for m in marks if m[2] == 'y']
-    if not seen_x or not seen_y:
-        raise ValueError(f'gap_plane{spec.tag} [{spec.recipe}]: no feature has both axes in the table; nothing to draw')
-    print(f'gap_plane{spec.tag} [{spec.recipe}]: marks span x {min(seen_x):.3f} .. {max(seen_x):.3f}, y {min(seen_y):.3f} .. {max(seen_y):.3f}; frame x {x0} .. {x1}, y {y0} .. {y1}',
-          flush=True)
-    limits: Dict[str, Tuple[float, float]] = {'x': (x0, x1), 'y': (y0, y1)}
-    outside: List[str] = list(dict.fromkeys(f'{f} [{s}] {what} = {value:.3f} ({axis})' for f, s, axis, what, value in marks if value < limits[axis][0] or value > limits[axis][1]))
-    if outside:
-        plt.close(fig)
-        raise ValueError(f'gap_plane{spec.tag} [{spec.recipe}]: values outside the frame x {x0} .. {x1}, y {y0} .. {y1}: {"; ".join(outside)}')
+    frame_check('gap_plane', spec, fig, marks, FRAMES['gap_plane'])
     head_colour: str = 'colour = feature'
     head_shape: str = 'shape = what is drawn'
     handles: List[Union[Line2D, Patch]] = [Line2D([], [], ls='', label=head_colour)]
@@ -1028,20 +1132,113 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     plt.setp(leg.get_texts(), color=INK)
     plt.setp(leg.get_title(), color=INK)
     flush_headers(leg, [head_colour, head_shape])
+    wanted: str = str(tab['sim_wanted'].iloc[0])
+    lines: List[str] = []
     if undrawn:
-        lost: str = textwrap.fill('NOT DRAWN (no data): ' + ', '.join(f'{feature_label(f, labels)} [{"; ".join(why)}]' for f, why in undrawn.items()), 160)
-        fig.subplots_adjust(top=0.87 - 0.025 * lost.count('\n'))                     # room under the title for the red line(s)
-        fig.text(0.07, 0.952, lost, ha='left', va='top', fontsize=8, color=MISSING_INK)
+        lines.append('NOT DRAWN (no data): ' + ', '.join(f'{feature_label(f, labels)} [{"; ".join(why)}]' for f, why in undrawn.items()))
+    if no_circle:
+        lines.append(f'NO SIMULATION CIRCLE (the score file has no {wanted}): ' + ', '.join(f'{feature_label(f, labels)} [{", ".join(sts)}]' for f, sts in no_circle.items()))
+    if lines:
+        red_lines(fig, lines)
     absent_x: List[str] = [f for f in features if any(str(m) in ('x', 'xy') for m in tab[tab['row'] == f]['missing'])]
     absent_y: List[str] = [f for f in features if any(str(m) in ('y', 'xy') for m in tab[tab['row'] == f]['missing'])]
     sims: str = ', '.join(dict.fromkeys(sim_names)) or 'none'
     note: str = (f'x: effect of the twin group of the geometry of {y_source} (leave-one-family-out over the 5 simulator families; the bar at the top = the 2.5-97.5 % of the pseudo-photos, the grey band = all drawn features\' bars together, the hollow circle sits at '
-                 f'its centre, the mean of the left-out families\' sampling). y: consumed = L / H of {y_source} under {spec.recipe} (the circle\'s y: {sims}, one family, not the left-out sampling; where it '
-                 f'is an invH source its geometry differs from the photo\'s). z_loss = 1 - z({y_source}) / z(wsi:raw). Not drawn: missing x (twins) [{", ".join(absent_x) or "none"}]; missing y (pool) '
+                 f'its centre, the mean of the left-out families\' sampling). y: consumed = L / H of {y_source} under {spec.recipe} (the circle\'s y: {sims}, one family, not the left-out sampling, '
+                 f'in the photo\'s geometry; a feature without {wanted} has no circle and is named in red). z_loss = 1 - z({y_source}) / z(wsi:raw). Not drawn: missing x (twins) [{", ".join(absent_x) or "none"}]; missing y (pool) '
                  f'[{", ".join(absent_y) or "none"}].')
     fig.suptitle(f'gap plane: is the photo outside (x), and how much of the self-similarity does the gap eat (y)  [{spec.recipe}, {y_source}]', x=0.07, y=0.985, ha='left', fontsize=9, color=INK)
     fig.text(0.07, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=6.5, color=INK_SOFT)
     path: Path = out / f'gap_plane{spec.tag}.png'
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    plt.close(fig)
+    return path
+
+
+@figure('z_plane')
+def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
+    """x = z of wsi:raw (no gap: how well the places are told apart), y = z of the photo (`y_source` of the gap_plane table under spec.recipe), hard and easy in two panels, one filled
+    triangle a feature with the 95 % intervals over slides in both directions, the diagonal y = x. Read from the `gap_plane` table (long.tsv); a feature without finite z values is named
+    in red, not drawn. The frame is square and taken from the data (both axes the same (lo, hi), `Z_FRAME_*`); the span is printed, and a figure with nothing drawn is an error."""
+    tab: pd.DataFrame = long_rows(out, 'gap_plane', spec.recipe)
+    if not len(tab):
+        raise ValueError(f'z_plane: no rows of `gap_plane [{spec.recipe}]` in {out / "long.tsv"}')
+    labels: Dict[str, str] = dict(spec.labels)
+    features: List[str] = list(dict.fromkeys(tab['row']))
+    y_source: str = str(tab['y_source'].iloc[0])
+    seen: List[float] = [float(r[n]) for _, r in tab[tab['col'].isin(STRATA_ORDER)].iterrows() if finite_or(r, 'z_wsi') is not None and finite_or(r, 'z_photo') is not None
+                         for n in ('z_wsi', 'z_wsi_lo', 'z_wsi_hi', 'z_photo', 'z_photo_lo', 'z_photo_hi') if finite_or(r, n) is not None]
+    low: float = min(seen, default=0.0)                      # nothing to draw: any frame, `frame_check` raises
+    high: float = max(seen, default=0.0)
+    x0: float = min(Z_FRAME_FLOOR, low - Z_FRAME_PAD_LO * (high - low))
+    x1: float = high + Z_FRAME_PAD_HI * (high - low)
+    frame: Tuple[Tuple[float, float], Tuple[float, float]] = ((x0, x1), (x0, x1))        # square, so the diagonal is at 45 degrees
+    fig: plt.Figure
+    axes: np.ndarray
+    fig, axes = plt.subplots(1, len(STRATA_ORDER), figsize=(12.0, 6.0), squeeze=False, sharex=True, sharey=True)
+    fig.subplots_adjust(left=0.07, right=0.98, top=0.90, bottom=0.12, wspace=0.06)
+    marks: List[Tuple[str, str, str, str, float]] = []
+    drawn: Set[str] = set()
+    undrawn: Dict[str, List[str]] = {}
+    p: int
+    st: str
+    for p, st in enumerate(STRATA_ORDER):
+        ax: plt.Axes = axes[0][p]
+        style_axes(ax)
+        ax.plot([x0, x1], [x0, x1], color=REFERENCE, ls='--', lw=1.0, zorder=1)          # the diagonal over the whole (square) frame
+        d: pd.DataFrame = tab[tab['col'] == st].set_index('row')
+        feature: str
+        for feature in features:
+            if feature not in d.index:
+                continue
+            r: pd.Series = d.loc[feature]
+            x: Optional[float] = finite_or(r, 'z_wsi')
+            y: Optional[float] = finite_or(r, 'z_photo')
+            if x is None or y is None:
+                undrawn.setdefault(feature, []).append(f'{st}: no {r["missing"]}')
+                continue
+            colour: str = gap_colour(feature, float(r['echo']))
+            mark(ax, x, y, PHOTO_MARKER, colour, xerr=(x - float(r['z_wsi_lo']), float(r['z_wsi_hi']) - x), yerr=(y - float(r['z_photo_lo']), float(r['z_photo_hi']) - y),
+                 capsize=2.0, size=PHOTO_PX * GAP_SCALE)
+            drawn.add(feature)
+            marks += [(feature, st, 'x', n, float(r[n])) for n in ('z_wsi', 'z_wsi_lo', 'z_wsi_hi')]
+            marks += [(feature, st, 'y', n, float(r[n])) for n in ('z_photo', 'z_photo_lo', 'z_photo_hi')]
+        ax.set_xlim(x0, x1)
+        ax.set_ylim(x0, x1)
+        ax.set_aspect('equal', adjustable='box')
+        ax.set_title(st, loc='left', fontsize=9)
+        ax.set_xlabel('z of wsi:raw (the WSI tile as its own query: no gap; how well the places are told apart)', fontsize=8)
+        if p == 0:
+            ax.set_ylabel(f'z of {y_source} (the same places, with the real photo)', fontsize=8)
+    frame_check('z_plane', spec, fig, marks, frame)
+    head_colour: str = 'colour = feature'
+    head_shape: str = 'shape = what is drawn'
+    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
+    handles += [Line2D([], [], marker=PHOTO_MARKER, color=gap_colour(f, float(tab[tab['row'] == f]['echo'].iloc[0])), ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white',
+                       label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else '') + ('' if f in drawn else ' -- not drawn: no data'))
+                for f in features]
+    handles += [Line2D([], [], ls='', label=head_shape),
+                Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white', label='photo (filled), 95 % interval over slides, both axes'),
+                Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=Z_DIAGONAL_LABEL)]
+    leg: Legend = axes[0][-1].legend(handles=handles, title='', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0,
+                                     labelspacing=1.0)
+    leg._legend_box.align = 'left'
+    plt.setp(leg.get_texts(), color=INK)
+    flush_headers(leg, [head_colour, head_shape])
+    lines: List[str] = []
+    if spec.recipe in CEILING:
+        lines.append(CEILING[spec.recipe])
+    if undrawn:
+        lines.append('NOT DRAWN (no data): ' + ', '.join(f'{feature_label(f, labels)} [{"; ".join(why)}]' for f, why in undrawn.items()))
+    if lines:
+        red_lines(fig, lines)
+    note: str = (f'z = mean(s_pos - mu) / mean(sd) over the queries of a stratum (a ratio of means; the 95 % intervals resample slides). x: z of wsi:raw, y: z of {y_source}, '
+                 f'negatives of {spec.recipe}. On the diagonal the gap costs nothing; the drop below it is what the gap costs, in units of the negatives\' spread; 1 - y / x = z_loss of the '
+                 'gap_plane table. z is comparable across features (a common shift of a query\'s scores changes neither its rank nor z); consumed and spread are not. '
+                 'A feature without both z values is named in red.')
+    fig.suptitle(f'z plane: how well the places are told apart without the gap (x) and with the real photo (y)  [{spec.recipe}, {y_source}]', x=0.07, y=0.985, ha='left', fontsize=9, color=INK)
+    fig.text(0.07, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=6.5, color=INK_SOFT)
+    path: Path = out / f'z_plane{spec.tag}.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     return path
