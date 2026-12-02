@@ -183,6 +183,11 @@ register(FRAME_SOURCES, 'query')(FrameSource(has_sources, query_frame, 'per_quer
 register(FRAME_SOURCES, 'twin')(FrameSource(has_twins, twin_frame, 'per_twin.tsv'))
 
 
+def json_value(o: object) -> str:
+    """What json.dumps cannot serialise in run.json: a function by its name, anything else as str."""
+    return getattr(o, '__qualname__', None) or str(o)
+
+
 def report(exp: Experiment, out_root: Path, labels: Mapping[str, str]) -> int:
     READS.clear()
     es: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
@@ -233,7 +238,7 @@ def report(exp: Experiment, out_root: Path, labels: Mapping[str, str]) -> int:
         print('\n'.join('MIXED IDENTITIES (the report is not valid): ' + m for m in mixed), flush=True)
         return 1
     (out / 'run.json').write_text(json.dumps({'experiment': asdict(exp), 'set_id': es.set_id, 'group_weights': gw,
-                                              'n_group': {g: int((es.queries['group'] == g).sum()) for g in GROUPS}}, indent=1, default=str))
+                                              'n_group': {g: int((es.queries['group'] == g).sum()) for g in GROUPS}}, indent=1, default=json_value))
     return 0
 
 

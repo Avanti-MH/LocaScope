@@ -2,12 +2,12 @@
 # Jobs on the PC, sent like sbatch: one detached container a job, one log and one result folder named after the job.
 # Run from WSL. One GPU: one job at a time. How the container is started is shell.sh's business (this script only manages jobs).
 #   bash deploy/pc/pc_run.sh -J <JobName> -- <command...>   # submit, detached
-#   bash deploy/pc/pc_run.sh -s                             # last 20 jobs and their state
+#   bash deploy/pc/pc_run.sh -s                             # last 20 jobs and their state (a job whose log is gone is not listed)
 #   bash deploy/pc/pc_run.sh -l <JobName> [-f]              # tail -n 40 of its log; -f follows
 #   bash deploy/pc/pc_run.sh -c <JobName>                   # stop it
 # A job gets <DATA>/log/<JobName> (overwritten by the next job of that name), <DATA>/result/<JobName>/ (kept as it is) and a line
 # in <DATA>/log/AJobList (id, name, log, result). Inside, it has JOB_NAME and RESULT_DIR; the last line of its log is ALL PASS or
-# FAILED (exit N).
+# FAILED (exit N). The start time in the log is the host's, with its zone (the container has no time zone).
 # Knobs: DATA, MOUNT, IMAGE as in shell.sh, with the same defaults (the other knobs of shell.sh pass through).
 set -euo pipefail
 
@@ -18,18 +18,19 @@ IMAGE="${IMAGE:-locascope-pc}"
 PREFIX="ls-job-"
 LIST="$DATA/log/AJobList"
 
-# What runs inside the container (its first process): $1 id, $2 name, $3 log, $4 result, $5 branch, $6 commit, $7 image, then the
-# command. The command has its own process group, so a stop reaches all of it and its EXIT traps run before the footer.
+# What runs inside the container (its first process): $1 id, $2 name, $3 log, $4 result, $5 branch, $6 commit, $7 image, $8 the
+# start time as the host says it, then the command. The command has its own process group, so a stop reaches all of it and its
+# EXIT traps run before the footer.
 WRAPPER='
-id=$1 name=$2 log=$3 result=$4 branch=$5 commit=$6 image=$7
-shift 7
+id=$1 name=$2 log=$3 result=$4 branch=$5 commit=$6 image=$7 started=$8
+shift 8
 exec > "$log" 2>&1
 start=$(date +%s)
 echo "job $id $name"
 printf "command"; printf " %q" "$@"; echo
 echo "branch $branch commit $commit"
 echo "image $image"
-echo "start $(date "+%F %T")"
+echo "start $started"
 export JOB_NAME="$name" RESULT_DIR="$result" PYTHONUNBUFFERED=1
 setsid "$@" &
 pid=$!
@@ -51,7 +52,7 @@ exit "$rc"
 usage() {
   cat >&2 <<'USAGE'
 usage: pc_run.sh -J <JobName> -- <command...>   submit, detached
-       pc_run.sh -s                             last 20 jobs and their state
+       pc_run.sh -s                             last 20 jobs and their state (those with a log)
        pc_run.sh -l <JobName> [-f]              tail -n 40 of its log; -f follows
        pc_run.sh -c <JobName>                   stop it
 JobName: [A-Za-z0-9_.-]+
@@ -77,7 +78,7 @@ is_running() {
 submit() {
   local name="$1"
   shift
-  local running id log result branch commit rc
+  local running id log result branch commit started rc
   running="$(running_jobs)"
   if [ -n "$running" ]; then
     echo "a job is running (one GPU, one job at a time): $running" >&2
@@ -93,10 +94,11 @@ submit() {
   # the first line is there before the container is: it says whose log this is, also when the start fails
   echo "job $id $name" > "$log"
   printf '%s\t%s\t%s\t%s\n' "$id" "$name" "$log" "$result" >> "$LIST"
+  started="$(date '+%F %T %z')"
   rc=0
   DATA="$DATA" MOUNT="$MOUNT" IMAGE="$IMAGE" CONTAINER_NAME="$PREFIX$name" DETACH=1 \
     bash "$REPO/deploy/pc/shell.sh" bash -c "$WRAPPER" _ \
-    "$id" "$name" "$MOUNT/log/$name" "$MOUNT/result/$name" "$branch" "$commit" "$IMAGE" "$@" >/dev/null || rc=$?
+    "$id" "$name" "$MOUNT/log/$name" "$MOUNT/result/$name" "$branch" "$commit" "$IMAGE" "$started" "$@" >/dev/null || rc=$?
   if [ "$rc" != 0 ]; then
     echo "FAILED (exit $rc)" >> "$log"
     echo "the job did not start: FAILED (exit $rc)" >&2
@@ -115,11 +117,9 @@ status() {
   local running id name log result first last state
   running="$(running_jobs)"
   while IFS=$'\t' read -r id name log result; do
-    first="" last=""
-    if [ -f "$log" ]; then
-      first="$(head -n 1 "$log")"
-      last="$(tail -n 1 "$log")"
-    fi
+    [ -f "$log" ] || continue       # its log was cleared away: not listed (AJobList stays as it is)
+    first="$(head -n 1 "$log")"
+    last="$(tail -n 1 "$log")"
     if [ "$first" != "job $id $name" ]; then
       state="overwritten"
     elif grep -qxF -- "$PREFIX$name" <<<"$running"; then

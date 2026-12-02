@@ -53,10 +53,15 @@ def select_rows(pq: pd.DataFrame, spec: TableSpec) -> List[str]:
 
 
 def require_rows(pq: pd.DataFrame, ids: Sequence[str], recipe: str) -> None:
-    """Every row id of `ids` must have statistics under `recipe`: a table that names a row there is none of silently empty."""
+    """Every row id of `ids` must have statistics under `recipe`: a table that names a row there is none of silently empty. A row with no scores at all and a row that only this recipe
+    lacks are told apart."""
+    scored: Set[str] = set(pq['row'])
     have: Set[str] = set(pq.loc[pq['recipe'] == recipe, 'row'])
     rid: str
     for rid in ids:
+        if rid not in scored:
+            raise ValueError(f'row {rid!r} has no scores under any recipe: the score files do not have this source / measure, or the feature is not scored; '
+                             'run the score step of the experiment (resume)')
         if rid not in have:
             raise ValueError(f'row {rid!r} has no statistics under recipe {recipe!r}: this source has no wrong-turn scores in realistic; '
                              'list it in turn_sources, or compare it in turn-known')

@@ -801,7 +801,8 @@ def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
             if a is not None and b is not None and r['row'] != ref:
                 r.update(gap_pair(a, b, ref))
     for f in feats:
-        print(f'gap_plane [{spec.recipe}, {spec.y_source}] {f}: files missing for axis {absent[f] or GAP_NONE}', flush=True)
+        in_table: str = ', '.join(f'{r["col"]}={r["missing"]} (n_x {int(r["n_x"])}, n_y {int(r["n_y"])})' for r in rows if r['row'] == f)
+        print(f'gap_plane [{spec.recipe}, {spec.y_source}] {f}: score files missing for axis {absent[f] or GAP_NONE}; rows {in_table}', flush=True)
     return pd.DataFrame(rows)
 
 
