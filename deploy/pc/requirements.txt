@@ -1,0 +1,15 @@
+# The packages of locascope_environment.yml on top of the image's torch 2.7.1 / torchvision (cu128), same pins.
+# Changed: opencv-python -> opencv-python-headless (no libGL in the image); not installed: wandb, ruff (training logs, lint).
+timm==1.0.28
+huggingface-hub==0.20.2
+safetensors==0.7.0
+numpy==1.26.4
+pandas==2.3.3
+scipy==1.13.1
+scikit-learn==1.5.2
+faiss-cpu==1.13.0
+matplotlib==3.9.4
+pillow==10.4.0
+opencv-python-headless==4.10.0.84
+openslide-python==1.4.2
+python-dotenv==1.2.1
