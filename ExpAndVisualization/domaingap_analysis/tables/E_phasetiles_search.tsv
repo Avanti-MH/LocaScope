@@ -1,0 +1,7 @@
+row	col	stage3	s2	s3	s1
+phasetiles localphase (8, 24)	screening list	cascade	phasetiles-raw-localphase-cf65f987a76f50ec	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
+uni2 cls_avg (FM)	slidewin	cascade	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
+uni2 cls_avg (FM)	WinViT vit1024	cascade	winembed-uni2-cls-avg-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
+CoAE xP2 cls	WinViT vit1024	cascade	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
+FullScan (stage 3 sift ncc-stop only)	ds8 region	sift300	fullscan-regions-16384px-ds8-	sift-nn-ratio-magsac-ncc-stop-e603adb	level0
+FullScan (stage 3 sift ncc-stop only)	ds4 tissue box	sift300	fullscan-8192px-ds4-	sift-nn-ratio-magsac-ncc-stop-e603adb	level0
