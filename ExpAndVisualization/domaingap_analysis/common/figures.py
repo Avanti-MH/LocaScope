@@ -18,10 +18,11 @@ from ExpAndVisualization.core.card.stats import derived                         
 from ExpAndVisualization.core.card.tables import TableSpec, population_arrays, population_side, select_rows     # noqa: E402
 from ExpAndVisualization.core.figures import (CLOUD_ALPHA, CLOUD_PX, CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
                                               LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, direct_labels, feature_label, feature_of, figure, legends, mark,
-                                              source_colour, source_label, source_of, style_axes)
+                                              source_colour, source_label, source_of, style_axes, wrapped_suptitle)
 
 
 E30_K: int = 30          # the K of the e_K figures
+ARMS_DODGE: float = 0.12     # arms_by_source: x distance between the features at one source (the sources are 1 apart), so their error bars do not cover one another
 
 
 def population_e30(f: pd.DataFrame, w: np.ndarray, boot: Boot, s_pos: np.ndarray | None = None) -> Tuple[Dict[str, float], Dict[str, np.ndarray]]:
@@ -126,7 +127,7 @@ def e30_curve(f: pd.DataFrame, w: np.ndarray, radii: List[int]) -> Tuple[List[fl
 @figure('shift')
 def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """The population e30 (`stat` e30, with its interval) or the share of the soft positives within the top K (`stat` hit30 / hit100) against their radius, one line a row
-    (shape = model, colour = query domain); with `by_source` one panel a source."""
+    (shape = model, colour = query domain); with `by_source` one panel a source, all on one y range."""
     sub: pd.DataFrame = derived(pq[pq['recipe'] == spec.recipe])
     gw: Dict[str, float] = dict(spec.group_weights)
     radii: List[int] = sorted(int(c[3:]) for c in sub.columns if c.startswith('z_r') and c[3:].isdigit())
@@ -135,7 +136,7 @@ def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     panels: List[str] = list(dict.fromkeys(r.rpartition('|')[2] for r in rids)) if spec.by_source else ['']
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(1, len(panels), figsize=(6 * len(panels), 4), squeeze=False)
+    fig, axes = plt.subplots(1, len(panels), figsize=(6 * len(panels), 4), squeeze=False, sharey=spec.by_source)
     rid: str
     k: int
     for k, rid in enumerate(rids):
@@ -171,7 +172,7 @@ def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         if name:
             axes[0][p].set_title(source_label(name), fontsize=9)
         style_axes(axes[0][p])
-    fig.suptitle(f'{ylabel} when the positive is replaced by one soft positive shifted by x px (the other soft positives are not candidates): model = shape, query domain = colour [{spec.recipe}]', fontsize=10, color=INK)
+    wrapped_suptitle(fig, f'{ylabel} when the positive is replaced by one soft positive shifted by x px (the other soft positives are not candidates): model = shape, query domain = colour [{spec.recipe}]', 10)
     legends(axes[0][-1], list(dict.fromkeys(feature_of(r) for r in rids)), list(dict.fromkeys(source_of(r) for r in rids)), labels, 'e30 = 0 (the top-30 boundary)' if spec.stat == 'e30' else '')
     path: Path = out / f'shift{spec.tag}_{spec.stat}_{spec.recipe}.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
@@ -234,8 +235,8 @@ def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 if ci == 0:
                     ax.set_ylabel(f'R@{k}')
                 style_axes(ax)
-        fig.suptitle(f'R@{k} (the positive at a uniform offset from the nearest candidate window) on each query domain, a cell a model; blue title = marked models [{spec.recipe}, {stratum}]',
-                     fontsize=9, color=INK)
+        wrapped_suptitle(fig, f'R@{k} (the positive at a uniform offset from the nearest candidate window) on each query domain, a cell a model; blue title = marked models [{spec.recipe}, {stratum}]',
+                         9)
         handles: List[Line2D] = [Line2D([], [], marker='o', color=source_colour(s), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=source_label(s)) for s in spec.x_order]
         fig.legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left')
         path = out / f'arms_by_source_{spec.recipe}_{stratum}.png'
@@ -246,8 +247,8 @@ def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 
 @figure('arms_by_source')
 def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = the source (`spec.x_order`, a fixed list, not sorted by value), y = R@30_lattice with its interval, a line a feature, hard and easy in two panels; with `spec.cells` a grid of one
-    cell a model, y = R@K_lattice (K from `stat`; `arms_grid`). The values and intervals are read from the `rank` table the report wrote (`long.tsv`); nothing is computed here."""
+    """x = the source (`spec.x_order`, a fixed list, not sorted by value), y = R@30_lattice with its interval, a line a feature (the features side by side at each source), hard and easy in
+    two panels on one y range; with `spec.cells` a grid of one cell a model, y = R@K_lattice (K from `stat`; `arms_grid`). The values and intervals are read from the `rank` table the report wrote (`long.tsv`); nothing is computed here."""
     rank: pd.DataFrame = long_rows(out, 'rank', spec.recipe)
     if spec.cells:
         return arms_grid(rank, spec, out)
@@ -256,12 +257,13 @@ def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     features: List[str] = list(dict.fromkeys(r.partition('|')[0] for r in rids))
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4), squeeze=False)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4), squeeze=False, sharey=True)
     p: int
     stratum: str
     for p, stratum in enumerate(('hard', 'easy')):
+        n: int
         feature: str
-        for feature in features:
+        for n, feature in enumerate(features):
             ys: List[float] = []
             lo: List[float] = []
             hi: List[float] = []
@@ -273,7 +275,7 @@ def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 ys.append(float(hit['R@30_lattice'].iloc[0]) if len(hit) else float('nan'))
                 lo.append(float(hit['R@30_lattice_lo'].iloc[0]) if len(hit) else float('nan'))
                 hi.append(float(hit['R@30_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
-            x: np.ndarray = np.arange(len(spec.x_order))
+            x: np.ndarray = np.arange(len(spec.x_order)) + (n - (len(features) - 1) / 2.0) * ARMS_DODGE
             y: np.ndarray = np.array(ys)
             axes[0][p].plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
             j: int
@@ -284,7 +286,7 @@ def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         axes[0][p].set_title(stratum, fontsize=9)
         axes[0][p].set_ylabel('R@30')
         style_axes(axes[0][p])
-    fig.suptitle(f'R@30 (the positive at a uniform offset from the nearest lattice window: the search grid) of each model (shape) on each query domain (colour) [{spec.recipe}]', fontsize=10, color=INK)
+    wrapped_suptitle(fig, f'R@30 (the positive at a uniform offset from the nearest lattice window: the search grid) of each model (shape) on each query domain (colour) [{spec.recipe}]', 10)
     legends(axes[0][-1], features, list(spec.x_order), labels)
     path: Path = out / f'arms_by_source_{spec.recipe}.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
@@ -374,8 +376,8 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             if p == 0:
                 ax.set_ylabel(f'ΔR@{GAIN_K} (WinViT − slidewin)')
             style_axes(ax)
-    fig.suptitle(f'ΔR@{GAIN_K} = R@{GAIN_K}_lattice(WinViT) − R@{GAIN_K}_lattice(slidewin) of the same feature, paired per query, mean with the 95 % slide-bootstrap interval; per query domain [{spec.recipe}]',
-                 fontsize=9, color=INK)
+    wrapped_suptitle(fig, f'ΔR@{GAIN_K} = R@{GAIN_K}_lattice(WinViT) − R@{GAIN_K}_lattice(slidewin) of the same feature, paired per query, mean with the 95 % slide-bootstrap interval; per query domain [{spec.recipe}]',
+                     9)
     path: Path = out / f'gain_by_domain_{spec.recipe}.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)

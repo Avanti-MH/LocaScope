@@ -59,7 +59,7 @@ from ExpAndVisualization.core.card.boot import Boot                             
 from ExpAndVisualization.core.card.cells import row_id                                                    # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec, contrast_label, counts_columns, lookup, strata, table   # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
-from ExpAndVisualization.core.figures import (CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_PX, INK, INK_SOFT, PX, FigureSpec, figure, mark, style_axes)   # noqa: E402
+from ExpAndVisualization.core.figures import (CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_PX, INK_SOFT, PX, FigureSpec, figure, mark, style_axes, wrapped_suptitle)   # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, LABELS, WV_UNI2, WV_XP2, run      # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                 # noqa: E402
@@ -74,7 +74,7 @@ MEASURE: str = 'window score'
 EVALSET: str = 'fov'
 UNSEEN: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')
 SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH') + tuple(f'{d}:invH' for d in UNSEEN) + ('sim-bench-real:invH', 'wsi:raw')        # every one a turn source
-X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-heavy:invH', 'sim-ood-soft:invH', 'photo:raw')      # the x axis of `arms_by_source`: a fixed list, not sorted
+X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:invH', 'sim-ood-heavy:invH', 'photo:raw')     # the x axis of `arms_by_source`: a fixed list, not sorted
 STRATA: Tuple[str, ...] = ('hard', 'easy')
 VERDICT_Y: Tuple[str, ...] = ('hit100_lattice', 'hit300_lattice')      # the measures of the rules: both must be above 0 with an interval above 0
 PIPE_KS: Tuple[int, ...] = (30, 100, 300)
@@ -576,7 +576,7 @@ def transfer_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         ax.set_ylabel('T = R@100 on photo:raw - R@100 on the unseen simulations')
         style_axes(ax)
     axes[0][-1].legend(title='scorer', fontsize=7, title_fontsize=7, bbox_to_anchor=(1.02, 1.0), loc='upper left', borderaxespad=0.0)
-    fig.suptitle(f'Transfer from the unseen simulations to the real photos (a fall is below 0); the letters under a feature say which of P and V it has [{spec.recipe}]', fontsize=10, color=INK)
+    wrapped_suptitle(fig, f'Transfer from the unseen simulations to the real photos (a fall is below 0); the letters under a feature say which of P and V it has [{spec.recipe}]', 10)
     path: Path = out / f'transfer_{spec.recipe}.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)

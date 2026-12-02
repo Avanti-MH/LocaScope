@@ -1,6 +1,7 @@
 """The figures of an experiment: they draw per-query frames and the card's tables, they compute no statistic of their own (the means and intervals come from `core.card`)."""
 from __future__ import annotations
 
+import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -72,7 +73,7 @@ DPI: int = 150
 PX: float = 72.0 / DPI                   # one output pixel in points
 MARKER_PX: float = 16.0                  # marker diameter (>= 8 px)
 RING_PX: float = 2.0                     # the white edge around a marker, so overlapping points stay apart
-CURVE_MARKER_PX: float = 8.0             # marker diameter on curves (shift, arms): many points share one line, so smaller than a scatter's population point
+CURVE_MARKER_PX: float = 12.0           # marker diameter on curves (shift, arms): many points share one line, so smaller than a scatter's population point
 CURVE_RING_PX: float = 1.0               # its white edge
 CURVE_DODGE_PX: float = 1.2              # level px between the rows of one shift step, so the error bars of overlapping curves stay apart
 ERROR_PX: float = 1.5                    # error bar width
@@ -80,6 +81,7 @@ ERROR_ALPHA: float = 0.7
 CLOUD_PX: float = 3.0                    # a per-query point
 CLOUD_ALPHA: float = 0.15
 LABELS_MAX: int = 4                      # direct labels on population points
+TITLE_CHAR_EM: float = 0.6               # the width of a title's average character in font sizes (a little wide, so a wrapped line stays inside the figure)
 
 #: domain family -> its hue, one table for every figure (validated palette, light surface); the family of a domain is `family_of`
 FAMILY_HUES: Dict[str, str] = {'wsi': '#257de0', 'photo': '#f47230', 'sim-bench': '#00b894', 'sim-bench-real': '#6a4ce2', 'sim-ad-chroma4': '#008a17', 'sim-ood-heavy': '#ee7fac'}
@@ -199,6 +201,13 @@ def style_axes(ax: plt.Axes) -> None:
     ax.xaxis.label.set_color(INK)
     ax.yaxis.label.set_color(INK)
     ax.title.set_color(INK)
+
+
+def wrapped_suptitle(fig: plt.Figure, text: str, fontsize: float) -> None:
+    """The figure's title, wrapped to the figure's own width and standing on its top edge: further lines grow upwards (saved with `bbox_inches='tight'`), never down onto the
+    panels' titles."""
+    chars: int = int(fig.get_figwidth() * 72.0 / (fontsize * TITLE_CHAR_EM))
+    fig.suptitle(textwrap.fill(text, chars, break_long_words=False, break_on_hyphens=False), y=1.0, va='bottom', fontsize=fontsize, color=INK)
 
 
 def mark(ax: plt.Axes, x: float, y: float, marker: str, colour: str, xerr: Tuple[float, float] | None = None, yerr: Tuple[float, float] | None = None, capsize: float = 0.0,

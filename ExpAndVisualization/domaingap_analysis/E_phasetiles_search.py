@@ -38,6 +38,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
+from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core import screening                                             # noqa: E402
 from ExpAndVisualization.core.screening import Found, Key, Line, Population                             # noqa: E402
@@ -57,6 +58,9 @@ SLOW_VS_SLIDEWIN: float = 1.25            # the candidate's seconds a photo agai
 SLOW_VS_PHASE: float = 0.5                # and against phasetiles', at most
 LISTED_SLIDES: int = 16                   # slides of the screening list: 729 photos, about 46 a slide
 LISTED_PHOTOS: int = 729
+#: found_vs_cost, right panel: a line style a line, so lines that lie on one another still show (the first is solid, the later ones leave gaps)
+LINE_STYLES: Tuple[Any, ...] = ('-', '--', '-.', ':', (0, (9, 4)), (0, (3, 1, 1, 1, 1, 1)))
+DEMO_GREY: str = '#7f7f7f'                # found_vs_cost: the legend's marks that show filled against hollow
 
 READING: str = '\n'.join([
     '## reading', '',
@@ -132,30 +136,37 @@ def verdict(long: pd.DataFrame, paired: pd.DataFrame) -> str:
 
 def found_vs_cost(long: pd.DataFrame, out: Path) -> Path:
     """Left: found rate (1819, with its 95 % interval) against seconds a photo (stage 1 + 2 + 3, linear), a cascade line a filled point, a sift300 line hollow. Right: seconds a photo
-    with the map build spread over n photos of a slide (t + build / n), n from 1 to 200, one line a row, the screening list's n marked. One dark colour a line, the legend outside."""
+    with the map build spread over n photos of a slide (t + build / n), n from 1 to 200, one line a row, the screening list's n marked. One dark colour a line (on the right also its
+    own line style); one legend for the figure, outside on the right, for both panels."""
     fig: plt.Figure
     ax: plt.Axes
     bx: plt.Axes
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(15, 5.5))
     n: np.ndarray = np.logspace(0, np.log10(200), 100)
+    handles: List[Line2D] = []
     i: int
     r: pd.Series
     for i, (_, r) in enumerate(long.iterrows()):
         c: Any = plt.cm.tab10(i % 10)
+        style: Any = LINE_STYLES[i % len(LINE_STYLES)]
         x: float = seconds(r)
         cascade: bool = r['stage3'] == 'cascade'
+        face: Any = c if cascade else 'white'
         ax.errorbar([x], [100 * r['rate1819']], yerr=[[100 * (r['rate1819'] - r['lo95'])], [100 * (r['hi95'] - r['rate1819'])]], fmt='o', color=c,
-                    markerfacecolor=c if cascade else 'white', label=short(r))
+                    markerfacecolor=face, markersize=9)
         build: float = 0.0 if pd.isna(r['t_map_build_s']) else float(r['t_map_build_s'])
-        bx.plot(n, x + build / n, color=c, label=short(r))
+        bx.plot(n, x + build / n, color=c, linestyle=style)
+        handles.append(Line2D([], [], color=c, linestyle=style, marker='o', markerfacecolor=face, label=short(r)))
     ax.set_xlabel('seconds a photo: stage 1 + stage 2 search + stage 3 (the map build apart)')
     ax.set_ylabel('found rate of the 1819 photos (%)')
-    ax.set_title('filled = cascade, hollow = sift300')
-    bx.axvline(LISTED_PHOTOS / LISTED_SLIDES, color='black', linestyle=':', label=f'this list: {LISTED_PHOTOS / LISTED_SLIDES:.0f} photos a slide')
+    ax.set_title('bars: 95 % interval')
+    handles.append(bx.axvline(LISTED_PHOTOS / LISTED_SLIDES, color='black', linestyle=':', label=f'this list: {LISTED_PHOTOS / LISTED_SLIDES:.0f} photos a slide'))
+    handles += [Line2D([], [], linestyle='', marker='o', color=DEMO_GREY, markerfacecolor=face_of, label=text)
+                for face_of, text in ((DEMO_GREY, 'filled = cascade'), ('white', 'hollow = sift300'))]
     bx.set_xscale('log')
     bx.set_xlabel('photos n on one slide')
     bx.set_ylabel('seconds a photo with the map build / n')
-    bx.legend(fontsize=7, loc='upper left', bbox_to_anchor=(1.02, 1.0))
+    fig.legend(handles=handles, fontsize=7, handlelength=4.0, loc='upper left', bbox_to_anchor=(0.91, 0.88))
     path: Path = out / 'found_vs_cost.png'
     fig.savefig(path, dpi=150, bbox_inches='tight')
     plt.close(fig)

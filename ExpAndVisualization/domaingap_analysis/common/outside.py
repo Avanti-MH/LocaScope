@@ -408,6 +408,7 @@ SLOT: float = 0.2                                        # x distance between th
 MIN_WIDTH_IN: float = 6.0
 PHOTO_PX: float = 12.0
 CONTROL_PX: float = 9.0
+OUTSIDE_SCALE: float = 1.4                              # the marks of the `outside` layout (and their legend symbols) against these sizes and MARKER_PX
 
 
 def row_label(rid: str, labels: Dict[str, str]) -> str:
@@ -491,12 +492,12 @@ def draw_view(long: pd.DataFrame, spec: FigureSpec, out: Path, view: View) -> Pa
             i: int
             for i in range(len(y)):
                 if np.isfinite(y[i]):
-                    mark(ax, i + offsets[0], y[i], PHOTO_MARKER, photo_colour, yerr=(y[i] - lo[i], hi[i] - y[i]), capsize=2.0, size=PHOTO_PX)
+                    mark(ax, i + offsets[0], y[i], PHOTO_MARKER, photo_colour, yerr=(y[i] - lo[i], hi[i] - y[i]), capsize=2.0, size=PHOTO_PX * OUTSIDE_SCALE)
             j: int
             c: str
             for j, c in enumerate(ctrl_cols):
                 ax.plot(np.arange(len(y)) + offsets[1 + j], d[c].to_numpy(dtype=np.float64), marker=CONTROL_MARKERS[j % len(CONTROL_MARKERS)], ls='',
-                        markersize=CONTROL_PX * PX, markerfacecolor='white', markeredgecolor=ctrl_colour, markeredgewidth=1.2, zorder=3)
+                        markersize=CONTROL_PX * PX * OUTSIDE_SCALE, markerfacecolor='white', markeredgecolor=ctrl_colour, markeredgewidth=1.2, zorder=3)
             if view.band:
                 for i in range(len(y)):
                     nlo: float = float(d['null_lo'].iloc[i])
@@ -519,12 +520,12 @@ def draw_view(long: pd.DataFrame, spec: FigureSpec, out: Path, view: View) -> Pa
     head_ctrl: str = 'WSI with a geometry error only (hollow)'
     head_null: str = 'null'
     handles: List[Line2D] = [Line2D([], [], ls='', label=head_photo),
-                             Line2D([], [], marker=PHOTO_MARKER, color=photo_colour, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=source_label(PHOTO[GROUP_H]))]
+                             Line2D([], [], marker=PHOTO_MARKER, color=photo_colour, ls='', markersize=MARKER_PX * PX * OUTSIDE_SCALE, markeredgecolor='white', label=source_label(PHOTO[GROUP_H]))]
     if ctrl_names:
         handles.append(Line2D([], [], ls='', label=head_ctrl))
         j = 0
         for c in ctrl_names:
-            handles.append(Line2D([], [], marker=CONTROL_MARKERS[j % len(CONTROL_MARKERS)], ls='', markersize=CONTROL_PX * PX, markerfacecolor='white', markeredgecolor=ctrl_colour,
+            handles.append(Line2D([], [], marker=CONTROL_MARKERS[j % len(CONTROL_MARKERS)], ls='', markersize=CONTROL_PX * PX * OUTSIDE_SCALE, markerfacecolor='white', markeredgecolor=ctrl_colour,
                                   markeredgewidth=1.2, label=source_label(c[len(view.ctrl):])))
             j += 1
     handles.append(Line2D([], [], ls='', label=head_null))
@@ -533,7 +534,7 @@ def draw_view(long: pd.DataFrame, spec: FigureSpec, out: Path, view: View) -> Pa
     else:
         handles.append(Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=f'1/{round(1 / NULL_RATE)} = {NULL_RATE:.3f}'))
     leg: Legend = axes[0][-1].legend(handles=handles, title=view.legend_title, fontsize=LEGEND_FONT,
-                                     title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0)
+                                     title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0, labelspacing=0.8)
     leg._legend_box.align = 'left'
     plt.setp(leg.get_texts(), color=INK)
     plt.setp(leg.get_title(), color=INK)
@@ -556,13 +557,20 @@ GAP_MAIN: str = 'turn-known'                          # the recipe of the main f
 GAP_RAW: str = 'realistic'                            # the recipe of the secondary figure (`photo:raw`: scale and turn unknown)
 GAP_TERMS: Tuple[str, ...] = ('d', 'a', 'h', 'l')     # the per-query terms of the population arithmetic (`population_arrays`)
 GAP_NONE: str = 'complete'                            # the `missing` column of a feature that has both axes (not 'none': read_csv would read that as NaN)
-#: the frame of `gap_plane`, one for every figure (x, y); provisional: the first figure prints the union of its marks (`gap_plane_figure`) and these constants are set to it (x taken
-#: outward to 0.1, y fixed to (0, 1))
-FRAMES: Dict[str, Tuple[Tuple[float, float], Tuple[float, float]]] = {'gap_plane': ((-0.3, 1.1), (0.0, 1.0))}
+#: the frame of `gap_plane`, one for every figure (x, y); a value to draw outside it is an error (`gap_plane_figure`)
+FRAMES: Dict[str, Tuple[Tuple[float, float], Tuple[float, float]]] = {'gap_plane': ((-0.9, 2.5), (0.0, 1.0))}
 #: feature spec (or its prefix up to and including the first colon) -> its dark colour, the same in every figure that draws it
 GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#1f4e79', 'fm:gigapath-cls_avg': '#6a3d9a', 'coae:': '#b15928', 'sig:grey': '#4d4d4d', 'sig:bp-8': '#1b7837', 'sig:mono-8+24': '#8c510a',
                            'sig:poc-4-48/w': '#c51b7d', 'sig:poc-4-48': '#01665e', 'sig:lp-8+24': '#b2182b'}
 ECHO_LIGHTEN: float = 0.55                            # the echoed reference is its colour mixed this far towards white
+GAP_SCALE: float = 1.6                                # the marks of this figure (and their legend symbols) against the shared marker sizes
+TICK_PT: float = 9.0 * GAP_SCALE                      # the length of a tick on an axis (geometry control, WSI back-and-forth), points
+TICK_EDGE_PT: float = 1.6 * GAP_SCALE                 # its width, points
+BAND_TOP: float = 0.985                               # the null band's bar of the first drawn feature of a panel (axes fraction)
+BAND_STEP: float = 0.018                              # each further feature's bar is this much lower
+BAND_PT: float = 3.0                                  # the width of a bar, points
+Z_LOSS_DY: Tuple[int, ...] = (5, 16, -9, -20)         # the vertical offsets (points) the z_loss numbers of a panel take in turn
+MISSING_INK: str = '#c00000'                          # the line that names what is not drawn
 
 
 def ink_of(feature: str) -> str:
@@ -899,12 +907,18 @@ def finite_or(r: pd.Series, col: str) -> Optional[float]:
     return float(r[col]) if col in r.index and np.isfinite(float(r[col])) else None
 
 
+def gap_colour(feature: str, echo: float) -> str:
+    """The colour a feature is drawn in, on the plane and in the legend: `ink_of`, lightened for a feature of the `echo`."""
+    return mix(ink_of(feature), 255, ECHO_LIGHTEN) if echo else ink_of(feature)
+
+
 @figure('gap_plane')
 def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """x = `effect`, y = `consumed`, hard and easy in two panels, read from the `gap_plane` table of the report (`spec.recipe`). A feature: a filled triangle at (effect, consumed) with
     the 95 % intervals over slides in both directions and its z_loss beside it, a hollow circle at (the null's centre, the simulation's consumed), a short tick on the x axis at the
-    effect of each geometry control and on the y axis at the consumed of the WSI back-and-forth; the grey band is the feature's null band of x. Features of the `echo` are the same in
-    a lighter colour. One colour a feature, the same in every figure. The frame is `FRAMES['gap_plane']`; the union of the marks is printed so the constant can be set to it."""
+    effect of each geometry control and on the y axis at the consumed of the WSI back-and-forth; a bar at the top of the panel is the feature's null band of x. Features of the `echo`
+    are the same in a lighter colour. One colour a feature, the same in every figure. A feature without both axes is not drawn: the legend and a red line under the title say so. The
+    frame is `FRAMES['gap_plane']`; the union of the marks is printed, and a value to draw outside the frame is an error (no figure is saved)."""
     tab: pd.DataFrame = long_rows(out, 'gap_plane', spec.recipe)
     if not len(tab):
         raise ValueError(f'gap_plane: no rows of `gap_plane [{spec.recipe}]` in {out / "long.tsv"}')
@@ -916,8 +930,9 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     axes: np.ndarray
     fig, axes = plt.subplots(1, len(STRATA_ORDER), figsize=(12.0, 5.2), squeeze=False, sharex=True, sharey=True)
     fig.subplots_adjust(left=0.07, right=0.98, top=0.90, bottom=0.12, wspace=0.06)
-    seen_x: List[float] = []
-    seen_y: List[float] = []
+    marks: List[Tuple[str, str, str, str, float]] = []       # every value drawn: (feature, stratum, axis, what, value)
+    drawn: Set[str] = set()                                  # the features with a triangle in some panel
+    undrawn: Dict[str, List[str]] = {}                       # feature -> per stratum it is not drawn in, the axes it misses
     sim_names: List[str] = []
     ctrl_shapes: Dict[str, str] = {}
     p: int
@@ -927,66 +942,95 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         style_axes(ax)
         d: pd.DataFrame = tab[tab['col'] == st].set_index('row')
         feature: str
+        nth: int = 0                                         # the features drawn in this panel so far
         for feature in features:
-            if feature not in d.index or str(d.loc[feature, 'missing']) != GAP_NONE:
+            if feature not in d.index:
+                continue
+            if str(d.loc[feature, 'missing']) != GAP_NONE:
+                undrawn.setdefault(feature, []).append(f'{st}: no {d.loc[feature, "missing"]}')
                 continue
             r: pd.Series = d.loc[feature]
-            colour: str = mix(ink_of(feature), 255, ECHO_LIGHTEN) if float(r['echo']) else ink_of(feature)
+            colour: str = gap_colour(feature, float(r['echo']))
             x: float = float(r['effect'])
             y: float = float(r['consumed'])
-            ax.axvspan(float(r['null_lo']), float(r['null_hi']), color=REFERENCE, alpha=0.12, lw=0, zorder=1)
-            mark(ax, x, y, PHOTO_MARKER, colour, xerr=(x - float(r['effect_lo']), float(r['effect_hi']) - x), yerr=(y - float(r['consumed_lo']), float(r['consumed_hi']) - y), capsize=2.0, size=PHOTO_PX)
-            ax.annotate(f'{float(r["z_loss"]):.2f}', (x, y), xytext=(7, 5), textcoords='offset points', fontsize=6, color=INK_SOFT, zorder=4)
-            seen_x += [float(r['effect_lo']), float(r['effect_hi']), float(r['null_lo']), float(r['null_hi'])]
-            seen_y += [float(r['consumed_lo']), float(r['consumed_hi'])]
+            band_y: float = BAND_TOP - BAND_STEP * nth
+            ax.plot([float(r['null_lo']), float(r['null_hi'])], [band_y, band_y], color=colour, lw=BAND_PT, solid_capstyle='butt', transform=ax.get_xaxis_transform(), zorder=1)
+            mark(ax, x, y, PHOTO_MARKER, colour, xerr=(x - float(r['effect_lo']), float(r['effect_hi']) - x), yerr=(y - float(r['consumed_lo']), float(r['consumed_hi']) - y), capsize=2.0,
+                 size=PHOTO_PX * GAP_SCALE)
+            ax.annotate(f'{float(r["z_loss"]):.2f}', (x, y), xytext=(7, Z_LOSS_DY[nth % len(Z_LOSS_DY)]), textcoords='offset points', fontsize=8, color=INK_SOFT, zorder=4)
+            nth += 1
+            drawn.add(feature)
+            marks += [(feature, st, 'x', n, float(r[n])) for n in ('effect', 'effect_lo', 'effect_hi', 'null_lo', 'null_hi')]
+            marks += [(feature, st, 'y', n, float(r[n])) for n in ('consumed', 'consumed_lo', 'consumed_hi')]
             sim_y: Optional[float] = finite_or(r, 'sim_y')
             if sim_y is not None:
-                ax.plot([float(r['null_mean'])], [sim_y], marker='o', ls='', markersize=CONTROL_PX * PX, markerfacecolor='white', markeredgecolor=colour, markeredgewidth=1.2, zorder=3)
-                seen_x.append(float(r['null_mean']))
-                seen_y.append(sim_y)
+                ax.plot([float(r['null_mean'])], [sim_y], marker='o', ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=colour, markeredgewidth=1.2,
+                        zorder=3)
+                marks += [(feature, st, 'x', 'null_mean', float(r['null_mean'])), (feature, st, 'y', 'sim_y', sim_y)]
                 sim_names.append(str(r['sim_source']))
             col: str
             for col in [c for c in d.columns if c.startswith('sim_y@')]:
                 more: Optional[float] = finite_or(r, col)
                 if more is not None:
                     shape: str = ctrl_shapes.setdefault(col[len('sim_y@'):], CONTROL_MARKERS[len(ctrl_shapes) % len(CONTROL_MARKERS)])
-                    ax.plot([float(r['null_mean'])], [more], marker=shape, ls='', markersize=CONTROL_PX * PX, markerfacecolor='white', markeredgecolor=colour, markeredgewidth=1.2, zorder=3)
-                    seen_y.append(more)
+                    ax.plot([float(r['null_mean'])], [more], marker=shape, ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=colour,
+                            markeredgewidth=1.2, zorder=3)
+                    marks += [(feature, st, 'x', 'null_mean', float(r['null_mean'])), (feature, st, 'y', col, more)]
             for col in [c for c in d.columns if c.startswith('cfx_')]:
                 ctrl: Optional[float] = finite_or(r, col)
                 if ctrl is not None:
-                    ax.plot([ctrl], [0.0], marker='|', ls='', markersize=9.0, markeredgecolor=colour, markeredgewidth=1.6, transform=ax.get_xaxis_transform(), clip_on=False, zorder=3)
-                    seen_x.append(ctrl)
+                    ax.plot([ctrl], [0.0], marker='|', ls='', markersize=TICK_PT, markeredgecolor=colour, markeredgewidth=TICK_EDGE_PT, transform=ax.get_xaxis_transform(), clip_on=False,
+                            zorder=3)
+                    marks.append((feature, st, 'x', col, ctrl))
             geo: Optional[float] = finite_or(r, 'geo_y')
             if geo is not None:
-                ax.plot([0.0], [geo], marker='_', ls='', markersize=9.0, markeredgecolor=colour, markeredgewidth=1.6, transform=ax.get_yaxis_transform(), clip_on=False, zorder=3)
-                seen_y.append(geo)
+                ax.plot([0.0], [geo], marker='_', ls='', markersize=TICK_PT, markeredgecolor=colour, markeredgewidth=TICK_EDGE_PT, transform=ax.get_yaxis_transform(), clip_on=False, zorder=3)
+                marks.append((feature, st, 'y', 'geo_y', geo))
         ax.set_xlim(x0, x1)
         ax.set_ylim(y0, y1)
         ax.set_title(st, loc='left', fontsize=9)
         ax.set_xlabel('effect (how far outside: log distance of the photo to the cloud / that of an unseen simulation)', fontsize=8)
         if p == 0:
             ax.set_ylabel(f'consumed of {y_source} (the gap against the spacing of the places)', fontsize=8)
+    seen_x: List[float] = [m[4] for m in marks if m[2] == 'x']
+    seen_y: List[float] = [m[4] for m in marks if m[2] == 'y']
     if not seen_x or not seen_y:
         raise ValueError(f'gap_plane{spec.tag} [{spec.recipe}]: no feature has both axes in the table; nothing to draw')
-    print(f'gap_plane{spec.tag} [{spec.recipe}]: marks span x {min(seen_x):.3f} .. {max(seen_x):.3f}, y {min(seen_y):.3f} .. {max(seen_y):.3f}; frame x {x0} .. {x1}, y {y0} .. {y1}'
-          + ('' if x0 <= min(seen_x) and max(seen_x) <= x1 and y0 <= min(seen_y) and max(seen_y) <= y1 else ' -- MARKS OUTSIDE THE FRAME: set FRAMES'), flush=True)
-    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, color=ink_of(f), ls='', markersize=MARKER_PX * PX, markeredgecolor='white',
-                                    label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else '')) for f in features]
-    handles += [Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label='photo (filled), 95 % interval over slides'),
-                Line2D([], [], marker='o', ls='', markersize=CONTROL_PX * PX, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label='simulation: x = null centre'),
-                Line2D([], [], marker='|', ls='', markersize=9.0, markeredgecolor=INK_SOFT, markeredgewidth=1.6, label='x axis: geometry control'),
-                Line2D([], [], marker='_', ls='', markersize=9.0, markeredgecolor=INK_SOFT, markeredgewidth=1.6, label='y axis: WSI back-and-forth'),
-                Patch(facecolor=REFERENCE, alpha=0.12, lw=0, label='null band of x')]
-    handles += [Line2D([], [], marker=s, ls='', markersize=CONTROL_PX * PX, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label=f'simulation: {src}') for src, s in ctrl_shapes.items()]
-    leg: Legend = axes[0][-1].legend(handles=handles, title='feature (number beside a triangle = z_loss)', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE,
-                                     loc='upper left', borderaxespad=0.0)
+    print(f'gap_plane{spec.tag} [{spec.recipe}]: marks span x {min(seen_x):.3f} .. {max(seen_x):.3f}, y {min(seen_y):.3f} .. {max(seen_y):.3f}; frame x {x0} .. {x1}, y {y0} .. {y1}',
+          flush=True)
+    limits: Dict[str, Tuple[float, float]] = {'x': (x0, x1), 'y': (y0, y1)}
+    outside: List[str] = list(dict.fromkeys(f'{f} [{s}] {what} = {value:.3f} ({axis})' for f, s, axis, what, value in marks if value < limits[axis][0] or value > limits[axis][1]))
+    if outside:
+        plt.close(fig)
+        raise ValueError(f'gap_plane{spec.tag} [{spec.recipe}]: values outside the frame x {x0} .. {x1}, y {y0} .. {y1}: {"; ".join(outside)}')
+    head_colour: str = 'colour = feature'
+    head_shape: str = 'shape = what is drawn'
+    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
+    handles += [Line2D([], [], marker=PHOTO_MARKER, color=gap_colour(f, float(tab[tab['row'] == f]['echo'].iloc[0])), ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white',
+                       label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else '') + ('' if f in drawn else ' -- not drawn: no data'))
+                for f in features]
+    handles += [Line2D([], [], ls='', label=head_shape),
+                Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white', label='photo (filled), 95 % interval over slides'),
+                Line2D([], [], marker='o', ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label='simulation: x = null centre'),
+                Line2D([], [], marker='|', ls='', markersize=TICK_PT, markeredgecolor=INK_SOFT, markeredgewidth=TICK_EDGE_PT, label='x axis: geometry control'),
+                Line2D([], [], marker='_', ls='', markersize=TICK_PT, markeredgecolor=INK_SOFT, markeredgewidth=TICK_EDGE_PT, label='y axis: WSI back-and-forth'),
+                Line2D([], [], color=INK_SOFT, lw=BAND_PT, label='null band of x (one bar a feature, at the top)')]
+    handles += [Line2D([], [], marker=s, ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label=f'simulation: {src}')
+                for src, s in ctrl_shapes.items()]
+    leg: Legend = axes[0][-1].legend(handles=handles, title='number beside a triangle = z_loss', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE,
+                                     loc='upper left', borderaxespad=0.0, labelspacing=1.0)
+    leg._legend_box.align = 'left'
     plt.setp(leg.get_texts(), color=INK)
     plt.setp(leg.get_title(), color=INK)
+    flush_headers(leg, [head_colour, head_shape])
+    if undrawn:
+        lost: str = textwrap.fill('NOT DRAWN (no data): ' + ', '.join(f'{feature_label(f, labels)} [{"; ".join(why)}]' for f, why in undrawn.items()), 160)
+        fig.subplots_adjust(top=0.87 - 0.025 * lost.count('\n'))                     # room under the title for the red line(s)
+        fig.text(0.07, 0.952, lost, ha='left', va='top', fontsize=8, color=MISSING_INK)
     absent_x: List[str] = [f for f in features if any(str(m) in ('x', 'xy') for m in tab[tab['row'] == f]['missing'])]
     absent_y: List[str] = [f for f in features if any(str(m) in ('y', 'xy') for m in tab[tab['row'] == f]['missing'])]
     sims: str = ', '.join(dict.fromkeys(sim_names)) or 'none'
-    note: str = (f'x: effect of the twin group of the geometry of {y_source} (leave-one-family-out over the 5 simulator families; the band = the 2.5-97.5 % of the pseudo-photos, the hollow circle sits at '
+    note: str = (f'x: effect of the twin group of the geometry of {y_source} (leave-one-family-out over the 5 simulator families; the bar at the top = the 2.5-97.5 % of the pseudo-photos, the hollow circle sits at '
                  f'its centre, the mean of the left-out families\' sampling). y: consumed = L / H of {y_source} under {spec.recipe} (the circle\'s y: {sims}, one family, not the left-out sampling; where it '
                  f'is an invH source its geometry differs from the photo\'s). z_loss = 1 - z({y_source}) / z(wsi:raw). Not drawn: missing x (twins) [{", ".join(absent_x) or "none"}]; missing y (pool) '
                  f'[{", ".join(absent_y) or "none"}].')
