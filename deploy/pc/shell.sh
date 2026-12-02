@@ -23,8 +23,10 @@ fi
 
 mkdir -p "$DATA/.pc_home"
 tty=(-i); [ -t 0 ] && tty=(-it)
-# --user: files written into DATA stay the WSL user's; that uid has no home in the image, so HOME is the kept folder above
+# --user: files written into DATA stay the WSL user's; that uid has no home in the image, so HOME is the kept folder above.
+# WSL's passwd / group, read-only: the uid gets its WSL name inside (the prompt, whoami) instead of "I have no name!"
 exec docker run --rm "${tty[@]}" --gpus all --shm-size "${SHM:-16g}" \
   --user "$(id -u):$(id -g)" -e HOME=/work/u26130998/.pc_home \
+  -v /etc/passwd:/etc/passwd:ro -v /etc/group:/etc/group:ro \
   -v "$DATA:/work/u26130998" -w /work/u26130998/LocaScope \
   "$IMAGE" "${@:-bash}"
