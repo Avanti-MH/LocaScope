@@ -3,9 +3,13 @@
 # Run from WSL. The repo must sit at <DATA>/LocaScope, so the container sees it as /work/u26130998/LocaScope.
 #   bash deploy/pc/shell.sh                                   # builds the image when missing, then a bash
 #   bash deploy/pc/shell.sh nvidia-smi                        # one command
-#   bash deploy/pc/shell.sh bash ../scratch/core_migration/core_check_pc.sh
+#   bash deploy/pc/shell.sh claude                            # Claude Code (installed in the image)
+#   bash deploy/pc/shell.sh bash /work/u26130998/scratch/core_migration/core_check_pc.sh
+# HOME inside the container is <DATA>/.pc_home (/work/u26130998/.pc_home): it outlives the container, so what a program keeps in the home
+# folder (Claude Code's login and settings, shell history, tool caches) stays from one container to the next; it belongs to the WSL user.
 # Knobs: DATA (the WSL folder that becomes /work/u26130998; default the folder above this repo), IMAGE (default locascope-pc),
-#        SHM (shared memory for DataLoader workers, default 16g), REBUILD=1 (build the image again, e.g. after requirements.txt changed).
+#        SHM (shared memory for DataLoader workers, default 16g), REBUILD=1 (build the image again, after requirements.txt or the
+#        Dockerfile changed, or to update Claude Code).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -17,9 +21,10 @@ if [ "${REBUILD:-0}" = "1" ] || ! docker image inspect "$IMAGE" >/dev/null 2>&1;
   docker build -t "$IMAGE" "$REPO/deploy/pc"
 fi
 
+mkdir -p "$DATA/.pc_home"
 tty=(-i); [ -t 0 ] && tty=(-it)
-# --user: files written into DATA stay the WSL user's; HOME=/tmp inside the container (matplotlib / torch caches; nothing kept)
+# --user: files written into DATA stay the WSL user's; that uid has no home in the image, so HOME is the kept folder above
 exec docker run --rm "${tty[@]}" --gpus all --shm-size "${SHM:-16g}" \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  --user "$(id -u):$(id -g)" -e HOME=/work/u26130998/.pc_home \
   -v "$DATA:/work/u26130998" -w /work/u26130998/LocaScope \
   "$IMAGE" "${@:-bash}"
