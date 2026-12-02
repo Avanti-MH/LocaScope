@@ -14,7 +14,7 @@ import re
 import textwrap
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import matplotlib
 
@@ -916,7 +916,8 @@ def gap_colour(feature: str, echo: float) -> str:
 def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """x = `effect`, y = `consumed`, hard and easy in two panels, read from the `gap_plane` table of the report (`spec.recipe`). A feature: a filled triangle at (effect, consumed) with
     the 95 % intervals over slides in both directions and its z_loss beside it, a hollow circle at (the null's centre, the simulation's consumed), a short tick on the x axis at the
-    effect of each geometry control and on the y axis at the consumed of the WSI back-and-forth; a bar at the top of the panel is the feature's null band of x. Features of the `echo`
+    effect of each geometry control and on the y axis at the consumed of the WSI back-and-forth; a bar at the top of the panel is the feature's null band of x, and one pale grey band over
+    the panel's full height spans the null bands of all its drawn features together (min null_lo .. max null_hi). Features of the `echo`
     are the same in a lighter colour. One colour a feature, the same in every figure. A feature without both axes is not drawn: the legend and a red line under the title say so. The
     frame is `FRAMES['gap_plane']`; the union of the marks is printed, and a value to draw outside the frame is an error (no figure is saved)."""
     tab: pd.DataFrame = long_rows(out, 'gap_plane', spec.recipe)
@@ -986,6 +987,9 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             if geo is not None:
                 ax.plot([0.0], [geo], marker='_', ls='', markersize=TICK_PT, markeredgecolor=colour, markeredgewidth=TICK_EDGE_PT, transform=ax.get_yaxis_transform(), clip_on=False, zorder=3)
                 marks.append((feature, st, 'y', 'geo_y', geo))
+        nulls: List[float] = [m[4] for m in marks if m[1] == st and m[3] in ('null_lo', 'null_hi')]
+        if nulls:                                            # one band a panel: one a feature would stack into darker overlaps
+            ax.axvspan(min(nulls), max(nulls), color=REFERENCE, alpha=0.12, lw=0, zorder=1)
         ax.set_xlim(x0, x1)
         ax.set_ylim(y0, y1)
         ax.set_title(st, loc='left', fontsize=9)
@@ -1005,7 +1009,7 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         raise ValueError(f'gap_plane{spec.tag} [{spec.recipe}]: values outside the frame x {x0} .. {x1}, y {y0} .. {y1}: {"; ".join(outside)}')
     head_colour: str = 'colour = feature'
     head_shape: str = 'shape = what is drawn'
-    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
+    handles: List[Union[Line2D, Patch]] = [Line2D([], [], ls='', label=head_colour)]
     handles += [Line2D([], [], marker=PHOTO_MARKER, color=gap_colour(f, float(tab[tab['row'] == f]['echo'].iloc[0])), ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white',
                        label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else '') + ('' if f in drawn else ' -- not drawn: no data'))
                 for f in features]
@@ -1014,7 +1018,8 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 Line2D([], [], marker='o', ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label='simulation: x = null centre'),
                 Line2D([], [], marker='|', ls='', markersize=TICK_PT, markeredgecolor=INK_SOFT, markeredgewidth=TICK_EDGE_PT, label='x axis: geometry control'),
                 Line2D([], [], marker='_', ls='', markersize=TICK_PT, markeredgecolor=INK_SOFT, markeredgewidth=TICK_EDGE_PT, label='y axis: WSI back-and-forth'),
-                Line2D([], [], color=INK_SOFT, lw=BAND_PT, label='null band of x (one bar a feature, at the top)')]
+                Line2D([], [], color=INK_SOFT, lw=BAND_PT, label='null band of x of one feature (bar at the top)'),
+                Patch(facecolor=REFERENCE, alpha=0.12, lw=0, label='null band of x, all drawn features together')]
     handles += [Line2D([], [], marker=s, ls='', markersize=CONTROL_PX * PX * GAP_SCALE, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label=f'simulation: {src}')
                 for src, s in ctrl_shapes.items()]
     leg: Legend = axes[0][-1].legend(handles=handles, title='number beside a triangle = z_loss', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE,
@@ -1030,7 +1035,7 @@ def gap_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     absent_x: List[str] = [f for f in features if any(str(m) in ('x', 'xy') for m in tab[tab['row'] == f]['missing'])]
     absent_y: List[str] = [f for f in features if any(str(m) in ('y', 'xy') for m in tab[tab['row'] == f]['missing'])]
     sims: str = ', '.join(dict.fromkeys(sim_names)) or 'none'
-    note: str = (f'x: effect of the twin group of the geometry of {y_source} (leave-one-family-out over the 5 simulator families; the bar at the top = the 2.5-97.5 % of the pseudo-photos, the hollow circle sits at '
+    note: str = (f'x: effect of the twin group of the geometry of {y_source} (leave-one-family-out over the 5 simulator families; the bar at the top = the 2.5-97.5 % of the pseudo-photos, the grey band = all drawn features\' bars together, the hollow circle sits at '
                  f'its centre, the mean of the left-out families\' sampling). y: consumed = L / H of {y_source} under {spec.recipe} (the circle\'s y: {sims}, one family, not the left-out sampling; where it '
                  f'is an invH source its geometry differs from the photo\'s). z_loss = 1 - z({y_source}) / z(wsi:raw). Not drawn: missing x (twins) [{", ".join(absent_x) or "none"}]; missing y (pool) '
                  f'[{", ".join(absent_y) or "none"}].')
