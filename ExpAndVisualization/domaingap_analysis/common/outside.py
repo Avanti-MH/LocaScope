@@ -31,7 +31,7 @@ from ExpAndVisualization.core.card.stats import nanmean, per_query, per_twin, tw
 from ExpAndVisualization.core.card.tables import TableSpec, counts_columns, lookup, population_arrays, population_gap, population_side, table   # noqa: E402
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
 from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MISSING_INK, PX, REFERENCE, FigureSpec, feature_label,   # noqa: E402
-                                               figure, flush_headers, mark, mix, style_axes)
+                                               figure, flush_headers, mark, marker_style, style_axes)
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORES, score_path, twins_path                              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import interval_of, long_rows                            # noqa: E402
 
@@ -275,17 +275,19 @@ GAP_MAIN: str = 'turn-known'                          # the recipe of the main f
 GAP_RAW: str = 'realistic'                            # the recipe of the secondary figure (`photo:raw`: scale and turn unknown)
 GAP_TERMS: Tuple[str, ...] = ('d', 'a', 'h', 'l')     # the per-query terms of the population arithmetic (`population_arrays`)
 GAP_NONE: str = 'complete'                            # the `missing` column of a feature that has both axes (not 'none': read_csv would read that as NaN)
-#: feature spec (or its prefix up to and including the first colon) -> its dark colour, the same in every figure that draws it
-GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#1f4e79', 'fm:gigapath-cls_avg': '#6a3d9a', 'coae:': '#b15928', 'sig:grey': '#4d4d4d', 'sig:bp-8': '#1b7837', 'sig:mono-8+24': '#8c510a',
-                           'sig:poc-4-48/w': '#c51b7d', 'sig:poc-4-48': '#01665e', 'sig:lp-8+24': '#b2182b',
-                           'sig:bp-8+24': '#1b7837',                                                     # the band-pass image of D2 (the colour of its family, as sig:bp-8)
+#: feature spec (or its prefix up to and including the first colon) -> its dark colour, the same in every figure that draws it. The encoders (uni2, the CoAE variants): one colour each
+GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#000000', 'fm:gigapath-cls_avg': '#6a3d9a', 'coae:': '#b15928', 'sig:grey': '#4d4d4d', 'sig:mono-8+24': '#8c510a',
+                           'sig:poc-4-48': '#01665e', 'sig:lp-8+24': '#b2182b',
+                           'sig:bp-8+24': '#1b7837',                                                     # the band-pass image of D2
                            'sig:poc-8+24': '#d95f02',                                                    # the poc of lp's band (C1 / D1)
                            'sig:cofig': '#7b3294',                                                       # the P group (common/signals.py P_GROUP): D2, C1 / D1
-                           'coae:large-mix-vref-sims-bench+bench-real-uni2:cls': '#2e7d32',              # CoAE RP2 (the specs of common/arms.py)
-                           'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls': '#4a148c',  # CoAE RV2
-                           'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#ad1457',         # CoAE RPV2
-                           'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#006064'}     # CoAE xV
-ECHO_LIGHTEN: float = 0.55                            # the echoed reference is its colour mixed this far towards white
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0:cls': '#d50000',      # CoAE xP2, red (the specs of common/arms.py)
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2:cls': '#7b1fa2',              # CoAE RP2, purple
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#0d47a1',     # CoAE xV, blue
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls': '#e67700',  # CoAE RV2, orange
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#5d3a1a'}         # CoAE RPV2, dark brown
+Z_FILLED_LABEL: str = 'filled: the encoder\'s recipe has the V (view contrast) term'     # z_plane: the fill of a mark (`FigureSpec.marked`)
+Z_HOLLOW_LABEL: str = 'hollow: it does not'
 GAP_SCALE: float = 1.6                                # the marks of this figure (and their legend symbols) against the shared marker sizes
 #: the frame of `z_plane` is square and taken from the data (both axes (lo, hi)): lo = min(Z_FRAME_FLOOR, smallest mark - Z_FRAME_PAD_LO * span), hi = largest mark + Z_FRAME_PAD_HI * span
 Z_FRAME_FLOOR: float = -1.0
@@ -592,10 +594,13 @@ def gap_verdict(long: pd.DataFrame, rule: GapRule) -> str:
     return f'{main[1]} [gap plane, {GAP_MAIN}, photo:H]; secondary [{GAP_RAW}, photo:raw]: {raw[1]}' + ('' if main[0] == raw[0] else '; the main and the secondary figure differ')
 
 
-#: the query sources of a z-plane experiment on `GAP_EVALSET` (E1: every one a turn source; D_signal_zplane: `turn_of` of them): `realistic` needs the wrong turns of y (`photo:raw`) AND of x (`wsi:raw`)
+#: the query sources of a z-plane experiment on `GAP_EVALSET` (E1: every one a turn source): `realistic` needs the wrong turns of y (`photo:raw`) AND of x (`wsi:raw`)
 GAP_SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH', 'sim-ad-chroma4:invH', 'photo:H', 'wsi:raw')
-#: the two `z_plane` figures of those experiments: `_H` (the main recipe, a ceiling) and `_raw`
-Z_PLANE_FIGURES: Tuple[FigureSpec, ...] = (FigureSpec('z_plane', GAP_MAIN, tag='_H'), FigureSpec('z_plane', GAP_RAW, tag='_raw'))
+
+
+def z_plane_figures(filled: Tuple[str, ...]) -> Tuple[FigureSpec, ...]:
+    """The two `z_plane` figures of such an experiment: `_H` (the main recipe, a ceiling) and `_raw`; the features of `filled` are drawn filled, the others hollow."""
+    return (FigureSpec('z_plane', GAP_MAIN, tag='_H', marked=filled), FigureSpec('z_plane', GAP_RAW, tag='_raw', marked=filled))
 
 
 def gap_tables(features: Tuple[str, ...], fm: str) -> Tuple[TableSpec, ...]:
@@ -633,11 +638,6 @@ def finite_or(r: pd.Series, col: str) -> Optional[float]:
     return float(r[col]) if col in r.index and np.isfinite(float(r[col])) else None
 
 
-def gap_colour(feature: str, echo: float) -> str:
-    """The colour a feature is drawn in, on the plane and in the legend: `ink_of`, lightened for a feature of the `echo`."""
-    return mix(ink_of(feature), 255, ECHO_LIGHTEN) if echo else ink_of(feature)
-
-
 def frame_check(kind: str, spec: FigureSpec, fig: plt.Figure, marks: List[Tuple[str, str, str, str, float]], frame: Tuple[Tuple[float, float], Tuple[float, float]]) -> None:
     """Prints the span of the marks against the frame; raises (after closing `fig`) when nothing is drawn or a value lies outside the frame."""
     (x0, x1), (y0, y1) = frame
@@ -663,9 +663,9 @@ def red_lines(fig: plt.Figure, lines: List[str]) -> None:
 
 @figure('z_plane')
 def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = z of wsi:raw (no gap: how well the places are told apart), y = z of the photo (`y_source` of the gap_plane table under spec.recipe), hard and easy in two panels, one filled
-    triangle a feature with the 95 % intervals over slides in both directions, the diagonal y = x. Read from the `gap_plane` table (long.tsv); a feature without finite z values is named
-    in red, not drawn. The frame is square and taken from the data (both axes the same (lo, hi), `Z_FRAME_*`); the span is printed, and a figure with nothing drawn is an error."""
+    """x = z of wsi:raw (no gap: how well the places are told apart), y = z of the photo (`y_source` of the gap_plane table under spec.recipe), hard and easy in two panels, one
+    triangle a feature (colour `ink_of`; filled for a feature of `spec.marked`, else hollow) with the 95 % intervals over slides in both directions, the diagonal y = x. Read from the
+    `gap_plane` table (long.tsv); a feature without finite z values is named in red, not drawn. The frame is square and taken from the data (both axes the same (lo, hi), `Z_FRAME_*`); the span is printed, and a figure with nothing drawn is an error."""
     tab: pd.DataFrame = long_rows(out, 'gap_plane', spec.recipe)
     if not len(tab):
         raise ValueError(f'z_plane: no rows of `gap_plane [{spec.recipe}]` in {out / "long.tsv"}')
@@ -703,9 +703,8 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             if x is None or y is None:
                 undrawn.setdefault(feature, []).append(f'{st}: no {r["missing"]}')
                 continue
-            colour: str = gap_colour(feature, float(r['echo']))
-            mark(ax, x, y, PHOTO_MARKER, colour, xerr=(x - float(r['z_wsi_lo']), float(r['z_wsi_hi']) - x), yerr=(y - float(r['z_photo_lo']), float(r['z_photo_hi']) - y),
-                 capsize=2.0, size=PHOTO_PX * GAP_SCALE)
+            mark(ax, x, y, PHOTO_MARKER, ink_of(feature), xerr=(x - float(r['z_wsi_lo']), float(r['z_wsi_hi']) - x), yerr=(y - float(r['z_photo_lo']), float(r['z_photo_hi']) - y),
+                 capsize=2.0, size=PHOTO_PX * GAP_SCALE, filled=feature in spec.marked)
             drawn.add(feature)
             marks += [(feature, st, 'x', n, float(r[n])) for n in ('z_wsi', 'z_wsi_lo', 'z_wsi_hi')]
             marks += [(feature, st, 'y', n, float(r[n])) for n in ('z_photo', 'z_photo_lo', 'z_photo_hi')]
@@ -718,13 +717,14 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             ax.set_ylabel(f'z of {y_source} (the same places, with the real photo)', fontsize=8)
     frame_check('z_plane', spec, fig, marks, frame)
     head_colour: str = 'colour = feature'
-    head_shape: str = 'shape = what is drawn'
+    head_shape: str = 'triangle = the photo; fill = the recipe'
     handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
-    handles += [Line2D([], [], marker=PHOTO_MARKER, color=gap_colour(f, float(tab[tab['row'] == f]['echo'].iloc[0])), ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white',
+    handles += [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(ink_of(f), f in spec.marked),
                        label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else '') + ('' if f in drawn else ' -- not drawn: no data'))
                 for f in features]
     handles += [Line2D([], [], ls='', label=head_shape),
-                Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX * GAP_SCALE, markeredgecolor='white', label='photo (filled), 95 % interval over slides, both axes'),
+                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, True), label=f'photo (triangle), {Z_FILLED_LABEL}'),
+                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, False), label=f'photo (triangle), {Z_HOLLOW_LABEL}'),
                 Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=Z_DIAGONAL_LABEL)]
     leg: Legend = axes[0][-1].legend(handles=handles, title='', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0,
                                      labelspacing=1.0)
@@ -741,7 +741,7 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     note: str = (f'z = mean(s_pos - mu) / mean(sd) over the queries of a stratum (a ratio of means; the 95 % intervals resample slides). x: z of wsi:raw, y: z of {y_source}, '
                  f'negatives of {spec.recipe}. On the diagonal the gap costs nothing; the drop below it is what the gap costs, in units of the negatives\' spread; 1 - y / x = z_loss of the '
                  'gap_plane table. z is comparable across features (a common shift of a query\'s scores changes neither its rank nor z); consumed and spread are not. '
-                 'A feature without both z values is named in red.')
+                 'The bars are 95 % intervals over slides, both axes. A feature without both z values is named in red.')
     fig.suptitle(f'z plane: how well the places are told apart without the gap (x) and with the real photo (y)  [{spec.recipe}, {y_source}]', x=0.07, y=0.985, ha='left', fontsize=9, color=INK)
     fig.text(0.07, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=6.5, color=INK_SOFT)
     path: Path = out / f'z_plane{spec.tag}.png'

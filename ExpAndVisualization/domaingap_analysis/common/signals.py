@@ -1,7 +1,7 @@
 """The shared parts of the signal experiments of C (`C_signal_direction`: which cue to depend on, on the simulations) and D (`D_signal_validation`: does the chosen signal
 hold on the real photos): the recipes, the sources and the row ids they read, the common context of their claims and the verdict helpers. Every experiment of both uses `sig:`
 of `core/features/sig.py` (the fair path) and the "shift searched" measure; the signal is chosen on the SIMULATED columns only, the real photo is never used to set anything.
-The positions are the real photos' (the set `tile256`), taken as they are. The band edges of the ladder's first step (`F0_BAND`) are the half-height rings of a log-Gabor band
+The positions are the real photos' (the set `tile256`), taken as they are. The rings of `sig:poc-4-48`, the band 8 + 24, are the half-height rings of the log-Gabor bands
 (sigma / f0 = 0.55): r / f0 = exp(+-|ln 0.55| sqrt(2 ln 2)) = 0.50 .. 2.02, i.e. f0 = 8 -> rings 4-16, 24 -> 12-48, 8 + 24 -> 4-48. Registers nothing."""
 from __future__ import annotations
 
@@ -12,12 +12,11 @@ import pandas as pd
 from ExpAndVisualization.core.card.cells import row_id
 from ExpAndVisualization.core.card.tables import TableSpec, lookup
 from ExpAndVisualization.core.evalsets.queries import back_source, grid_source
+from ExpAndVisualization.core.features.coae import parse_coae, run_key
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED
 
 REAL: str = 'realistic'
 KNOWN: str = 'turn-known'
-SIMS: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')               # the simulators no arm trained on: where the signal is chosen
-F0_BAND: Dict[str, Tuple[int, int]] = {'8': (4, 16), '24': (12, 48), '8+24': (4, 48)}                       # the rings of a log-Gabor band's half height (module docstring)
 #: the measure name of a matcher's searched-shift row (`SEARCHED`, outside.py); `sig:<arg>` names its measures `<arg>, shift ...`
 FM_MEASURE: Dict[str, str] = {'fm:uni2-cls_avg': 'FM uni2 cls_avg cosine', 'fm:gigapath-cls_avg': 'FM gigapath cls_avg cosine'}
 #: the P group: CoAE xP2's place target's signals as ONE matcher (`sig:cofig`, core/features/sig.py: lp 8 + 24, pc, tw; each channel normalised on its own, the ten
@@ -26,9 +25,17 @@ P_GROUP: str = 'sig:cofig'
 
 
 def measure_of(feature: str, kind: str = SEARCHED) -> str:
-    """The measure of a feature the tables read: `<arg>, <kind>` of a `sig:` feature (kind SEARCHED = the searched-shift row, SHIFT0 = shift 0), the cosine of an FM (it has one
-    measure: `kind` is not used)."""
-    return FM_MEASURE[feature] if feature in FM_MEASURE else f'{feature[len("sig:"):]}, {kind}'
+    """The measure of a feature the tables read: `<arg>, <kind>` of a `sig:` feature (kind SEARCHED = the searched-shift row, SHIFT0 = shift 0), the cosine of an FM or of a
+    CoAE usage (`coae:`, named as `core/features/coae.py` names it; each has one measure: `kind` is not used)."""
+    if feature in FM_MEASURE:
+        return FM_MEASURE[feature]
+    if feature.startswith('coae:'):
+        dirname: str
+        epoch: Optional[int]
+        usage: str
+        dirname, epoch, usage = parse_coae(feature[len('coae:'):])
+        return f'CoAE {run_key(dirname, epoch)} {usage} cosine'
+    return f'{feature[len("sig:"):]}, {kind}'
 
 
 def row_of(feature: str, source: str, kind: str = SEARCHED) -> str:
@@ -59,15 +66,10 @@ def turn_of(sources: Sequence[str]) -> Tuple[str, ...]:
     return tuple(s for s in TURN_SOURCES if s in sources)
 
 
-def recipe_for(*sources: str) -> str:
-    """`realistic` where every source is a turn source, else `turn-known` (a pair that names a source without wrong turns is a ceiling)."""
-    return REAL if all(s in TURN_SOURCES for s in sources) else KNOWN
-
-
 STRATA: Tuple[str, ...] = ('hard', 'easy')
 CONTEXT: str = ('CONTEXT. Observation: learning the simulated gap did not work (A, B, C). The way out is a signal that is invariant by construction and still tells places apart; D shows which '
-                'one is chosen and why. Its result (the chosen signal) goes to E\'s phasetiles rows. Common to all four: the fair path of `core/features/sig.py`, the "shift searched" measure, '
-                'R@K_lattice, `realistic`; the choice reads simulated columns only. NOT SHOWN (all four): optimality; that the positions are the real photos\' (they are taken as they are); '
+                'one is chosen and why. Its result (the chosen signal) goes to E\'s phasetiles rows. Common to the signal experiments: the fair path of `core/features/sig.py`, the "shift searched" '
+                'measure, R@K_lattice, `realistic`; the choice reads simulated columns only. NOT SHOWN: optimality; that the positions are the real photos\' (they are taken as they are); '
                 'a single 256 px tile (low frequencies are affected by the taper: a lower bound).')
 
 

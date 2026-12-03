@@ -1,4 +1,4 @@
-"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B1: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (found_by_search); B3: the card's arms_by_source (`card`).
+"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B1: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (tables, `report`); B3: the card's arms_by_source and gain_by_domain (`card`).
 
 The photos are the queries of the evaluation set `fov` (a photo with an H and a scan that covers it whole) that are on the screening list. The real photo's result is
 not run here: it is read from the screening cache `ExpRealTest` (the same stage 1, the same arms, the same list; the stage-1 route only, a real photo has no oracle).
@@ -16,10 +16,11 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention report [--cache-job ExpGapDemo]
         the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
-        and ExpRealTest (no model), and found_by_search.png (the stage-1 route's found of each feature, slidewin against WinViT, a line a domain); and the found rate of
-        each arm on the real photos over the whole screening list (screening.py's estimator, report only)
+        and ExpRealTest (no model); and the found rate of each arm on the real photos over the whole screening list (screening.py's estimator, report only); tables only, no figure
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
-        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain (its folder in common/layout.py)
+        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
+        (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). This figure form was chosen on
+        2026-12-03, after B1's numbers had been seen; it is descriptive.
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """
@@ -30,7 +31,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -66,7 +67,7 @@ from ExpAndVisualization.core.slides.reading import open_slide                  
 from ExpAndVisualization.domaingap_analysis.common import coae_factors                                    # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import run as run_experiment                      # noqa: E402  (`run` here is this file's own command)
 from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                               # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.figures import found_by_search, found_missing          # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_YLIM, gain_tables                  # noqa: E402
 
 NAME: str = 'B_intervention'
 OWN: str = 'ExpGapDemo'                                # the cache job of the runs (a smoke run is -J SmokeGapDemo: its own tree)
@@ -78,6 +79,7 @@ PHOTOS_TSV: Path = report_dir(NAME) / 'photos.tsv'    # the photo set: one row a
 PHOTOS: Path = report_dir(NAME) / 'photos'
 NEAR_PX: float = 256.0                                 # "found and the answer is within this many level px of the ground truth"
 TRUTH_RANK: str = 'truth_rank_main_in_all'             # stage 2's truth table: the rank of the answer window among every window the first phase scored
+SEARCHES: Tuple[str, ...] = ('slidewin', 'winvit')     # the search heads of an arm (`Arm.search`)
 REAL_LIST: str = 'found on the screening list [real photos]'
 REAL_LIST_NOTE: str = ('Report only. The real photos of the WHOLE screening list, not B1\'s photos with an H: core/screening.py\'s estimator (story02\'s found(1819)). '
                        'rate1819 = the found share of the 1819 photos in / edge (hard 531 counted, easy 1288 estimated from the 198 listed: sample screen; '
@@ -280,7 +282,7 @@ def run(argv: List[str]) -> int:
 @dataclass(frozen=True)
 class Arm:
     """A row of `tables/B_intervention.tsv`: the label, the `--stage2` / `--stage3` the run used, the starts of the cache entry names they make, and the feature and the
-    search head (`slidewin` | `winvit`) the arm is, as the figure places it."""
+    search head (`SEARCHES`) the arm is."""
     label: str
     stage2: str
     stage3: str
@@ -293,6 +295,20 @@ class Arm:
 def read_arms(path: Path) -> List[Arm]:
     t: pd.DataFrame = pd.read_csv(path, sep='\t', dtype=str).fillna('')
     return [Arm(str(r['label']), str(r['stage2']), str(r['stage3']), str(r['s2']), str(r['s3']), str(r['feature']), str(r['search'])) for _, r in t.iterrows()]
+
+
+def arm_labels(arms: List[Arm]) -> Dict[Tuple[str, str], str]:
+    """(feature, search) -> the label of its arm. An unknown search or two arms of one (feature, search) is an error."""
+    label_of: Dict[Tuple[str, str], str] = {}
+    arm: Arm
+    for arm in arms:
+        if arm.search not in SEARCHES:
+            raise ValueError(f'{ARMS_TABLE.name}: arm {arm.label} has search {arm.search!r}; the searches are {SEARCHES}')
+        key: Tuple[str, str] = (arm.feature, arm.search)
+        if key in label_of:
+            raise ValueError(f'{ARMS_TABLE.name}: arms {label_of[key]} and {arm.label} are both {key}')
+        label_of[key] = arm.label
+    return label_of
 
 
 def only_child(parent: Cache.Address, kind: str) -> str:
@@ -538,7 +554,7 @@ def paired_search_table(pp: pd.DataFrame, spec: TableSpec, arms: List[Arm]) -> p
     """WinViT against slidewin of the same feature, the whole pipeline on the photos both have (`paired_line`: A = winvit, B = slidewin). One line per (feature, route,
     domain, `photo` first) and stratum, where both arms have rows; a feature without both arms has none."""
     out: List[Dict[str, Any]] = []
-    label_of: Dict[Tuple[str, str], str] = {(a.feature, a.search): a.label for a in arms}
+    label_of: Dict[Tuple[str, str], str] = arm_labels(arms)
     routes: List[str] = sorted({str(r) for r in pp['route']})
     domains: List[str] = ['photo'] + sorted({str(d) for d in pp['domain']} - {'photo'})
     st: str
@@ -558,6 +574,28 @@ def paired_search_table(pp: pd.DataFrame, spec: TableSpec, arms: List[Arm]) -> p
                     if line is not None:
                         out.append(line)
     return pd.DataFrame(out)
+
+
+def missing_points(rank: pd.DataFrame, arms: List[Arm], domains: Sequence[str]) -> List[str]:
+    """One line a (feature, stratum) with (search, domain) points that have no row in `rank` (the stage-1 route of `rank_table`): '<feature>, <stratum>: <search>: <domain>, ...'.
+    Empty when every point has its row."""
+    label_of: Dict[Tuple[str, str], str] = arm_labels(arms)
+    out: List[str] = []
+    stratum: str
+    feature: str
+    for stratum in screening.GROUPS:
+        for feature in dict.fromkeys(a.feature for a in arms):
+            missing: List[str] = []
+            domain: str
+            search: str
+            for domain in domains:
+                for search in SEARCHES:
+                    label: Optional[str] = label_of.get((feature, search))
+                    if label is None or not ((rank['row'] == f'{label}|stage1|{domain}') & (rank['col'] == stratum)).any():
+                        missing.append(f'{search}: {domain}')
+            if missing:
+                out.append(f'{feature}, {stratum}: {", ".join(missing)}')
+    return out
 
 
 def report(argv: List[str]) -> int:
@@ -580,16 +618,13 @@ def report(argv: List[str]) -> int:
     rank: pd.DataFrame = rank_table(pp, spec)
     frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank), ('paired: simulation - photo [pipeline]', paired_table(pp, spec)),
                                               ('paired: WinViT - slidewin [pipeline]', paired_search_table(pp, spec, arms)), (REAL_LIST, real_tab)]
-    arm_specs: List[Tuple[str, str, str]] = [(a.label, a.feature, a.search) for a in arms]
-    lacks: List[str] = found_missing(rank, arm_specs, ('photo',) + SIM_DOMAINS) + real_lacks
+    lacks: List[str] = missing_points(rank, arms, ('photo',) + SIM_DOMAINS) + real_lacks
     line: str
     for line in lacks:
         print(f'MISSING {NAME}: {line}', flush=True)
-    head: str = '' if not lacks else '**PARTIAL REPORT.** Missing data (missing points are not drawn in found_by_search; arms missing from the screening list have no rates):\n\n' + '\n'.join(f'- MISSING {line}' for line in lacks)
+    head: str = '' if not lacks else '**PARTIAL REPORT.** Missing data (a missing point has no row in the tables; arms missing from the screening list have no rates):\n\n' + '\n'.join(f'- MISSING {line}' for line in lacks)
     write_tables(frames, out, head)
     print((out / 'table.md').read_text(), flush=True)
-    figure_path: Path = found_by_search(rank, arm_specs, ('photo',) + SIM_DOMAINS, out)
-    print(f'figure: {figure_path}', flush=True)
     print(f'selection bias: only photos with an H and a covering scan are here; the hard photos no method ever found are not.', flush=True)
     print(f'timing: {NAME} report {time.time() - t0:.0f} s', flush=True)
     return PARTIAL_RC if lacks else 0
@@ -604,14 +639,17 @@ X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:inv
 
 
 def card_experiment() -> Experiment:
-    """B3: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked."""
+    """B3: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked.
+    `gain_by_domain` is A_phenomenon's figure (the same function, measure and y range) with a row of panels a feature, on the sources of `GAIN_SOURCES` this report scores."""
     feats: Tuple[coae_factors.Feature, ...] = tuple(coae_factors.FEATURES.values())
     sw: Tuple[str, ...] = tuple(f.sw for f in feats)
     wv: Tuple[str, ...] = tuple(f.wv for f in feats)
     grid: FigureSpec = FigureSpec('arms_by_source', REAL, x_order=X_ORDER, stat='hit100', cells=(sw, wv),
                                   marked=tuple(f.sw for f in coae_factors.WITH_P) + tuple(f.wv for f in coae_factors.WITH_P))
+    gain: FigureSpec = FigureSpec('gain_by_domain', REAL, pairs=coae_factors.GAIN_PAIRS, ylim=GAIN_YLIM)
+    tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL),) + gain_tables(REAL, coae_factors.GAIN_PAIRS, coae_factors.SOURCES)    # `paired`: the gain_by_domain figure's data
     return Experiment('B3_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
-                      coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), (TableSpec('rank', REAL),), (grid,),
+                      coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), tables, (grid, gain),
                       groups=tuple((f.name, (f.sw, f.wv)) for f in feats))
 
 

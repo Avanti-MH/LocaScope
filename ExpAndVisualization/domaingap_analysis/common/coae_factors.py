@@ -58,13 +58,15 @@ VARIANTS: Dict[str, Feature] = {f.name: f for f in (
     Feature('RP2', 'Uni2CoAE+RP2', 'cls', True, False, COAE_RP2),
     Feature('RV2', 'Uni2CoAE+RV2', 'cls', False, True, COAE_RV2),
     Feature('RPV2', 'Uni2CoAE+RPV2', 'cls', True, True, COAE_RPV2))}
-#: the variants of the whole-photo (`fov`) factor table, in B1's order: user 2026-12-03, B1's features; RPV2 out; E's L1 / L2 pairs and B3's grid follow from it
-FOV_FEATURES: Tuple[str, ...] = ('uni2', 'xV', 'xP2')
+#: the variants of the whole-photo (`fov`) factor table, in B1's order: user 2026-12-03, the full 2 x 2 of P and V (neither, V only, P only, P and V); E's L1 / L2 pairs and B3's grid
+#: follow from it
+FOV_FEATURES: Tuple[str, ...] = ('uni2', 'xV', 'xP2', 'RPV2')
 FEATURES: Dict[str, Feature] = {n: VARIANTS[n] for n in FOV_FEATURES}
 WITH_P: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.p)
 WITHOUT_P: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if not f.p)
 WITH_V: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.v)
 P_ONLY: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.p and not f.v)
+GAIN_PAIRS: Tuple[Tuple[str, str], ...] = tuple((f.wv, f.sw) for f in FEATURES.values())      # (WinViT, slidewin) of each feature: the panel rows of gain_by_domain (B3, E_coae_transfer)
 
 _f: Feature
 for _f in FEATURES.values():      # the legend names of the new scorers (`common/arms.py: LABELS`, which the report hands to every figure)

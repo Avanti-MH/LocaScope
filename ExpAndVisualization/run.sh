@@ -44,7 +44,7 @@ case "$MODE" in
     ;;
   analysis)
     # one analysis file of domaingap_analysis (A_phenomenon, C_signal_direction, D_signal_validation, E_closed_loop, M1_real): its experiments, the score step or the report
-    #   MODE=analysis ANALYSIS=D_signal_validation STEP=score|report NAMES=r100,a,ladder,d|all PART=k/n(score only: every n-th feature from the k-th) RUN=resume
+    #   MODE=analysis ANALYSIS=D_signal_validation STEP=score|report NAMES=r100,tol,a|all PART=k/n(score only: every n-th feature from the k-th) RUN=resume
     ANALYSIS="${ANALYSIS:?ANALYSIS=<module of domaingap_analysis>}"
     python -u -m "ExpAndVisualization.domaingap_analysis.$ANALYSIS" "${STEP:-report}" "${NAMES:-all}" "$RUN" ${PART:-} || rc=$?
     ;;

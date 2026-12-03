@@ -40,7 +40,7 @@ class FigureSpec:
     evalset: str = ''                    # draw the score files of this evaluation set (read by the report, with `features`) instead of the experiment's own frame; empty: the experiment's
     features: Tuple[str, ...] = ()       # with `evalset`: the feature specs whose score files are read
     tag: str = ''                        # added to the file name of scatter_e30 / shift, so two specs of one figure kind do not write one file
-    marked: Tuple[str, ...] = ()         # arms_by_source grid: the feature specs whose cell title is drawn in MARK_INK (they share a property the figure's note names)
+    marked: Tuple[str, ...] = ()         # the feature specs that share a property the figure names: arms_by_source grid draws their cell title in MARK_INK, z_plane their marker filled (the others hollow)
     pairs: Tuple[Tuple[str, str], ...] = ()      # gain_by_domain: a row of panels per (WinViT scorer spec, slidewin scorer spec) of one feature
     ylim: Tuple[float, ...] = ()         # gain_by_domain: the y range (low, high) of every panel, so two analyses can pin one range; empty: the data's own, shared by the panels
     panels: Tuple[str, ...] = ()         # tolerance: the panels left to right, each '<axis>@<domain>' (domaingap_analysis/common/tolerance.py AXES); empty for every other figure
@@ -78,6 +78,7 @@ DPI: int = 150
 PX: float = 72.0 / DPI                   # one output pixel in points
 MARKER_PX: float = 16.0                  # marker diameter (>= 8 px)
 RING_PX: float = 2.0                     # the white edge around a marker, so overlapping points stay apart
+HOLLOW_EDGE_PT: float = 1.6              # the coloured edge of a hollow marker, points
 CURVE_MARKER_PX: float = 12.0           # marker diameter on curves (shift, arms): many points share one line, so smaller than a scatter's population point
 CURVE_RING_PX: float = 1.0               # its white edge
 CURVE_DODGE_PX: float = 1.2              # level px between the rows of one shift step, so the error bars of overlapping curves stay apart
@@ -216,12 +217,19 @@ def wrapped_suptitle(fig: plt.Figure, text: str, fontsize: float) -> None:
 
 
 def mark(ax: plt.Axes, x: float, y: float, marker: str, colour: str, xerr: Tuple[float, float] | None = None, yerr: Tuple[float, float] | None = None, capsize: float = 0.0,
-         size: float = MARKER_PX, ring: float = RING_PX) -> None:
+         size: float = MARKER_PX, ring: float = RING_PX, filled: bool = True) -> None:
     """One population point: a marker with a white ring (overlapping points stay apart) over its error bars (`xerr` / `yerr` are the lower and upper distances), both in `colour`;
-    `size` / `ring` in output px (curves use the smaller CURVE_MARKER_PX: many points on one line)."""
+    `size` / `ring` in output px (curves use the smaller CURVE_MARKER_PX: many points on one line). Not `filled`: the hollow marker (`marker_style`)."""
     ax.errorbar([x], [y], xerr=None if xerr is None else [[xerr[0]], [xerr[1]]], yerr=None if yerr is None else [[yerr[0]], [yerr[1]]], fmt='none', ecolor=colour,
                 elinewidth=ERROR_PX * PX, alpha=ERROR_ALPHA, capsize=capsize, zorder=2)
-    ax.plot([x], [y], marker=marker, ls='', markersize=size * PX, markerfacecolor=colour, markeredgecolor='white', markeredgewidth=ring * PX, zorder=3)
+    ax.plot([x], [y], marker=marker, ls='', markersize=size * PX, zorder=3, **marker_style(colour, filled, ring))
+
+
+def marker_style(colour: str, filled: bool, ring: float = RING_PX) -> Dict[str, Any]:
+    """The face and edge of a marker, on the plot and in a legend: filled = `colour` with a white ring (`ring` output px), hollow = a white face with a `colour` edge."""
+    if filled:
+        return {'markerfacecolor': colour, 'markeredgecolor': 'white', 'markeredgewidth': ring * PX}
+    return {'markerfacecolor': 'white', 'markeredgecolor': colour, 'markeredgewidth': HOLLOW_EDGE_PT}
 
 
 def direct_labels(fig: plt.Figure, ax: plt.Axes, points: List[Tuple[float, float, str]]) -> None:
