@@ -147,7 +147,7 @@ def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 #: the signals of C3 (and of C2 sim / C2 photo) at ONE band, 8 + 24 (poc's rings 4-48: `common/signals.py`), in the order drawn, then the FM
 SIGNAL_ORDER: Tuple[str, ...] = ('sig:grey', 'sig:bp-8+24', 'sig:mono-8+24', 'sig:poc-4-48', 'sig:lp-8+24', 'fm:uni2-cls_avg')
 PHASE_SIGNALS: Tuple[str, ...] = ('phase:cofig-pc', 'phase:cofig-tw1-8')                  # xP2's target channels as single signals: phase congruency, the band-pass image bp1-8-wimg
-R100_ORDER: Tuple[str, ...] = SIGNAL_ORDER[:-1] + PHASE_SIGNALS + (P_GROUP,) + SIGNAL_ORDER[-1:]    # C3's x axis: the signals, pc and bp1-8-wimg, the P group, uni2 last (SIGNAL_ORDER stays: confusion)
+R100_ORDER: Tuple[str, ...] = SIGNAL_ORDER[:-1] + PHASE_SIGNALS + (P_GROUP,) + SIGNAL_ORDER[-1:]    # C3's x axis: the signals, pc and bp1-8-wimg, the P group, uni2 last (C4 confusion draws the same lines)
 R100_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H')
 R100_DODGE: float = 0.12                                    # x distance between the hollow and the filled point of one signal
 R100_COLUMN: str = 'R@100_lattice'                          # the column the conclusions read (`core.experiment.REPORT_HEADER` (3))
@@ -243,7 +243,7 @@ def signal_r100(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 # C4: where the true place and the confusers overlap per signal, and what the confusers look like (report only, from the existing score files)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-CONFUSION_ROWS: Tuple[str, ...] = tuple(row_of(f, s) for f in SIGNAL_ORDER for s in R100_SOURCES)
+CONFUSION_ROWS: Tuple[str, ...] = tuple(row_of(f, s) for f in R100_ORDER for s in R100_SOURCES)      # C3's lines (2026-12-04: pc, bp1-8-wimg and the P group too)
 CLAIMS['confusion'] = (
     'CONTEXT. C3 gives R@100 of each signal; this shows why: the score of the true place against the scores of everything else, per signal, aligned by H (`photo:H`, '
     '`turn-known`: a ceiling) and as the photo is (`photo:raw`, `realistic`: the conclusion). The more the two distributions overlap above the rank-100 line, the more places are '
@@ -258,9 +258,9 @@ CLAIMS['confusion'] = (
 
 def exp_confusion() -> Experiment:
     """Report only: the rank tables of C3 (the numbers the panels print) and the two figures."""
-    rows: Dict[str, Tuple[str, ...]] = {r: tuple(row_of(f, s) for f in SIGNAL_ORDER) for r, s in (R100_CEILING, R100_REAL)}
+    rows: Dict[str, Tuple[str, ...]] = {r: tuple(row_of(f, s) for f in R100_ORDER) for r, s in (R100_CEILING, R100_REAL)}
     return Experiment('C4_confusion', 'Where do the true place and the confusers overlap, per signal, and what do the confusers of grey and of lp look like?', 'tile256',
-                      R100_SOURCES, turn_of(R100_SOURCES), SIGNAL_ORDER, (REAL, KNOWN),
+                      R100_SOURCES, turn_of(R100_SOURCES), R100_ORDER, (REAL, KNOWN),
                       (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN])),
                       (FigureSpec(SCORE_DIST, REAL, rows=CONFUSION_ROWS, frame=SCORE_DIST, columns=(R100_CEILING, R100_REAL)),
                        FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in EXAMPLE_FEATURES), frame=CONFUSERS)),
