@@ -18,8 +18,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 #: them, and nothing of the training flow reads them.
 
 FRAMES: Tuple[str, ...] = ('scan', 'input')
+#: 't_weighted' is the band-pass image, rings `CoFigureConfig.t_band` (own amplitude kept, no 1/f). The string stays: it is stored in every
+#: checkpoint's config (cofig.signals) and compared to it; renaming = plan B (.claude/changespec/WAITING.md). The logs call it bp<lo>-<hi>-wimg.
 SIGNALS: Tuple[str, ...] = ('localphase', 'congruency', 't_weighted')
-#: every signal a Co-figure may hold -> its code in the names (`.sig<codes>` / `-sig<codes>`) and in the logs (CoFigure.part_names);
+#: every signal a Co-figure may hold -> its code in the run / directory names (`.sig<codes>` / `-sig<codes>`, on disk: 'tw' stays);
+#: the logs' column names are `CoFigure.part_names`;
 #: SIGNALS is the default set. `grey`: the canvas's grey itself, z-scored a canvas (the control of the phase signals: the same descriptor
 #: loss on plain intensity, 2026-12-03)
 SIGNAL_CODES: Dict[str, str] = {'localphase': 'lp', 'congruency': 'pc', 't_weighted': 'tw', 'grey': 'grey'}
@@ -113,7 +116,7 @@ class CoFigureConfig:
     pc_scales: Tuple[float, ...] = (4.0, 8.0, 16.0, 32.0)        # phase congruency
     lg_sigma:  float             = 0.55
     taper_px:  int               = 32
-    t_band:    Tuple[int, int]   = (1, 8)                        # T weighted: rings (cycles / 256 px)
+    t_band:    Tuple[int, int]   = (1, 8)                        # band-pass image 't_weighted': rings (cycles / 256 px); name stays: stored in checkpoints (plan B, .claude/changespec/WAITING.md)
     cell:      int               = 8
     tile:      int               = 256
     align:     bool              = True

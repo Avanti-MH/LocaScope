@@ -12,13 +12,13 @@ The views that share a target are decided by the mechanism (which views of a pla
 THE ALIGNED PATH below (`signal_maps`, `observations`, `place_targets` ... ) is not taken by training now; it is kept as it was:
 
     maps  = signal_maps(grey, cfg)                         # photo canvases [B, H, W] (0-255) -> {signal: [B, C, H // cell, W // cell]}
-    obs   = observations(maps, cfg)                        # [B, N, h, w], channel order `layout(cfg)`, T z-scored a version
+    obs   = observations(maps, cfg)                        # [B, N, h, w], channel order `layout(cfg)`, the band-pass image z-scored a version
     tg    = place_targets(obs, geos, cfg, versions, photo_px)   # the targets of each version, in the reference's frame
 
 THE SIGNALS (phasetiles' settings, computed by `RetrieverPhaseTiles.monogenic_signals`, batched; frequencies in cycles / 256 px):
     localphase   a monogenic vector [even, odd x, odd y] a frequency (`freqs`), unit at every pixel, averaged over the cell
     congruency   the phase congruency over `pc_scales` and its orientation: [pc, pc cos 2t, pc sin 2t]
-    t_weighted   T weighted on the rings `t_band`: the band of the image itself, averaged over the cell; z-scored a version over the
+    t_weighted   the band-pass image, rings `t_band` (own amplitude kept; logs call it bp<lo>-<hi>-wimg): averaged over the cell; z-scored a version over the
                  canvas's interior (the taper left out)
     grey         the canvas's grey itself (0-255), z-scored a canvas over its interior: the control target (plain intensity, no phase)
 
@@ -71,7 +71,7 @@ class Part:
 
 
 def layout(cfg: CoFigureConfig) -> List[Part]:
-    """The blocks of channels in `cfg.signals`' order; a scalar signal (t_weighted, grey) is one channel."""
+    """The blocks of channels in `cfg.signals`' order; a scalar signal (the band-pass image `t_weighted`, grey) is one channel."""
     out: List[Part] = []
     at: int = 0
     for s in cfg.signals:
@@ -89,10 +89,17 @@ def layout(cfg: CoFigureConfig) -> List[Part]:
 
 
 def part_names(cfg: CoFigureConfig) -> List[str]:
-    """A short name a part of `layout`, for the logs: lp<frequency> (local phase), else the signal's code (SIGNAL_CODES: pc, tw, grey)."""
+    """A short name a part of `layout`, for the logs: lp<frequency> (local phase), bp<lo>-<hi>-wimg (the band-pass image, rings lo-hi,
+    own amplitude kept; from `cfg.t_band`), else the signal's code (SIGNAL_CODES: pc, grey)."""
     out: List[str] = []
     for s in cfg.signals:
-        out += [f'lp{f:g}' for f in cfg.freqs] if s == 'localphase' else [SIGNAL_CODES[s]]
+        if s == 'localphase':
+            out += [f'lp{f:g}' for f in cfg.freqs]
+        elif s == 't_weighted':
+            lo, hi = cfg.t_band
+            out.append(f'bp{lo}-{hi}-wimg')
+        else:
+            out.append(SIGNAL_CODES[s])
     return out
 
 

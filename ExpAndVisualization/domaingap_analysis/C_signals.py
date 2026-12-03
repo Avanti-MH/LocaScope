@@ -158,7 +158,7 @@ CLAIMS['r100'] = ('CONTEXT. C3 sim chooses the signal on the simulations; C3 pho
                   'the signal", both listed; another signal beats `sig:lp-8+24` on `photo:raw` -> the choice was wrong, said so. Stated as it is: a scratch run '
                   '(scratch/diag ExpPhaseSeparation) had already shown poc about as good as lp under H and far worse on raw photos before this rule was written. The paired tables '
                   '(sig:lp-8+24 against each other signal, the same queries) are report only: added 2026-12-03 after C4\'s numbers were seen; no verdict. The P group (`sig:cofig`, '
-                  'xP2\'s target\'s signals as one matcher: lp 8 + 24, pc, tw, each channel normalised on its own and weighted 1 / 10) is drawn beside the signals: report only, '
+                  'xP2\'s target\'s signals as one matcher: lp 8 + 24, pc, bp1-8-wimg, each channel normalised on its own and weighted 1 / 10) is drawn beside the signals: report only, '
                   'added 2026-12-03 after C4\'s other numbers were seen and before any P group number; its weights were fixed in the change spec before it was scored. It is a '
                   'stand-in for what the target holds, not the training loss.')
 

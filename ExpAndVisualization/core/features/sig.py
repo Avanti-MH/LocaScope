@@ -11,7 +11,7 @@ Grammar of `<signal>`:  <kind>-<f0>[+<f0>...][@<sigma>][/p<pool>]   kind: lp (un
                         poc-<f0>[+<f0>...][@<sigma>]                unit phasors on the rings 1..127 under the log-Gabor envelope of the f0s (each band the same total weight):
                                                                     the poc of lp's band
                         grey | grad | ngf[/p<pool>]               8 px grey | Sobel gradient magnitude | normalised gradient field
-                        cofig[/p<pool>]                           the signals of CoAE xP2's place target (`cofig_signals.P_TARGET`: lp 8 + 24, pc, tw; 10 channels), each
+                        cofig[/p<pool>]                           the signals of CoAE xP2's place target (`cofig_signals.P_TARGET`: lp 8 + 24, pc, bp1-8-wimg; 10 channels), each
                                                                   channel normalised on its own, the channels weighted equally
 """
 from __future__ import annotations
@@ -189,7 +189,7 @@ def build_ngf(grey: torch.Tensor, spec: SignalSpec) -> torch.Tensor:
 
 @register(SIGNAL_BUILDERS, 'cofig')
 def build_cofig(grey: torch.Tensor, spec: SignalSpec) -> torch.Tensor:
-    """CoAE's own signals of xP2's place target (`CoFigure.signal_pixels` under `P_TARGET`, `layout` order: lp8 [3], lp24 [3], pc [3], tw [1, z-scored over the tile's
+    """CoAE's own signals of xP2's place target (`CoFigure.signal_pixels` under `P_TARGET`, `layout` order: lp8 [3], lp24 [3], pc [3], bp1-8-wimg [1, z-scored over the tile's
     interior]) at every pixel: [n, 10, 256, 256]; COFIG_CHUNK tiles a call."""
     return torch.cat([signal_pixels(grey[s:s + COFIG_CHUNK], P_TARGET) for s in range(0, len(grey), COFIG_CHUNK)])
 

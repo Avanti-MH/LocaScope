@@ -21,7 +21,7 @@ R100_CEILING: Tuple[str, str] = (KNOWN, 'photo:H')          # hollow: the photo 
 R100_REAL: Tuple[str, str] = (REAL, 'photo:raw')            # filled: the photo as it is, the four quarter turns candidates (the conclusion)
 #: the measure name of a matcher's searched-shift row (`SEARCHED`, outside.py); `sig:<arg>` names its measures `<arg>, shift ...`
 FM_MEASURE: Dict[str, str] = {'fm:uni2-cls_avg': 'FM uni2 cls_avg cosine', 'fm:gigapath-cls_avg': 'FM gigapath cls_avg cosine'}
-#: the P group: CoAE xP2's place target's signals as ONE matcher (`sig:cofig`, core/features/sig.py: lp 8 + 24, pc, tw; each channel normalised on its own, the ten
+#: the P group: CoAE xP2's place target's signals as ONE matcher (`sig:cofig`, core/features/sig.py: lp 8 + 24, pc, bp1-8-wimg; each channel normalised on its own, the ten
 #: channels weighted equally, as the target's loss weighs its channels, each by its own sd). A stand-in for what the target holds, not the training loss. Report only.
 P_GROUP: str = 'sig:cofig'
 

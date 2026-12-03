@@ -106,7 +106,8 @@ def t_a2_grey_signal() -> str:
     assert n_channels(cfg) == 1 and n_moments(cfg) == 2, (n_channels(cfg), n_moments(cfg))
     assert part_names(cfg) == ['grey'] == [SIGNAL_CODES['grey']], part_names(cfg)
     assert layout(cfg) == [Part('grey', 0, 1, 0, False)], layout(cfg)
-    assert part_names(CoFigureConfig()) == ['lp8', 'lp24', 'pc', 'tw'], 'the names so far do not move'
+    assert part_names(CoFigureConfig()) == ['lp8', 'lp24', 'pc', 'bp1-8-wimg'], 'the names so far do not move'
+    assert part_names(CoFigureConfig(signals=('t_weighted',), t_band=(5, 48))) == ['bp5-48-wimg'], 'the band-pass name follows t_band'
     g: torch.Tensor = torch.rand(2, 320, 320, generator=torch.Generator().manual_seed(0)).to(DEV) * 255
     x: torch.Tensor = signal_pixels(g, cfg)
     assert x.shape == (2, 1, 320, 320), x.shape
@@ -117,19 +118,19 @@ def t_a2_grey_signal() -> str:
     moved: float = float((signal_pixels(3 * g + 10, cfg) - x).abs().max())          # the z-score: no brightness, no contrast
     assert moved < 1e-4, moved
     assert place_moments(g, cfg, 256, 4, 0.0).shape == (2, 2, 4, 4)
-    tw: CoFigureConfig = CoFigureConfig(signals=('t_weighted',))                    # t_weighted by hand: the same numbers, bit for bit
-    f, _, _, r = windowed_spectrum(g, tw.taper_px)
-    lo, hi = tw.t_band
+    bandpass: CoFigureConfig = CoFigureConfig(signals=('t_weighted',))              # the band-pass image by hand: the same numbers, bit for bit
+    f, _, _, r = windowed_spectrum(g, bandpass.taper_px)
+    lo, hi = bandpass.t_band
     ring: torch.Tensor = ((r >= lo - 0.5) & (r < hi + 0.5)).float()
     m: torch.Tensor = torch.fft.ifft2(f * ring).real[:, None]
-    p: int = tw.taper_px
+    p: int = bandpass.taper_px
     m_in: torch.Tensor = m[..., p:320 - p, p:320 - p]
     hand: torch.Tensor = (m - m_in.mean(dim=(2, 3), keepdim=True)) / m_in.std(dim=(2, 3), keepdim=True).clamp(min=1e-6)
-    assert torch.equal(signal_pixels(g, tw), hand), 't_weighted moved'
+    assert torch.equal(signal_pixels(g, bandpass), hand), 'the band-pass image moved'
     for bad in (('nosuch',), ()):
         assert _raises(lambda b=bad: CoaeConfig(cofig=replace(CoaeConfig().cofig, signals=b))), f'signals {bad}'
     return (f'grey: 1 channel, 2 moments, interior mean off {mean_off:.1e}, sd off {sd_off:.1e}, under 3 g + 10 it moves {moved:.1e}; '
-            f't_weighted equals the hand-made form; unknown and empty signals raise')
+            f'the band-pass image equals the hand-made form; unknown and empty signals raise')
 
 
 # ── the alignment ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -370,7 +371,7 @@ def t_j_losses() -> str:
     whole = sum(float(t_) * s_ for t_, s_ in zip(terms, sizes)) / sum(sizes)
     assert len(terms) == 4 and abs(whole - float(recon_point(off, tg, sc))) < 1e-4, (whole, float(recon_point(off, tg, sc)))
     ag = agreement(tg.mean, tg.mean, tg.valid, sc, CFG.cofig)
-    assert list(ag) == part_names(CFG.cofig) == ['lp8', 'lp24', 'pc', 'tw'] and all(v['cos'] > 0.999 and v['mse'] < 1e-10 for v in ag.values()), ag
+    assert list(ag) == part_names(CFG.cofig) == ['lp8', 'lp24', 'pc', 'bp1-8-wimg'] and all(v['cos'] > 0.999 and v['mse'] < 1e-10 for v in ag.values()), ag
     assert agreement(off, tg.mean, tg.valid, sc, CFG.cofig)['pc']['cos'] < 0.9
     pm_ = torch.randn(4, 29, 4, 4)                                  # a place descriptor [B, M, c, c] (CoFigure.shared_moments)
     pw = torch.ones(4, 4, 4)

@@ -1,13 +1,13 @@
 '''The training log's layout: a fixed-width table, a row every `log_every` steps (the window's means), its header at the start and
 at every epoch; the layer mix on a line of its own every `mix_every` steps; an epoch's summary.
 
-    step  ep |   loss  recon   lp8  lp24    pc    tw  place |  wait  sync   sim  targ   fwd   bwd   opt |   n blank s/step tiles/s | make: cand  wall  pack   read   work    cpu pids |  mem
-      20   0 |  3.908  1.077 1.010 1.020 1.060 1.100  2.831 |  0.01  0.00  0.30  0.21  1.80  3.90  0.05 | 128   0.0   4.50    910 |       0.01  8.80  0.10   16.0   40.0   39.0   10 |  71.2
+    step  ep |   loss  recon   lp8  lp24    pc bp1-8-wimg  place |  wait  sync   sim  targ   fwd   bwd   opt |   n blank s/step tiles/s | make: cand  wall  pack   read   work    cpu pids |  mem
+      20   0 |  3.908  1.077 1.010 1.020 1.060     1.100  2.831 |  0.01  0.00  0.30  0.21  1.80  3.90  0.05 | 128   0.0   4.50    910 |       0.01  8.80  0.10   16.0   40.0   39.0   10 |  71.2
 
   the losses   loss = w_recon recon + w_pool place (+ w_koleo koleo, w_adv (fit + lam conf): only when their weights are > 0, not in
                the table, in log.tsv)
                recon  the Co-figure reconstruction (channels on one scale); after it the same a signal: lp8, lp24 (local phase),
-                      pc (congruency), tw (T weighted) -- point: scaled MSE, their channel-weighted mean is recon; vdist: NLL
+                      pc (congruency), bp1-8-wimg (the band-pass image, rings 1-8, own amplitude kept) -- point: scaled MSE, their channel-weighted mean is recon; vdist: NLL
                place  cls' linear prediction of the place descriptor (the raw first and second moments of the Co-figure over 4 x 4
                       cells), scaled MSE
   the seconds  wait   this process waiting for its next batch (> 0: the data is the bottleneck)
@@ -40,7 +40,7 @@ Col = Tuple[str, str, int, Optional[int]]              # (key, title, width, dec
 def columns(parts: Sequence[str] = ()) -> List[Col]:
     """The table's columns: the reconstruction a signal (`parts`: CoFigure.part_names, keys r_<part>) after `recon`, then `pool`
     (titled place: cls''s prediction of the place descriptor)."""
-    recon: List[Col] = [('recon', 'recon', 6, 3)] + [(f'r_{p}', p, 6, 3) for p in parts] + [('pool', 'place', 6, 3)]
+    recon: List[Col] = [('recon', 'recon', 6, 3)] + [(f'r_{p}', p, max(6, len(p)), 3) for p in parts] + [('pool', 'place', 6, 3)]
     return _HEAD + recon + _TAIL
 
 

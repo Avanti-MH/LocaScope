@@ -181,9 +181,10 @@ register(PHASES, 'lp')(partial(PhaseMapPart, 'lp', 'localphase', 'local phase ma
 register(PHASES, 'pc')(partial(PhaseMapPart, 'pc', 'congruency', 'phase congruency map'))
 register(PHASES, 'T18')(partial(PhaseTPart, 'T18', 'weighted', '1-8'))
 
-#: the Co-figure kinds' labels (the measures read `<label>, shift 0` / `<label>, shift searched`); the kinds are `CofigSignals.COFIG_KINDS`
+#: the Co-figure kinds' labels (the measures read `<label>, shift 0` / `<label>, shift searched`); the kinds are `CofigSignals.COFIG_KINDS`; the band-pass image's label is made from its `t_band`
+#: (the kind keys `cofig-tw1-8` / `cofig-tw5-48` stay: they are in score-file paths and cache ids)
 COFIG_LABELS: Dict[str, str] = {'cofig-lp': 'local phase map (Co-figure)', 'cofig-pc': 'phase congruency map (Co-figure)',
-                                'cofig-tw1-8': 'T weighted 1-8 map (Co-figure)', 'cofig-tw5-48': 'T weighted 5-48 map (Co-figure)'}
+                                **{k: f'bp{c.t_band[0]}-{c.t_band[1]}-wimg map (Co-figure)' for k, c in COFIG_KINDS.items() if 't_weighted' in c.signals}}
 _kind: str
 for _kind in COFIG_KINDS:
     register(PHASES, _kind)(partial(PhaseMapPart, _kind, _kind, COFIG_LABELS[_kind], builder='cofig'))

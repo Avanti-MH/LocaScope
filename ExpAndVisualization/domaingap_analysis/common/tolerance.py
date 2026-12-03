@@ -267,7 +267,7 @@ SHARED_CLAIM: str = (
     'perspective H, the errored points by a linear warp about the tile centre; imaging: no simulator pass at zero) and is not in the contrast. NOT SHOWN:other bands; other simulators (the geometry panels of C3 sim use sim-ad-chroma4 only); errors together; perspective and lens; '
     'anything but a single 256 px tile. THE RULES were written 2026-12-03, before any C3 number, but after the numbers of C4 and of the scratch run ExpPhaseSeparation; the '
     'photo:raw numbers of C3 photo\'s first step were already seen in C4 (grey 0.51, uni2 0.45, lp 0.44): that step is not a blind test. THE P GROUP (`sig:cofig`, report only, added '
-    '2026-12-03 before any C3 number): the signals of CoAE xP2\'s place target (lp 8 + 24, pc over scales 4-32, tw on the rings 1-8: not one band) as one matcher, each of '
+    '2026-12-03 before any C3 number): the signals of CoAE xP2\'s place target (lp 8 + 24, pc over scales 4-32, the band-pass image on the rings 1-8 (bp1-8-wimg): not one band) as one matcher, each of '
     'the 10 channels normalised on its own and weighted 1 / 10, one shift for all; a stand-in for what the target holds, not the training loss. Its lines and its paired and '
     'contrast tables are report only: no verdict reads them.')
 
