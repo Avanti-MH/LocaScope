@@ -291,7 +291,7 @@ def confusers_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins:
     """The drawn examples and their confusers of the `confusers` figures (`card.confusion.confusers`); `evalset` names the set the figure reads the tiles of."""
     places: Dict[str, CellPlaces] = places_of(es, cells)
     have: Set[str] = {c.feature for c in cells}
-    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), GROUPS) for fs in exp.figures
+    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), GROUPS, fs.select) for fs in exp.figures
                                  if fs.frame == 'confusers']
     out: pd.DataFrame = pd.concat(parts, ignore_index=True)
     out.insert(0, 'evalset', exp.evalset)

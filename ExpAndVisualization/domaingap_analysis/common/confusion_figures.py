@@ -16,8 +16,8 @@ import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.cells import row_parts                                                                    # noqa: E402
-from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, DRAW_SEED, DRAWS, HIT_K, RANKED_STRATA, TOP, chosen_label, outcome_label,   # noqa: E402
-                                                     strata_order)
+from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, HIT_K, SELECTIONS, TOP, Selection,   # noqa: E402
+                                                     outcome_label)
 from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, REFERENCE, FigureSpec, feature_label, figure, style_axes,   # noqa: E402
                                               wrapped_suptitle)
 from ExpAndVisualization.core.screening import GROUPS                                                                        # noqa: E402
@@ -221,7 +221,7 @@ def tile_title(text: str) -> str:
 
 @figure(CONFUSERS)
 def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file a stratum (`GROUPS`), `confusers_<recipe>_<group>.png`: a row per chosen query (the outcomes in `strata_order`, then the draws; an empty outcome is a row that
+    """One file a stratum (the `spec.select` strategy's groups), `confusers<tag>_<recipe>_<group>.png`, from the frame rows of its own `select`: a row per chosen query (the outcomes of the strategy, then the draws; an empty outcome is a row that
     says none; the query's title says how it was chosen), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. A candidate scored against the query turned k times is shown
     turned back (np.rot90(tile, -k)): in the query's direction. Returns the last path (`out` when nothing is drawn)."""
     from ExpAndVisualization.core.contract import TILE                                                     # noqa: PLC0415
@@ -232,7 +232,8 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     from ExpAndVisualization.core.slides.reading import open_slide                                          # noqa: PLC0415
     labels: Dict[str, str] = dict(spec.labels)
     rids: Tuple[str, ...] = spec.rows
-    data: pd.DataFrame = frame[(frame['recipe'] == spec.recipe) & frame['row'].isin(rids)]
+    selection: Selection = SELECTIONS[spec.select]
+    data: pd.DataFrame = frame[(frame['recipe'] == spec.recipe) & frame['row'].isin(rids) & (frame['select'] == spec.select)]
     if not len(data):
         print(f'{CONFUSERS} [{spec.recipe}]: no drawn example of the rows {rids}; no figure', flush=True)
         return out
@@ -246,14 +247,16 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     blank: np.ndarray = np.full((TILE, TILE, 3), UNREAD_GREY, dtype=np.uint8)
     path: Path = out
     group: str
-    for group in GROUPS:
+    for group in selection.groups(GROUPS):
         sub: pd.DataFrame = data[data['group'] == group]
         lines: List[Tuple[str, Optional[int]]] = []                 # (outcome, draw); draw None: the outcome has no query
+        counts: Dict[str, int] = {}                                 # outcome label -> how many queries of the group qualify
         outcome: Tuple[bool, ...]
-        for outcome in strata_order(len(rids)):
+        for outcome in selection.outcomes(len(rids)):
             name: str = outcome_label(features, outcome)
             draws: List[int] = sorted(int(d) for d in sub.loc[sub['outcome'] == name, 'draw'].unique())
             lines += [(name, d) for d in draws] if draws else [(name, None)]
+            counts[name] = int(sub.loc[sub['outcome'] == name, 'stratum_n'].iloc[0]) if draws else 0
         fig: plt.Figure
         axes: np.ndarray
         fig, axes = plt.subplots(len(lines), n_cols, figsize=(TILE_IN * n_cols, (TILE_IN + TITLE_IN) * len(lines)), squeeze=False)
@@ -325,15 +328,11 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                     if not readable[(rid, slot)]:
                         ax.text(0.5, 0.5, 'does not read', transform=ax.transAxes, ha='center', va='center', fontsize=7, color=INK)
         wrapped_suptitle(fig, f'Examples of confusers, {group}: the query ({source}), its true place and the top {TOP} confusers of each signal [{spec.recipe}]; a turned candidate is '
-                              'shown turned back to the query\'s direction', 10)
-        ranked: str = ''.join(f'{outcome_label(features, o)} (listed first): the {n} queries of the largest {features[0]} rank, ties by qid ("{chosen_label(features, o)}"); '
-                              'chosen to show the failure, a rule set after the counts per stratum were seen, not a random sample. '
-                              for o, n in RANKED_STRATA.items() if len(o) == len(rids))
-        note: str = (f'Strata = group x (hit: centre-aligned rank <= {HIT_K}, per signal). {ranked}Every other stratum ("seeded"): {DRAWS} queries drawn without replacement '
-                     f'from the qids in order (seed {DRAW_SEED}). Distinct places: a confuser within {float(es.config["same_place"]) * TILE:g} px (Chebyshev) of a higher one is '
-                     'skipped.')
+                              f'shown turned back to the query\'s direction{selection.title(features, counts)}', 10)
+        note: str = (f'Strata = group x (hit: centre-aligned rank <= {HIT_K}, per signal). {selection.rule(features)}Distinct places: a confuser within '
+                     f'{float(es.config["same_place"]) * TILE:g} px (Chebyshev) of a higher one is skipped.')
         fig.text(0.01, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=7, color=INK_SOFT)
-        path = out / f'{CONFUSERS}_{spec.recipe}_{group}.png'
+        path = out / f'{CONFUSERS}{spec.tag}_{spec.recipe}_{group}.png'
         fig.savefig(path, dpi=DPI, bbox_inches='tight')
         plt.close(fig)
     return path
