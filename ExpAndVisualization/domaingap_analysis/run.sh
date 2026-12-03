@@ -7,7 +7,7 @@
 # pinned to its own 12 cpus (realtest_cpusets / realtest_pin), and a worker that is done takes the next unit (a flock'ed counter): no per-arm barrier, no idle GPU while
 # one big slide of one arm is still running.
 #   MODE=run     [DOMAINS=sim-ad-chroma4,sim-only-blur,sim-only-colour] [ARMS=slidewin_uni2,winvit_uni2,...]  -J ExpGapDemo     -> result/cache/ExpGapDemo/
-#   MODE=report  [ARMS=...]  (no model: sbatch --gpus-per-node=1 --cpus-per-task=12 --mem=60G)                                  -> results/domaingap_analysis/B_intervention/
+#   MODE=report  [ARMS=...]  (no model: sbatch --gpus-per-node=1 --cpus-per-task=12 --mem=60G)                                  -> the report folder of B_intervention (common/layout.py)
 # Knobs: DOMAINS (comma list of simulated domains, written to photos.tsv at the start of a run), ARMS (labels of tables/B_intervention.tsv, default all), ROUTE (stage1 |
 #   oracle | both, default both), LIMIT (the first N shots of each slide: a smoke run), SLIDES (slide indices, e.g. "3"; for a smoke on one small slide with
 #   sbatch --gpus-per-node=1 --cpus-per-task=12 --mem=100G -J SmokeGapDemo), STAGE1, SEG, STAGE2_BATCH, STAGE3_TOPK, EXTRA, SAVE_PHOTOS=1 (keep the made photos as png).

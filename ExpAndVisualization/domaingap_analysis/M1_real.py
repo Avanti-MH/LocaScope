@@ -1,7 +1,7 @@
 """M1Real -- position known (a ceiling): the centre-aligned read of tile256, uni2 cls_avg and CoAE xP2 cls; conclusions come from the lattice columns and from F. The first read of
 the tile256 evaluation set; B and F draw their figures from these score files (`FigureSpec.evalset`).
 
-    python -m ExpAndVisualization.domaingap_analysis.M1_real <score|report> [all] [resume|fresh]     -> results/domaingap_analysis/M1Real/
+    python -m ExpAndVisualization.domaingap_analysis.M1_real <score|report> [all] [resume|fresh]     -> its folder in common/layout.py (M1Real)
 """
 from __future__ import annotations
 

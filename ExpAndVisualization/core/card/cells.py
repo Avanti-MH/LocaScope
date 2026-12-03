@@ -101,3 +101,16 @@ class TwinCell:
 def row_id(feature: str, measure: str, source: str) -> str:
     """The `feature|measure|source` id of a row of the per-query and per-twin frames."""
     return f'{feature}|{measure}|{source}'
+
+
+def row_feature(rid: str) -> str:
+    """The feature spec of a `feature|measure|source` row id (what precedes the first '|')."""
+    return rid.partition('|')[0]
+
+
+def row_parts(rid: str) -> Tuple[str, str, str]:
+    """(feature, measure, source) of a `feature|measure|source` row id (the feature is before the first '|', the source after the last)."""
+    feature: str = row_feature(rid)
+    source: str = rid.rpartition('|')[2]
+    measure: str = rid[len(feature) + 1:len(rid) - len(source) - 1]
+    return feature, measure, source

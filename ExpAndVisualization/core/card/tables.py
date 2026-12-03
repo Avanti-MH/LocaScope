@@ -71,11 +71,14 @@ Table = Callable[[pd.DataFrame, TableSpec], pd.DataFrame]
 TABLES: Dict[str, Table] = {}
 #: table key -> the sentence printed under its heading in table.md (`table(name, note=...)` fills it; a table file may register its own)
 TABLE_NOTES: Dict[str, str] = {}
+#: table key -> True when the table is one statement over ALL of `TableSpec.features` (a count or a rule across them): with a group missing it is skipped, never narrowed
+TABLE_WHOLE: Dict[str, bool] = {}
 
 
-def table(name: str, note: str = '') -> Callable[[Table], Table]:
+def table(name: str, note: str = '', whole: bool = False) -> Callable[[Table], Table]:
     if note:
         register(TABLE_NOTES, name)(note)
+    register(TABLE_WHOLE, name)(whole)
     return register(TABLES, name)
 
 

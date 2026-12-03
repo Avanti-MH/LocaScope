@@ -46,7 +46,6 @@ import queue
 import sys
 import threading
 import time
-import traceback
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
@@ -71,8 +70,9 @@ from locascope.training.WinEmbed.Embed import EmbedVisit, VisitPrep, embed_loss,
 from locascope.training.WinEmbed.Labels import LabelConfig                    # noqa: E402
 from locascope.training.WinEmbed.Metrics import KS, recall_at                 # noqa: E402
 from locascope.training.WinEmbed.Runtime import (all_sum, broadcast_parameters, dist_done, dist_init,   # noqa: E402
-                                          gather_objects, plain_args, sync_gradients, wandb_finish,
-                                          wandb_init, wandb_log)
+                                          gather_objects, plain_args, sync_gradients,
+                                          wandb_finish, wandb_init, wandb_log)
+from locascope.training.Ranks import run_ranked                                     # noqa: E402
 from locascope.training.WinEmbed.Usage import UsageMeter, advice, usage_lines   # noqa: E402
 from locascope.training.WinEmbed.Steps import first_phase_rank, grads_finite, idle_step, scaled_lr   # noqa: E402
 from locascope.training import Resume                                             # noqa: E402
@@ -719,6 +719,7 @@ def main() -> int:
         console=True)
     if args.dry_run:
         say('dry run: nothing opened, nothing written', console=True)
+        dist_done()
         return 0
     if args.real_val:
         # the list is made once, by rank 0, before anything reads it; one that is already there is read as it is, never made again
@@ -934,20 +935,9 @@ def main() -> int:
 
 
 def run() -> int:
-    """`main`, and with several processes an error ends THIS process at once. A process that raises is not over
-    until its interpreter has shut down, and that waits on the process group the others are inside of: the
-    others, held up in a collective for the dead one, are found out by the NCCL watchdog ten minutes later
-    (job 592907 lost the real error to a timeout that hid it). `os._exit` is what torchrun can see at once, and
-    it then ends the others."""
-    try:
-        return main()
-    except Exception:                                                          # noqa: BLE001
-        if int(os.environ.get('WORLD_SIZE', '1')) <= 1:
-            raise
-        traceback.print_exc()
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(1)
+    """`main` under `training/Ranks.run_ranked`: a process torchrun started leaves in one way only, ending the whole job at once
+    with its cause printed (the reason is `Ranks`')."""
+    return run_ranked(main)
 
 
 if __name__ == '__main__':

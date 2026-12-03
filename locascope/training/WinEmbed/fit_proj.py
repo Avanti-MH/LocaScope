@@ -38,7 +38,6 @@ import math
 import os
 import sys
 import time
-import traceback
 import zlib
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -57,11 +56,13 @@ from locascope.core.query_sim.FovSupply import fov_from_args                    
 from locascope.core.networks.Checkpoints import save_rerank_checkpoint                       # noqa: E402
 from locascope.core.networks.WinEmbedNet import ProjCfg, WinProjector                        # noqa: E402
 from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, phase_configs        # noqa: E402
+from locascope.core.stage2_retrieval.Context import LevelNotPrepared, SlideLevels         # noqa: E402
 from locascope.host.cpu import CpuBudget                                                    # noqa: E402
 from locascope.cli.bench.BenchCommon import require_gpu_if_allocated                        # noqa: E402
 from locascope.training.WinEmbed import train                                               # noqa: E402
 from locascope.training.WinEmbed.RealPhotos import DATASET as REAL_PHOTO_DATASET             # noqa: E402
 from locascope.training.WinEmbed.Runtime import dist_done, dist_init, gather_objects, plain_args   # noqa: E402
+from locascope.training.Ranks import run_ranked                                           # noqa: E402
 from locascope.training.WinEmbed.Visits import MemoryFeatureStore, drawn_levels              # noqa: E402
 
 #: the dimensions the explained variance is reported at
@@ -259,7 +260,8 @@ def encode_and_sample(my_slides: Sequence[Tuple[str, str, str]], make_retriever:
                       first_level_only: bool) -> Sampled:
     '''Each slide of `my_slides`: its levels (`drawn_levels`) read from the disk cache or encoded, and from each level and shape
     `per_level` windows drawn. `first_level_only`: the slide's first level alone (it is for the width of a tile feature).
-    The slide's features (its store in `stores`, the one `make_retriever` made) are let go of before the next slide.'''
+    The slide's features (its store in `stores`, the one `make_retriever` made) are let go of before the next slide.
+    A level that cannot be prepared ends the run (`Context.LevelNotPrepared`); a level where no region holds a tile does not apply.'''
     masks: MaskMaker = MaskMaker(MASK_RECIPES['hest'], mask_job, device)
     got: Sampled = Sampled()
     for dataset, name, path in my_slides:
@@ -275,16 +277,20 @@ def encode_and_sample(my_slides: Sequence[Tuple[str, str, str]], make_retriever:
         retriever: Any = make_retriever(name)
         retriever.build(wsi, mask)
         store: MemoryFeatureStore = retriever.search.feature_store
+        levels_geo: SlideLevels = retriever.search.levels               # the bound slide's levels (set by build)
         for level in levels[:1] if first_level_only else levels:
             disk0: int = store.from_disk
             t0: float = time.perf_counter()
             try:
+                if not levels_geo.geometry(level)[1]:                   # no region holds a tile: does not apply, as in route
+                    say(f'{dataset} {name} L{level}: no region holds a tile -- does not apply')
+                    continue
                 feats: Any = retriever.search.level_features(level)
             except FloatingPointError:
                 raise
-            except Exception as exc:                                                  # noqa: BLE001
-                say(f'{dataset} {name} L{level}: {type(exc).__name__}: {exc} -- skipped')
-                continue
+            except Exception as exc:                                    # noqa: BLE001  (re-raised as the run's end)
+                say(f'{dataset} {name} L{level}: {type(exc).__name__}: {exc} -- the level cannot be prepared, the run ends')
+                raise LevelNotPrepared(level, levels_geo.ds(level), exc) from exc
             seconds: float = time.perf_counter() - t0
             grids: List[torch.Tensor] = [g for main, offset in feats.tensors for g in (main, offset) if g.numel()]
             if not grids:
@@ -535,17 +541,8 @@ def main() -> int:
 
 
 def run() -> int:
-    '''`main`, and with several processes an error ends THIS process at once (`train.run`'s reason: a process that raises waits on the
-    process group the others are inside of, and they would only be found out by the timeout).'''
-    try:
-        return main()
-    except Exception:                                                          # noqa: BLE001
-        if int(os.environ.get('WORLD_SIZE', '1')) <= 1:
-            raise
-        traceback.print_exc()
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(1)
+    '''`main` under `training/Ranks.run_ranked`.'''
+    return run_ranked(main)
 
 
 if __name__ == '__main__':

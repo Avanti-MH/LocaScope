@@ -1,17 +1,17 @@
 """The arms of the domain-gap analyses: the feature specs they compare (uni2, the CoAE variants, the four window scorers), their legend names, the simulators' own FoVs,
-the report directory, `run` (one experiment through `core.experiment.run`) and `run_named` (the command line of a file with several named experiments)."""
+`run` (one experiment through `core.experiment.run`, into its folder of `layout.FOLDERS`) and `run_named` (the command line of a file with several named experiments)."""
 from __future__ import annotations
 
 import dataclasses
-from pathlib import Path
 from typing import Dict, List, Tuple
 
 from ExpAndVisualization.core import experiment
+from ExpAndVisualization.core.availability import worst_rc
 from ExpAndVisualization.core.evalsets.queries import native_source      # noqa: F401  (RAW_SIMS, once the raw sims are scored)
 from ExpAndVisualization.core.experiment import Experiment
-from ExpAndVisualization.core.paths import report_root
+from ExpAndVisualization.domaingap_analysis.common.layout import report_dir
+from ExpAndVisualization.domaingap_analysis.common.signals import P_GROUP
 
-OUT: Path = report_root('domaingap_analysis')
 COAE_XP2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0:cls'      # CoAE xP2 (no local loss, descriptor loss, two simulated sources), cls usage
 COAE_XV: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls'          # CoAE xV2.weightV1 (view contrast only), cls usage
 COAE_RP2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2:cls'                   # CoAE RP2 (reconstruction + descriptor loss)
@@ -28,7 +28,8 @@ WINVIT_NAME: str = 'WinViT vit1024'      # the legend name of the trained window
 #: feature spec -> its short name in a legend (a spec that is not here is shown as what follows its first colon)
 LABELS: Dict[str, str] = {
     'fm:uni2-cls_avg': 'uni2 cls_avg', 'fm:uni2-cls': 'uni2 cls', 'fm:gigapath-cls_avg': 'gigapath cls_avg', 'fm:gigapath-cls': 'gigapath cls',
-    COAE_XP2: 'CoAE xP2', COAE_XV: 'CoAE xV', COAE_RP2: 'CoAE RP2', COAE_RV2: 'CoAE RV2', COAE_RPV2: 'CoAE RPV2', SW_UNI2: 'uni2 + slidewin', WV_UNI2: f'uni2 + {WINVIT_NAME}', SW_XP2: 'xP2 + slidewin', WV_XP2: f'xP2 + {WINVIT_NAME}'}
+    COAE_XP2: 'CoAE xP2', COAE_XV: 'CoAE xV', COAE_RP2: 'CoAE RP2', COAE_RV2: 'CoAE RV2', COAE_RPV2: 'CoAE RPV2', SW_UNI2: 'uni2 + slidewin', WV_UNI2: f'uni2 + {WINVIT_NAME}', SW_XP2: 'xP2 + slidewin', WV_XP2: f'xP2 + {WINVIT_NAME}',
+    P_GROUP: 'P group (xP2 target: lp, pc, tw)'}
 
 #: the simulators' own FoVs (`<sim>:raw`, one draw a query): the simulators A_phenomenon uses, seen in WinViT's training (bench, bench-real) and not seen. Scored on tile256 by M1Real,
 #: on fov by A_phenomenon.
@@ -36,7 +37,7 @@ RAW_SIMS: Tuple[str, ...] = ()      # held (budget, 2026-12-02): set back to tup
 
 
 def run(exp: Experiment, mode: str, run_kind: str) -> int:
-    return experiment.run(exp, mode, run_kind, OUT, LABELS)      # LABELS is read at the call: F's LABELS.setdefault takes effect
+    return experiment.run(exp, mode, run_kind, report_dir(exp.name), LABELS)      # LABELS is read at the call: F's LABELS.setdefault takes effect
 
 
 def part_of(exp: Experiment, part: str) -> Experiment:
@@ -59,5 +60,5 @@ def run_named(named: Dict[str, Experiment], everyday: Tuple[str, ...], aliases: 
     for n in names:
         exp: Experiment = part_of(named[n], part) if mode == 'score' else named[n]
         print(f'{n}: {len(exp.features)} features, {len(exp.sources)} sources, mode {mode} {part}', flush=True)
-        rc = max(rc, run(exp, mode, run_kind))
+        rc = worst_rc(rc, run(exp, mode, run_kind))
     return rc

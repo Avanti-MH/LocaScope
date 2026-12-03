@@ -36,7 +36,7 @@ import torch
 from locascope.core.slides.SlideReader import SlideReader
 
 from ExpAndVisualization.core.contract import ID_SOURCE, TILE, FeatureIdentity, FeatureProvider
-from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool
+from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool, query_topleft
 from ExpAndVisualization.core.features.registry import build_feature, feature_identity, score_kind
 from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry, read_tiles
 from ExpAndVisualization.core.evalsets.queries import tile_queries
@@ -235,7 +235,7 @@ class TileScorer(CellScorer):
         ds: float = float(qs['ds'].iloc[0])
         reader: SlideReader = open_slide(str(qs['slide'].iloc[0]), DATASET)
         # the candidate array: the pool, each query's positive, each query's soft positives (top-left, level px)
-        pos_tl: np.ndarray = np.stack([qs['cy'].to_numpy() - (TILE - 1) / 2, qs['cx'].to_numpy() - (TILE - 1) / 2], axis=1)
+        pos_tl: np.ndarray = query_topleft(qs)
         soft_tl: np.ndarray = (pos_tl[:, None, None, :] + soft.astype(np.float64)).reshape(-1, 2)
         all_tl: np.ndarray = np.concatenate([pool.centres.astype(np.float64), pos_tl, soft_tl])
         cand: np.ndarray = np.zeros((len(all_tl), TILE, TILE, 3), dtype=np.uint8)

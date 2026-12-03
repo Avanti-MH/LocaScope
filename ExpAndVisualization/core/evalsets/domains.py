@@ -1,8 +1,8 @@
 """The domains of a query source `<domain>:<geometry>`: `DOMAINS` (prefix -> factory) and what each domain's image is.
 
-    photo (the real photo) | wsi (the scan) | sim-<k>[#<j>] (the wsi image through simulator k, draw j) | swap-<X>a<Y>p | photo-rt | sim-only-<factor>[#<j>]
+    photo (the real photo) | wsi (the scan) | sim-<k>[#<j>] (the wsi image through simulator k, draw j) | swap-<X>a<Y>p | photo-rt | sim-only-<factor>[#<j>] | sim-imaging-x<k>
 A domain is photo-side (`Domain.side` 'photo': photo, photo-rt) or WSI-side ('wsi': wsi, sim-*, swap-* with a WSI-side member). What `raw` is is the domain's `raw_kind`: 'grid' (the
-photo-sized image turned upright), 'scan' (`wsi`: the scan tile), 'fov' (`sim-<k>`: its own FoV), 'none' (swap-*, sim-only-*: no raw).
+photo-sized image turned upright), 'scan' (`wsi`: the scan tile), 'fov' (`sim-<k>`: its own FoV), 'none' (swap-*, sim-only-*, sim-imaging-*: no raw).
 """
 from __future__ import annotations
 
@@ -248,6 +248,40 @@ class SimOnlyDomain(SimDomain):
 
     def identity(self) -> str:
         return short_id([self.k, self.fields, self.source, repr(self.lab), str(SEED)])
+
+
+#: `sim-imaging-x<k>`: blur, colour and noise TOGETHER on the neutral base at k thirds of the strength `SIM_ONLY` takes from ood-heavy (k = 3: defocus radius 3, noise sigma 6,
+#: colour range +-0.25): C1's imaging axis (domaingap_analysis/common/tolerance.py). Never tuned to the real photos. The levels share one random stream (the same draw scaled).
+IMAGING_LEVELS: Tuple[int, ...] = (1, 2, 3, 5)
+
+
+def imaging_fields(k: int) -> str:
+    """The `Sims.parse_variant` fields of imaging level k."""
+    return f'defocus_radius={k}|noise_sigma={2.0 * k:.1f}|color_temp_range={-k / 12.0:.4f}..{k / 12.0:.4f}'
+
+
+@register(DOMAINS, 'sim-imaging')
+class SimImagingDomain(SimDomain):
+    """`sim-imaging-x<k>`: the wsi image through blur + colour + noise at level k (`IMAGING_LEVELS`), on the photo-sized canvas; drawn and applied as `sim-<k>` is. No raw."""
+    raw_kind: str = 'none'
+
+    def __init__(self, name: str) -> None:
+        m: Optional['re.Match[str]'] = re.fullmatch(r'sim-imaging-x(\d+)', name)
+        if m is None or int(m.group(1)) not in IMAGING_LEVELS:
+            raise ValueError(f'domain {name!r}: it is sim-imaging-x<k>, k in {IMAGING_LEVELS}')
+        self.name: str = name
+        self.level: int = int(m.group(1))
+        self.k: str = 'imaging'                                 # the seed stream of `seed_of`: the SAME for every level (common random numbers)
+        self.j: int = 0
+        self.fields: str = imaging_fields(self.level)
+        self.lab: LabGap = without_codec(without_lens(parse_variant(f'imaging-x{self.level}|{self.fields}', neutral_gap())[1]))
+
+    @staticmethod
+    def colour_family(name: str) -> str:
+        return 'sim-imaging'
+
+    def identity(self) -> str:
+        return short_id(['imaging', self.fields, repr(self.lab), str(SEED)])
 
 
 @register(DOMAINS, 'photo-rt')

@@ -1,0 +1,337 @@
+"""Where the true place and the confusers of a query lie: the score distributions of both in z (`score_dist`) and the drawn examples with their top confusers and the places
+of those (`confusers`). The negatives, mu, sd, rank and tails are the card's (`neg_table`, `negative_parts`); the true place is weighted as `R@K_lattice` weighs it
+(`positive_points`). Where a negative lies is registered by its label (`PLACES`: one entry a label of `NEGATIVE_SETS`). Pure numpy and pandas (no torch, no image, no
+evaluation set: `CellPlaces` carries what is needed of it)."""
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+
+import numpy as np
+import pandas as pd
+
+from ExpAndVisualization.core.card.cells import ScoreCell, row_parts
+from ExpAndVisualization.core.card.negatives import BLOCK, NEGATIVES, NegativePart, NegativeRecipe, NegTable, neg_table, negative_parts
+from ExpAndVisualization.core.card.stats import lattice_hit_stats, lattice_of, lattice_weights
+from ExpAndVisualization.core.registry import register
+
+DIST_EDGES: np.ndarray = np.arange(-6.0, 30.0 + 1e-9, 0.25)   # z bins; z outside is clipped into the end bins (the figure says so)
+DIST_K: int = 100                                              # the rank line drawn and the R@K the figure prints
+HIT_K: int = 100                                               # the outcome of a stratum of the examples: centre rank <= HIT_K
+TOP: int = 3                                                   # confusers a (query, row) of the examples
+DRAWS: int = 2                                                 # queries drawn a stratum of the examples
+DRAW_SEED: int = 0
+KINDS: Tuple[str, str] = ('positive', 'confuser')
+DIST_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'stratum', 'kind', 'bin_lo', 'bin_hi', 'share', 'n_queries', 't100_p25', 't100_p50', 't100_p75')
+CONFUSER_COLUMNS: Tuple[str, ...] = ('recipe', 'row', 'feature', 'source', 'cell', 'qid', 'group', 'outcome', 'stratum_n', 'draw', 'slot', 'label', 'index', 'turn', 'top',
+                                     'left', 'score', 'z', 'rank', 'weight')
+
+
+@dataclass(frozen=True)
+class CellPlaces:
+    """Where the candidates of one cell's score file are (level px, top-left (y, x)); the query axis is the score file's."""
+    cell: str
+    qid: np.ndarray            # str [Q]
+    group: np.ndarray          # str [Q]
+    query_tl: np.ndarray       # float64 [Q, 2]
+    pool_tl: np.ndarray        # float64 [N, 2]
+    soft: np.ndarray           # int16 [Q, R, D, 2]
+    same_place_px: float       # two confusers whose top-lefts are closer (Chebyshev) than this are one place
+
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# where a negative lies
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+#: (places, query row qi, index within the label's part) -> (top, left, turn k: the query was turned np.rot90(., k))
+Place = Callable[[CellPlaces, int, int], Tuple[float, float, int]]
+PLACES: Dict[str, Place] = {}
+
+
+def place(label: str) -> Callable[[Place], Place]:
+    return register(PLACES, label)
+
+
+@place('pool')
+def place_pool(p: CellPlaces, qi: int, i: int) -> Tuple[float, float, int]:
+    return float(p.pool_tl[i, 0]), float(p.pool_tl[i, 1]), 0
+
+
+@place('pool_wrong')
+def place_pool_wrong(p: CellPlaces, qi: int, i: int) -> Tuple[float, float, int]:
+    """The part is [3, N] flattened: turn k = i // N + 1, pool tile i % N."""
+    n_pool: int = len(p.pool_tl)
+    n: int = i % n_pool
+    return float(p.pool_tl[n, 0]), float(p.pool_tl[n, 1]), i // n_pool + 1
+
+
+@place('pos_wrong')
+def place_pos_wrong(p: CellPlaces, qi: int, i: int) -> Tuple[float, float, int]:
+    return float(p.query_tl[qi, 0]), float(p.query_tl[qi, 1]), i + 1
+
+
+@place('other_pos')
+def place_other_pos(p: CellPlaces, qi: int, i: int) -> Tuple[float, float, int]:
+    return float(p.query_tl[i, 0]), float(p.query_tl[i, 1]), 0
+
+
+@place('other_soft')
+def place_other_soft(p: CellPlaces, qi: int, i: int) -> Tuple[float, float, int]:
+    """The part is [Q, R * D] flattened: query j, ring r, direction d."""
+    n_r: int = p.soft.shape[1]
+    n_d: int = p.soft.shape[2]
+    j: int = i // (n_r * n_d)
+    r: int = (i % (n_r * n_d)) // n_d
+    d: int = i % n_d
+    return float(p.query_tl[j, 0] + p.soft[j, r, d, 0]), float(p.query_tl[j, 1] + p.soft[j, r, d, 1]), 0
+
+
+def check_places(c: ScoreCell, p: CellPlaces) -> None:
+    """The score file and the evaluation set agree: the same qids in the same order, N pool tiles, the soft shape (a ValueError names the cell otherwise)."""
+    if not np.array_equal(c.arrays['qid'].astype(str), p.qid.astype(str)):
+        raise ValueError(f'{c.feature}, cell {c.cell}: the score file\'s queries are not the evaluation set\'s in the same order')
+    if c.arrays['s_pool'].shape[-1] != len(p.pool_tl):
+        raise ValueError(f'{c.feature}, cell {c.cell}: the score file has {c.arrays["s_pool"].shape[-1]} pool tiles, the pool file {len(p.pool_tl)}')
+    if c.arrays['s_soft'].shape[3:5] != p.soft.shape[1:3]:
+        raise ValueError(f'{c.feature}, cell {c.cell}: the score file\'s soft shape {c.arrays["s_soft"].shape[3:5]} is not the evaluation set\'s {p.soft.shape[1:3]}')
+
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# the score distributions
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+def positive_points(c: ScoreCell, m: int, si: int, q: int) -> Tuple[np.ndarray, np.ndarray]:
+    """The true place of query q as R@K_lattice weighs it: raw scores float64 [P] and masses [P] (centre p0, ring r: p_r / its finite soft count; rings with p_r = 0 left
+    out)."""
+    radii: List[int] = [int(r) for r in c.meta['radii']]
+    p: np.ndarray = lattice_weights(radii, *lattice_of(c))
+    vals: List[float] = [float(c.arrays['s_pos'][m, q, si, 0])]
+    ws: List[float] = [float(p[0])]
+    ri: int
+    for ri in range(len(radii)):
+        if p[1 + ri] <= 0.0:
+            continue
+        ring: np.ndarray = c.arrays['s_soft'][m, q, si, ri].astype(np.float64)
+        fin: np.ndarray = np.isfinite(ring)
+        n_fin: int = int(fin.sum())
+        vals += [float(v) for v in ring[fin]]
+        ws += [float(p[1 + ri]) / n_fin for _ in range(n_fin)]          # n_fin 0 cannot happen for a kept query (its hit_lattice would be NaN)
+    return np.array(vals, dtype=np.float64), np.array(ws, dtype=np.float64)
+
+
+def clipped_histogram(z: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """The mass `w` of the values `z` in the bins of `DIST_EDGES`; a value outside is counted in the end bin."""
+    return np.histogram(np.clip(z, DIST_EDGES[0], DIST_EDGES[-1] - 1e-9), DIST_EDGES, weights=w)[0]
+
+
+def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wanted: Sequence[Tuple[str, str]], groups: Sequence[str]) -> pd.DataFrame:
+    """One row per (row, recipe, stratum, kind, bin): `share` = the mean over the stratum's queries of the query's mass in the bin (each query mass 1: a confuser weighs its
+    recipe weight / the query's total, the true place as `positive_points`); kind 'positive' | 'confuser'; with n_queries and the quartiles t100_p25 / p50 / p75 of the
+    queries' own rank-DIST_K line in z. `wanted` is (recipe, row id); the queries are those with a finite hit<DIST_K>_lattice (as the rank table's)."""
+    n_bins: int = len(DIST_EDGES) - 1
+    acc: Dict[Tuple[str, str, str], Dict[str, Any]] = {}       # (rid, recipe, group) -> {'positive': float [B], 'confuser': float [B], 'n': int, 't': List[float]}
+    c: ScoreCell
+    for c in cells:
+        pl: CellPlaces = places[c.cell]
+        check_places(c, pl)
+        hits: Dict[str, np.ndarray] = {}                        # recipe -> hit<DIST_K>_lattice [M, Q, S] of this file (not memoised by the card: made once here)
+        recipe_name: str
+        rid: str
+        for recipe_name, rid in wanted:
+            feature: str
+            measure: str
+            source: str
+            feature, measure, source = row_parts(rid)
+            if feature != c.feature or measure not in c.measures or source not in c.sources:
+                continue
+            m: int = c.measures.index(measure)
+            si: int = c.sources.index(source)
+            rec: NegativeRecipe = NEGATIVES[recipe_name]
+            nt: NegTable = neg_table(c, rec)                     # memoised in c.neg: the same mu, sd, tails as per_query
+            if recipe_name not in hits:
+                hits[recipe_name] = lattice_hit_stats(c, rec)[f'hit{DIST_K}_lattice']
+            keep: np.ndarray = np.nonzero(np.isfinite(hits[recipe_name][m, :, si]) & np.isfinite(nt.sd[m, :, si]))[0]
+            b0: int
+            for b0 in range(0, len(keep), BLOCK):
+                block: np.ndarray = keep[b0:b0 + BLOCK]
+                parts: List[NegativePart] = negative_parts(c, rec, m, si, block)
+                vals: np.ndarray = np.concatenate([p[1] for p in parts], axis=1)
+                weights: np.ndarray = np.concatenate([p[2] for p in parts], axis=1).astype(np.float64)
+                row_no: int
+                q: int
+                for row_no, q in enumerate(block):
+                    mu: float = float(nt.mu[m, q, si])
+                    sd: float = float(nt.sd[m, q, si])
+                    on: np.ndarray = weights[row_no] > 0
+                    zn: np.ndarray = (vals[row_no][on].astype(np.float64) - mu) / sd
+                    wn: np.ndarray = weights[row_no][on] / weights[row_no][on].sum()
+                    pv: np.ndarray
+                    pw: np.ndarray
+                    pv, pw = positive_points(c, m, si, int(q))   # pw sums to 1 for a kept query
+                    a: Dict[str, Any] = acc.setdefault((rid, recipe_name, str(pl.group[q])), {'positive': np.zeros(n_bins), 'confuser': np.zeros(n_bins), 'n': 0, 't': []})
+                    a['confuser'] += clipped_histogram(zn, wn)
+                    a['positive'] += clipped_histogram((pv - mu) / sd, pw)
+                    a['n'] += 1
+                    a['t'].append(float((nt.tails[DIST_K][m, q, si] - mu) / sd))
+    rows: List[Dict[str, Any]] = []
+    g: str
+    for recipe_name, rid in wanted:
+        for g in groups:
+            got: Optional[Dict[str, Any]] = acc.get((rid, recipe_name, g))
+            if got is None:
+                continue
+            t: np.ndarray = np.array(got['t'], dtype=np.float64)
+            t = t[np.isfinite(t)]                                # NaN where the negatives' total weight is below DIST_K
+            quart: List[float] = [float(v) for v in np.percentile(t, (25, 50, 75))] if len(t) else [float('nan')] * 3
+            kind: str
+            for kind in KINDS:
+                b: int
+                for b in range(n_bins):
+                    rows.append({'row': rid, 'recipe': recipe_name, 'stratum': g, 'kind': kind, 'bin_lo': float(DIST_EDGES[b]), 'bin_hi': float(DIST_EDGES[b + 1]),
+                                 'share': float(got[kind][b]) / got['n'], 'n_queries': got['n'], 't100_p25': quart[0], 't100_p50': quart[1], 't100_p75': quart[2]})
+    return pd.DataFrame(rows, columns=list(DIST_COLUMNS))
+
+
+BAND_QS: Tuple[float, float, float] = (0.05, 0.5, 0.95)          # the confusers' band of the offset figure: low, middle, high quantile of z
+BAND_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'stratum', 'band_lo', 'band_mid', 'band_hi')
+
+
+def confuser_band(dist: pd.DataFrame, qs: Tuple[float, float, float] = BAND_QS) -> pd.DataFrame:
+    """The quantiles `qs` of z of the confusers (kind 'confuser' of `score_dist`: each query mass 1) per (row, recipe, stratum), linear within a bin of DIST_EDGES
+    (a value clipped into an end bin counts there)."""
+    out: List[Dict[str, Any]] = []
+    conf: pd.DataFrame = dist[dist['kind'] == 'confuser']
+    key: Tuple[str, str, str]
+    g: pd.DataFrame
+    for key, g in conf.groupby(['row', 'recipe', 'stratum'], sort=False):
+        g = g.sort_values('bin_lo')
+        share: np.ndarray = g['share'].to_numpy(np.float64)
+        cum: np.ndarray = np.cumsum(share)
+        lo: np.ndarray = g['bin_lo'].to_numpy(np.float64)
+        hi: np.ndarray = g['bin_hi'].to_numpy(np.float64)
+        vals: List[float] = []
+        q: float
+        for q in qs:
+            b: int = int(min(np.searchsorted(cum, q * cum[-1], side='left'), len(cum) - 1))
+            before: float = float(cum[b - 1]) if b else 0.0
+            frac: float = float((q * cum[-1] - before) / share[b]) if share[b] > 0 else 0.0
+            vals.append(float(lo[b] + frac * (hi[b] - lo[b])))
+        out.append({'row': key[0], 'recipe': key[1], 'stratum': key[2], 'band_lo': vals[0], 'band_mid': vals[1], 'band_hi': vals[2]})
+    return pd.DataFrame(out, columns=list(BAND_COLUMNS))
+
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# the examples
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+def outcomes_of(n_rows: int) -> List[Tuple[bool, ...]]:
+    """The outcomes (hit or miss of each row, in the rows' order) in the order the strata are enumerated."""
+    return list(itertools.product((True, False), repeat=n_rows))
+
+
+def outcome_label(features: Sequence[str], outcome: Sequence[bool]) -> str:
+    """'<feature>+ <feature>-': hit (+) or miss (-) of each row's feature."""
+    return ' '.join(f'{f}{"+" if hit else "-"}' for f, hit in zip(features, outcome))
+
+
+def stratum_draws(outcomes: Dict[str, np.ndarray], qids: np.ndarray, group: np.ndarray, groups: Sequence[str], n_rows: int) -> List[Tuple[str, Tuple[bool, ...], int, List[int]]]:
+    """Per (group, outcome) the eligible count and the drawn positions (into the eligible queries `qids`), in draw order. `outcomes`: row id -> bool [n], the hit of each
+    eligible query, in the rows' order. Within a stratum the queries are sorted by qid (as strings), then `min(DRAWS, n)` are drawn without replacement by a generator seeded
+    with (DRAW_SEED, group number, outcome number)."""
+    hit: np.ndarray = np.stack(list(outcomes.values()), axis=1)          # [n, n_rows]
+    out: List[Tuple[str, Tuple[bool, ...], int, List[int]]] = []
+    gi: int
+    g: str
+    for gi, g in enumerate(groups):
+        oi: int
+        outcome: Tuple[bool, ...]
+        for oi, outcome in enumerate(outcomes_of(n_rows)):
+            members: np.ndarray = np.nonzero((group == g) & (hit == np.array(outcome)).all(axis=1))[0]
+            members = members[np.argsort(qids[members].astype(str), kind='stable')]
+            drawn: List[int] = []
+            if len(members):
+                rng: np.random.Generator = np.random.default_rng([DRAW_SEED, gi, oi])
+                drawn = [int(members[i]) for i in rng.choice(len(members), size=min(DRAWS, len(members)), replace=False)]
+            out.append((g, outcome, len(members), drawn))
+    return out
+
+
+def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, rows: Sequence[str], groups: Sequence[str]) -> pd.DataFrame:
+    """The drawn examples (`stratum_draws` over the queries whose centre-aligned rank is finite in every row of `rows`; outcome = rank <= HIT_K). One row per (drawn query,
+    row id, slot): slot 0 = the true place (its centre-aligned score, z and rank), slots 1..TOP = its confusers, the negatives from the highest score down, one whose top-left
+    is within `same_place_px` (Chebyshev) of a higher one skipped."""
+    if not rows:
+        return pd.DataFrame(columns=list(CONFUSER_COLUMNS))
+    rec: NegativeRecipe = NEGATIVES[recipe_name]
+    by_file: Dict[Tuple[str, str], ScoreCell] = {}                       # (feature, cell) -> its score file
+    by_q: Dict[Tuple[str, int], Dict[str, float]] = {}                   # (cell, query row) -> rid -> centre-aligned rank
+    c: ScoreCell
+    rid: str
+    feature: str
+    measure: str
+    source: str
+    for c in cells:
+        check_places(c, places[c.cell])
+        by_file[(c.feature, c.cell)] = c
+        for rid in rows:
+            feature, measure, source = row_parts(rid)
+            if feature != c.feature or measure not in c.measures or source not in c.sources:
+                continue
+            ranks: np.ndarray = neg_table(c, rec).rank[c.measures.index(measure), :, c.sources.index(source)]
+            q: int
+            for q in range(len(ranks)):
+                by_q.setdefault((c.cell, q), {})[rid] = float(ranks[q])
+    eligible: List[Tuple[str, int]] = [k for k, v in by_q.items() if all(r in v and np.isfinite(v[r]) for r in rows)]
+    qids: np.ndarray = np.array([str(places[cell].qid[qi]) for cell, qi in eligible], dtype=str)
+    group: np.ndarray = np.array([str(places[cell].group[qi]) for cell, qi in eligible], dtype=str)
+    outcomes: Dict[str, np.ndarray] = {r: np.array([by_q[k][r] <= HIT_K for k in eligible], dtype=bool) for r in rows}
+    features: List[str] = [row_parts(r)[0] for r in rows]
+    out: List[Dict[str, Any]] = []
+    g: str
+    outcome: Tuple[bool, ...]
+    n_stratum: int
+    drawn: List[int]
+    for g, outcome, n_stratum, drawn in stratum_draws(outcomes, qids, group, groups, len(rows)):
+        draw: int
+        pos: int
+        for draw, pos in enumerate(drawn):
+            cell: str
+            qi: int
+            cell, qi = eligible[pos]
+            pl: CellPlaces = places[cell]
+            for rid in rows:
+                feature, measure, source = row_parts(rid)
+                c = by_file[(feature, cell)]
+                m: int = c.measures.index(measure)
+                si: int = c.sources.index(source)
+                nt: NegTable = neg_table(c, rec)
+                mu: float = float(nt.mu[m, qi, si])
+                sd: float = float(nt.sd[m, qi, si])
+                head: Dict[str, Any] = {'recipe': recipe_name, 'row': rid, 'feature': feature, 'source': source, 'cell': cell, 'qid': str(pl.qid[qi]), 'group': g,
+                                        'outcome': outcome_label(features, outcome), 'stratum_n': n_stratum, 'draw': draw}
+                score: float = float(c.arrays['s_pos'][m, qi, si, 0])
+                out.append({**head, 'slot': 0, 'label': 'true', 'index': -1, 'turn': 0, 'top': float(pl.query_tl[qi, 0]), 'left': float(pl.query_tl[qi, 1]), 'score': score,
+                            'z': (score - mu) / sd, 'rank': float(nt.rank[m, qi, si]), 'weight': float('nan')})
+                parts: List[NegativePart] = negative_parts(c, rec, m, si, np.array([qi]))
+                labels: np.ndarray = np.concatenate([np.full(p[1].shape[1], p[0]) for p in parts])
+                index: np.ndarray = np.concatenate([np.arange(p[1].shape[1]) for p in parts])
+                vals: np.ndarray = np.concatenate([p[1][0] for p in parts])
+                ws: np.ndarray = np.concatenate([p[2][0] for p in parts]).astype(np.float64)
+                on: np.ndarray = ws > 0
+                labels, index, vals, ws = labels[on], index[on], vals[on], ws[on]
+                kept: List[Tuple[float, float]] = []             # the top-lefts of the confusers taken
+                o: int
+                for o in np.argsort(-vals, kind='stable'):
+                    top: float
+                    left: float
+                    turn: int
+                    top, left, turn = PLACES[str(labels[o])](pl, qi, int(index[o]))
+                    if any(max(abs(top - t2), abs(left - l2)) < pl.same_place_px for t2, l2 in kept):
+                        continue
+                    kept.append((top, left))
+                    out.append({**head, 'slot': len(kept), 'label': str(labels[o]), 'index': int(index[o]), 'turn': turn, 'top': top, 'left': left, 'score': float(vals[o]),
+                                'z': (float(vals[o]) - mu) / sd, 'rank': 1.0 + float(ws[vals > vals[o]].sum()), 'weight': float(ws[o])})
+                    if len(kept) == TOP:
+                        break
+    return pd.DataFrame(out, columns=list(CONFUSER_COLUMNS))

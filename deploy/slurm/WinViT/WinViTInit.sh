@@ -67,7 +67,8 @@ NODES="${SLURM_NNODES:-1}"
 LAUNCH="python -u"
 if [ "$NODES" -gt 1 ]; then
   HEAD_NODE=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
-  LAUNCH="srun --ntasks=$NODES --ntasks-per-node=1 torchrun --nnodes=$NODES --nproc_per_node=$GPUS --rdzv_backend=c10d --rdzv_endpoint=$HEAD_NODE:29500 --rdzv_id=$SLURM_JOB_ID"
+  # --kill-on-bad-exit=1: a node's torchrun that ends non-zero (one of its processes failed: training/Ranks.run_ranked) ends the other nodes' at once
+  LAUNCH="srun --kill-on-bad-exit=1 --ntasks=$NODES --ntasks-per-node=1 torchrun --nnodes=$NODES --nproc_per_node=$GPUS --rdzv_backend=c10d --rdzv_endpoint=$HEAD_NODE:29500 --rdzv_id=$SLURM_JOB_ID"
 elif [ "$GPUS" -gt 1 ]; then
   LAUNCH="torchrun --standalone --nproc_per_node=$GPUS"
 fi

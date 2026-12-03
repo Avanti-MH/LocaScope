@@ -11,14 +11,15 @@ the entries written are the pipeline's own three kinds, `stage1`, `stage2`, `sta
 the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed by shot) to `photos.tsv` to split them back into domains.
 
     python -m ExpAndVisualization.domaingap_analysis.B_intervention photos [--domains sim-ad-chroma4,sim-only-blur,sim-only-colour]
-        writes results/domaingap_analysis/B_intervention/photos.tsv (once, before the runs)
+        writes photos.tsv in the report folder of B_intervention (common/layout.py; once, before the runs)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention run --slide-index 3 \\
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention report [--cache-job ExpGapDemo]
         the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
-        and ExpRealTest (no model), and found_by_search.png (the stage-1 route's found of each feature, slidewin against WinViT, a line a domain)
+        and ExpRealTest (no model), and found_by_search.png (the stage-1 route's found of each feature, slidewin against WinViT, a line a domain); and the found rate of
+        each arm on the real photos over the whole screening list (screening.py's estimator, report only)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
-        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain (results/domaingap_analysis/B3_arms_by_source/)
+        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain (its folder in common/layout.py)
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """
@@ -47,21 +48,25 @@ from locascope.core.stage3_localization.StageInterface import LocalizationResult
 from locascope.core.tiles.TissueMaskConfig import MaskMaker                                 # noqa: E402
 from locascope.host.cpu import CpuBudget                                                    # noqa: E402
 
+from ExpAndVisualization.core import screening                                                          # noqa: E402
+from ExpAndVisualization.core.availability import PARTIAL_RC                                          # noqa: E402
 from ExpAndVisualization.core.card.boot import Boot, mcnemar, wmean                                   # noqa: E402
 from ExpAndVisualization.core.card.negatives import KS                                                   # noqa: E402
-from ExpAndVisualization.core.card.tables import TableSpec, aligned, strata, write_tables                 # noqa: E402
+from ExpAndVisualization.core.card.tables import TABLE_NOTES, TableSpec, aligned, strata, write_tables    # noqa: E402
 from ExpAndVisualization.core.evalsets.context import DATASET, SEED, QueryContext, load_geometry          # noqa: E402
 from ExpAndVisualization.core.evalsets.domains import domain_image, make_domain                          # noqa: E402
 from ExpAndVisualization.core.evalsets.sets import EVALSETS, EvalSet                                     # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment, group_weights                             # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec                                                  # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
+from ExpAndVisualization.core.registry import register                                                      # noqa: E402
 from ExpAndVisualization.core.screening import DEFAULT_S1, FOUND_NCC, RUN_LIST, entry_names, one          # noqa: E402
 from ExpAndVisualization.core.slides.homographies import answer_rows                                      # noqa: E402
 from ExpAndVisualization.core.slides.reading import open_slide                                            # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common import coae_factors                                    # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.arms import OUT, run as run_experiment                 # noqa: E402  (`run` here is this file's own command)
-from ExpAndVisualization.domaingap_analysis.common.figures import found_by_search                         # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.arms import run as run_experiment                      # noqa: E402  (`run` here is this file's own command)
+from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                               # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.figures import found_by_search, found_missing          # noqa: E402
 
 NAME: str = 'B_intervention'
 OWN: str = 'ExpGapDemo'                                # the cache job of the runs (a smoke run is -J SmokeGapDemo: its own tree)
@@ -69,10 +74,19 @@ EVALSET: str = 'fov'
 REAL_JOB: str = 'ExpRealTest'                          # where the real photo's result is read from (not run here)
 SIM_DOMAINS: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-only-blur', 'sim-only-colour')    # the minimal version: three simulators no arm trained on
 ARMS_TABLE: Path = Path(__file__).parent / 'tables' / 'B_intervention.tsv'
-PHOTOS_TSV: Path = OUT / NAME / 'photos.tsv'           # the photo set: one row a shot (shot, domain, slide, index, qid, seed, identity)
-PHOTOS: Path = OUT / NAME / 'photos'
+PHOTOS_TSV: Path = report_dir(NAME) / 'photos.tsv'    # the photo set: one row a shot (shot, domain, slide, index, qid, seed, identity)
+PHOTOS: Path = report_dir(NAME) / 'photos'
 NEAR_PX: float = 256.0                                 # "found and the answer is within this many level px of the ground truth"
 TRUTH_RANK: str = 'truth_rank_main_in_all'             # stage 2's truth table: the rank of the answer window among every window the first phase scored
+REAL_LIST: str = 'found on the screening list [real photos]'
+REAL_LIST_NOTE: str = ('Report only. The real photos of the WHOLE screening list, not B1\'s photos with an H: core/screening.py\'s estimator (story02\'s found(1819)). '
+                       'rate1819 = the found share of the 1819 photos in / edge (hard 531 counted, easy 1288 estimated from the 198 listed: sample screen; '
+                       '[lo95, hi95] is that sampling\'s Wilson interval); hard = hard photos found of 531; R@K = found with the answer\'s stage 2 rank <= K. '
+                       'rate2009 only on a full line (a RealTest entry that ran every photo: counted, no interval). ran / needed = photos the entry ran / '
+                       'the photos its sample needs; a line that ran fewer has no rates (a photo not run would count as not found).')
+register(TABLE_NOTES, REAL_LIST.partition(' [')[0])(REAL_LIST_NOTE)
+RATE_COLUMNS: Tuple[str, ...] = ('rate1819', 'lo95', 'hi95', 'hard', 'rate2009', 'easy_miss_d1', 'easy_miss_d2', 'easy_miss_d3', 'R@1', 'R@30', 'R@100')
+REAL_COLUMNS: Tuple[str, ...] = ('row', 'col', 'feature', 'search', 'cache', 'sample', 'ran', 'needed') + RATE_COLUMNS
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -217,7 +231,7 @@ def run(argv: List[str]) -> int:
     ap: argparse.ArgumentParser = argparse.ArgumentParser(allow_abbrev=False)
     add_run_args(ap)                                   # bench's: --stage1/2/3, --route (default both: stage 1's level = the conclusions, oracle = the ceiling), --seg, --limit, --slide-index
     ap.add_argument('--evalset', default=EVALSET, help='a key of datasets.EVALSETS whose queries are the photos')
-    ap.add_argument('--save-photos', action='store_true', help='keep every made photo as a png under results/domaingap_analysis/B_intervention/photos/<domain>/<slide>/')
+    ap.add_argument('--save-photos', action='store_true', help='keep every made photo as a png under photos/<domain>/<slide>/ of the report folder of B_intervention (common/layout.py)')
     ap.add_argument('--batch-size', type=int, default=None, help="stage 2 encoder's batch (not identity)")
     ap.add_argument('--multi-gpu', action='store_true')
     ap.add_argument('--device', default='auto')
@@ -384,6 +398,47 @@ def real_rows(qs: pd.DataFrame, arm: Arm) -> List[pd.DataFrame]:
     return out
 
 
+def real_list_table(arms: List[Arm]) -> Tuple[pd.DataFrame, List[str]]:
+    """Per arm: a `screen` line from REAL_JOB, and a `full` line from each cache of screening.FULL_CACHES that holds the arm's entry; and the lacks (an arm REAL_JOB has no
+    entry for, or whose screen entry ran fewer photos than the list; a cache whose stage 2 entries match the arm's prefix more than once): those screen lines have no rates,
+    and an ambiguous full line is left out. A full line that ran fewer than every photo is left out (printed): 2009 is then not defined for that arm."""
+    pop: screening.Population = screening.population()
+    rows: List[Dict[str, Any]] = []
+    lacks: List[str] = []
+    arm: Arm
+    for arm in arms:
+        sources: List[Tuple[str, str]] = [(REAL_JOB, 'screen')] + [(job, 'full') for job in screening.FULL_CACHES]
+        job: str
+        sample: str
+        for job, sample in sources:
+            col: str = f'{job} ({sample})'
+            why: str = ''                                  # why this cache gives no line for the arm
+            if not screening.holds(job, DEFAULT_S1, arm.s2, arm.s3):
+                if sample != 'screen':
+                    continue
+                why = f'{job} has no stage 2 {arm.s2!r} with stage 3 {arm.s3!r}'
+            else:
+                hits: List[str] = [name for name in entry_names(job, DEFAULT_S1) if name.startswith(arm.s2)]
+                if len(hits) > 1:
+                    why = f'{job} stage 2 prefix {arm.s2!r} matches {len(hits)} entries: {sorted(hits)}'
+            if why:
+                lacks.append(f'{REAL_LIST}: {arm.label}: {why}')
+                if sample == 'screen':
+                    rows.append({'row': arm.label, 'col': col, 'feature': arm.feature, 'search': arm.search, 'cache': job, 'sample': sample,
+                                 'ran': 0, 'needed': len(screening.NEEDS[sample](pop)), **{c: float('nan') for c in RATE_COLUMNS}})
+                continue
+            line: screening.Line = screening.Line(arm.label, col, 'real photos', arm.s2, arm.s3, job, DEFAULT_S1, '', sample)
+            n: Dict[str, object] = screening.line_numbers(line, pop)
+            if n['ran'] < n['needed']:
+                if sample != 'screen':
+                    print(f'NOTE {REAL_LIST}: {arm.label}: {job} ran {n["ran"]} of {n["needed"]} photos: no 2009 line', flush=True)
+                    continue
+                lacks.append(f'{REAL_LIST}: {arm.label}: {job} ran {n["ran"]} of the {n["needed"]} photos of the screening list')
+                n = {**n, **{c: float('nan') for c in RATE_COLUMNS}}
+            rows.append({'feature': arm.feature, 'search': arm.search, **{c: n[c] for c in REAL_COLUMNS if c in n}})
+    return pd.DataFrame(rows, columns=list(REAL_COLUMNS)), lacks
+
+
 def per_photo(own: str, es: EvalSet, arms: List[Arm]) -> pd.DataFrame:
     """One row per (arm, route, domain, photo): the simulated domains from the cache of `own` (joined to `photos.tsv`), `photo` from `ExpRealTest`; `row` =
     `arm|route|domain`, the columns of a card's per-query frame the tables read."""
@@ -514,21 +569,30 @@ def report(argv: List[str]) -> int:
     es: EvalSet = EvalSet.load(EVALSET_ROOT / args.evalset)
     arms: List[Arm] = [a for a in read_arms(ARMS_TABLE) if not args.arms or a.label in args.arms.split(',')]
     t0: float = time.time()
+    real_tab: pd.DataFrame
+    real_lacks: List[str]
+    real_tab, real_lacks = real_list_table(arms)          # before per_photo: needs no ExpGapDemo entry
     pp: pd.DataFrame = per_photo(args.cache_job, es, arms)
-    out: Path = OUT / NAME
+    out: Path = report_dir(NAME)
     out.mkdir(parents=True, exist_ok=True)
     pp.to_csv(out / 'per_photo.tsv', sep='\t', index=False)
     spec: TableSpec = TableSpec('rank', 'pipeline', group_weights=group_weights(es))
     rank: pd.DataFrame = rank_table(pp, spec)
     frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank), ('paired: simulation - photo [pipeline]', paired_table(pp, spec)),
-                                              ('paired: WinViT - slidewin [pipeline]', paired_search_table(pp, spec, arms))]
-    write_tables(frames, out)
+                                              ('paired: WinViT - slidewin [pipeline]', paired_search_table(pp, spec, arms)), (REAL_LIST, real_tab)]
+    arm_specs: List[Tuple[str, str, str]] = [(a.label, a.feature, a.search) for a in arms]
+    lacks: List[str] = found_missing(rank, arm_specs, ('photo',) + SIM_DOMAINS) + real_lacks
+    line: str
+    for line in lacks:
+        print(f'MISSING {NAME}: {line}', flush=True)
+    head: str = '' if not lacks else '**PARTIAL REPORT.** Missing data (missing points are not drawn in found_by_search; arms missing from the screening list have no rates):\n\n' + '\n'.join(f'- MISSING {line}' for line in lacks)
+    write_tables(frames, out, head)
     print((out / 'table.md').read_text(), flush=True)
-    figure_path: Path = found_by_search(rank, [(a.label, a.feature, a.search) for a in arms], ('photo',) + SIM_DOMAINS, out)
+    figure_path: Path = found_by_search(rank, arm_specs, ('photo',) + SIM_DOMAINS, out)
     print(f'figure: {figure_path}', flush=True)
     print(f'selection bias: only photos with an H and a covering scan are here; the hard photos no method ever found are not.', flush=True)
     print(f'timing: {NAME} report {time.time() - t0:.0f} s', flush=True)
-    return 0
+    return PARTIAL_RC if lacks else 0
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -547,7 +611,8 @@ def card_experiment() -> Experiment:
     grid: FigureSpec = FigureSpec('arms_by_source', REAL, x_order=X_ORDER, stat='hit100', cells=(sw, wv),
                                   marked=tuple(f.sw for f in coae_factors.WITH_P) + tuple(f.wv for f in coae_factors.WITH_P))
     return Experiment('B3_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
-                      coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), (TableSpec('rank', REAL),), (grid,))
+                      coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), (TableSpec('rank', REAL),), (grid,),
+                      groups=tuple((f.name, (f.sw, f.wv)) for f in feats))
 
 
 CARD: Experiment = card_experiment()

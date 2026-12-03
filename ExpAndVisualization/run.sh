@@ -3,9 +3,10 @@
 #   MODE=dataset SET=tile256 RUN=fresh|resume sbatch -J ExpEvalSetDataset ExpAndVisualization/run.sh      -> results/evalset/<SET>/   (SET: a key of core.evalsets.sets.EVALSETS)
 #   MODE=analysis ANALYSIS=<module of domaingap_analysis> STEP=score|report NAMES=a,b|all PART=k/n(score only) RUN=resume sbatch -J ExpEvalSetCard ExpAndVisualization/run.sh
 #                                                                                         -> results/scores/<set>/<feature tag>/<cell>.npz (STEP=score; RUN=resume skips the files that are current, a time-out loses one cell)
-#                                                                                         -> results/domaingap_analysis/<EXP>/{per_query.tsv,long.tsv,table.md,*.png,run.json} (STEP=report)
+#                                                                                         -> results/domaingap_analysis/<folder of EXP in domaingap_analysis/common/layout.py>/{per_query.tsv,long.tsv,table.md,*.png,run.json} (STEP=report)
 #   M1Real: MODE=analysis ANALYSIS=M1_real STEP=score|report RUN=resume
-#   MODE=test TESTS=card,outside,datasets,queries,scorer sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
+#   MODE=test TESTS=card,outside,datasets,queries,scorer,layout sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
+#   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh rewrites a score file with ONLY this job's sources: every source another experiment wrote into it is lost. Use RUN=resume (it merges per source); never run two jobs that write the same feature's files at once.
 #   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signal_direction, D_signal_validation, E_closed_loop, S_phasetiles.
@@ -48,7 +49,7 @@ case "$MODE" in
     python -u -m "ExpAndVisualization.domaingap_analysis.$ANALYSIS" "${STEP:-report}" "${NAMES:-all}" "$RUN" ${PART:-} || rc=$?
     ;;
   test)
-    for t in $(echo "${TESTS:-card,outside,datasets,queries,scorer}" | tr ',' ' '); do
+    for t in $(echo "${TESTS:-card,outside,datasets,queries,scorer,layout}" | tr ',' ' '); do
       echo "======== test $t ========"
       python -u -m "ExpAndVisualization.tests.test_$t" || rc=$?
     done

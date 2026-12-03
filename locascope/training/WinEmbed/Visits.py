@@ -48,7 +48,7 @@ from locascope.core.query_sim.FovSupply import DEVELOPERS, FovRecipe, FovSupply
 from locascope.core.query_sim.camera import Render
 from locascope.cli.bench.BenchCommon import (Answers, Truth, answers, matching_rotation, placed_estimate, query_grid_centre,
                                              stage_hexid)
-from locascope.core.stage2_retrieval.Context import WindowBatch, window_boxes
+from locascope.core.stage2_retrieval.Context import LevelNotPrepared, SlideLevels, WindowBatch, window_boxes
 from locascope.core.stage2_retrieval.RetrieverNeuralHead import NeuralInputs, neural_inputs, pair_features
 from locascope.core.stage2_retrieval.Retriever import RetrievalOutput
 from locascope.core.stage2_retrieval.StageInterface import CandidateSet
@@ -352,8 +352,9 @@ def precompute_levels(slides: Sequence[Tuple[str, str, str]], make_retriever: Ca
     """Before the first epoch: every level `levels_of(name, reader, mask)` names, of each slide in `slides`, into the
     slide's `MemoryFeatureStore` (the retriever's `feature_store`), read from the disk cache or encoded (and written
     there). Prints each level's source, tiles, seconds and size. Returns `(levels read from the cache, levels
-    encoded)`. A level the retriever cannot read is passed over (its visit would find the same); a value that is not
-    finite stops the run."""
+    encoded)`. A slide with no FoV position at any level, and a level where no region holds a tile, do not apply and
+    are passed over; a level that cannot be prepared ends the run (`Context.LevelNotPrepared`, its cause chained), as
+    it does in `SlideLevels.route`; a value that is not finite stops the run (`FloatingPointError`)."""
     masks: MaskKeeper = mask_keeper(mask_job, device)
     cached: int = 0
     encoded: int = 0
@@ -370,18 +371,22 @@ def precompute_levels(slides: Sequence[Tuple[str, str, str]], make_retriever: Ca
         retriever: Any = make_retriever(name)
         retriever.build(wsi, mask)
         store: MemoryFeatureStore = retriever.search.feature_store
+        levels_geo: SlideLevels = retriever.search.levels           # the bound slide's levels (set by build)
         for level in levels:
             disk0: int = store.from_disk
             bytes0: int = store.nbytes()
             seconds: float
             tiles: int
             try:
+                if not levels_geo.geometry(level)[1]:               # no region holds a tile: does not apply, as in route
+                    say(f'precompute {dataset} {name} L{level}: no region holds a tile -- does not apply')
+                    continue
                 seconds, tiles = retriever.search.precompute(level)
             except FloatingPointError:
                 raise
-            except Exception as exc:                              # noqa: BLE001
-                say(f'precompute {dataset} {name} L{level}: {type(exc).__name__}: {exc} -- skipped')
-                continue
+            except Exception as exc:                              # noqa: BLE001  (re-raised as the run's end)
+                say(f'precompute {dataset} {name} L{level}: {type(exc).__name__}: {exc} -- the level cannot be prepared, the run ends')
+                raise LevelNotPrepared(level, levels_geo.ds(level), exc) from exc
             was_cached: bool = store.from_disk > disk0
             cached += was_cached
             encoded += not was_cached

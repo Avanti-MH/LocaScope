@@ -104,7 +104,8 @@ if [ "$NODES" -gt 1 ]; then
   # NOT ACTIVE, candidates for job 592907's death (see the comment block above `split_output` in cli/train.py):
   #   (2) the step gets less memory than the job:   srun --mem=0 --ntasks=$NODES ...
   #   (3) too many memory maps per process:         export MALLOC_ARENA_MAX=2
-  LAUNCH="srun --ntasks=$NODES --ntasks-per-node=1 torchrun --nnodes=$NODES --nproc_per_node=$GPUS --rdzv_backend=c10d --rdzv_endpoint=$HEAD_NODE:29500 --rdzv_id=$SLURM_JOB_ID"
+  # --kill-on-bad-exit=1: a node's torchrun that ends non-zero (one of its processes failed: training/Ranks.run_ranked) ends the other nodes' at once
+  LAUNCH="srun --kill-on-bad-exit=1 --ntasks=$NODES --ntasks-per-node=1 torchrun --nnodes=$NODES --nproc_per_node=$GPUS --rdzv_backend=c10d --rdzv_endpoint=$HEAD_NODE:29500 --rdzv_id=$SLURM_JOB_ID"
 elif [ "$GPUS" -gt 1 ]; then
   LAUNCH="torchrun --standalone --nproc_per_node=$GPUS"
 fi

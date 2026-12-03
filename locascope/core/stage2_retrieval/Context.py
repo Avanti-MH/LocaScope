@@ -96,11 +96,29 @@ def frame_mismatch(a: Sequence[PatchGrid], b: Sequence[PatchGrid]) -> Optional[s
     return None
 
 
+class LevelNotPrepared(BaseException):
+    """A level of the bound slide could not be made ready: `SlideLevels.route`'s `prepare(level)` raised -- the slide's data or the machine failed (a read, a full
+    /dev/shm, the device's memory, a bug), never the query (whether the query fits is decided before, without a raise). It derives from BaseException ON PURPOSE:
+    the runners turn a photo's fault into an error row with `except Exception` and go on (BenchCommon.run_stage2, pipeline.LocaScopePipeline.run); this one must
+    end the run instead, and the run's log ends FAILED. The cause is chained (`raise ... from`)."""
+
+    def __init__(self, level: int, ds: float, cause: Exception) -> None:
+        self.level: int = int(level)
+        self.ds: float = float(ds)
+        self.cause: Exception = cause
+        super().__init__(f'stage 2: level {self.level} (ds {self.ds:g}) cannot be prepared: {type(cause).__name__}: {cause}')
+
+    def __reduce__(self) -> Tuple[type, Tuple[int, float, Exception]]:
+        """Pickled by the constructor's own arguments (`args` holds the message only)."""
+        return (type(self), (self.level, self.ds, self.cause))
+
+
 class SlideLevels:
     """The geometry of a bound slide for one tile cut, per level: the tissue regions that can host a tile and
     their grids, read off the mask (no pixel is read), cached; the query's tile grid at each rotation; which
     levels can hold the query; and the walk `route` makes from the level stage 1 routed to, one finer level
-    at a time, until one can be searched.
+    at a time, until one can be searched. A level that cannot be prepared ends the run (`LevelNotPrepared`); a
+    level the query does not fit, or whose search lists nothing, is passed over quietly.
 
     `self.mask` is never replaced. Each level takes a `patchable` view of it, so every level starts from the
     whole segmentation -- filtering is monotone in ds, and a level that narrowed the mask in place would leave
@@ -118,9 +136,6 @@ class SlideLevels:
         self.overlap: bool = bool(overlap)
         self.edge_px: int = int(edge_px)
         self._geometry: Dict[int, Tuple[List[TissueRegion], List[PatchGrid]]] = {}
-        #: {level: why} for a level whose preparation raised; remembered so a level that failed once is not
-        #: read again for every query. Failures that depend on the query (it does not fit) are not kept here.
-        self.unusable: Dict[int, str] = {}
 
     def ds(self, level: int) -> float:
         return float(self.wsi.level_downsamples[int(level)])
@@ -181,7 +196,8 @@ class SlideLevels:
               search: Callable[[int], CandidateSet]) -> CandidateSet:
         """The list of the level `routed` (stage 1's `chosen_level`) when that level can hold the query, else of
         the nearest finer level that can. `prepare(level)` makes the level ready (its features); a raise there
-        marks the level unusable, remembered. `search(level)` lists its windows; an empty list moves on.
+        ends the run: `LevelNotPrepared`, its cause chained. `search(level)` lists its windows; an empty list
+        moves on.
 
         A level that does not fit rules out every coarser one -- a region's tile grid shrinks with ds and the
         query's does not -- which is recorded without being tried. The levels found unsearchable are
@@ -191,27 +207,28 @@ class SlideLevels:
         irretrievable: List[int] = []
         alter: List[int] = []
         found: Optional[CandidateSet] = None
+        level: int
         for level in range(int(routed), -1, -1):
             if level != routed:
                 alter.append(level)
-            why: Optional[str] = self.unusable.get(level)
-            if why is None and not self.fitting_rotations(level, dims):
-                why = 'no region holds the query'
+            if not self.fitting_rotations(level, dims):             # the level does not apply: quiet
+                coarser: int
                 for coarser in range(level + 1, n_levels):
                     if coarser not in irretrievable:
                         irretrievable.append(coarser)
-            if why is None:
-                try:
-                    prepare(level)
-                except Exception as e:                              # noqa: BLE001
-                    why = f'{type(e).__name__}: {e}'
-                    self.unusable[level] = why
-            if why is None:
-                searched: CandidateSet = search(level)
-                if len(searched):
-                    found = searched
-                    break
-            irretrievable.append(level)
+                irretrievable.append(level)
+                continue
+            try:
+                prepare(level)
+            except Exception as e:                                  # noqa: BLE001  (re-raised as the run's end)
+                err: LevelNotPrepared = LevelNotPrepared(level, self.ds(level), e)
+                print(str(err), flush=True)
+                raise err from e
+            searched: CandidateSet = search(level)
+            if len(searched):
+                found = searched
+                break
+            irretrievable.append(level)                             # listed nothing: quiet, one finer
         lost: Tuple[int, ...] = tuple(sorted(set(irretrievable)))
         if found is not None:
             return replace(found, irretrievable_lvl=lost, alter_lvl=tuple(alter))

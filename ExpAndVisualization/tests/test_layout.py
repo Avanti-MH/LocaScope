@@ -1,0 +1,52 @@
+"""Test: the report folders of the domain-gap analyses (`domaingap_analysis/common/layout.py`): every report the story programs write has exactly one folder, no two share
+one, none sits inside another, every folder is relative and below OUT, and an unknown name is a KeyError. Imports the programs; no GPU, no file is read or written."""
+from __future__ import annotations
+
+import sys
+from pathlib import PurePosixPath
+from typing import List, Set, Tuple
+
+from ExpAndVisualization.domaingap_analysis import (A_phenomenon, B_intervention, C_signal_direction, D_signal_validation, E_closed_loop, M1_real,
+                                                    S_phasetiles)
+from ExpAndVisualization.domaingap_analysis.common.layout import FOLDERS, OUT, report_dir
+from ExpAndVisualization.tests.harness import Checks
+
+
+def report_names() -> Set[str]:
+    """Every name a story program writes a report folder under (the experiments of each program, and the two reports of their own: B_intervention, S_phasetiles)."""
+    return ({A_phenomenon.EXPERIMENT.name, M1_real.EXPERIMENT.name, B_intervention.NAME, B_intervention.CARD.name, S_phasetiles.NAME}
+            | set(C_signal_direction.EXPERIMENTS) | set(D_signal_validation.NAMED) | set(E_closed_loop.EXPERIMENTS))
+
+
+def inside(a: str, b: str) -> bool:
+    """`b` is `a` or a folder below it."""
+    pa: Tuple[str, ...] = PurePosixPath(a).parts
+    return PurePosixPath(b).parts[:len(pa)] == pa
+
+
+def layout(ck: Checks) -> None:
+    wanted: Set[str] = report_names()
+    have: Set[str] = set(FOLDERS)
+    ck.ok(have == wanted, f'FOLDERS names every report and nothing else (missing {sorted(wanted - have)}, extra {sorted(have - wanted)})')
+    folders: List[str] = list(FOLDERS.values())
+    ck.ok(len(set(folders)) == len(folders), 'no two reports share a folder')
+    nested: List[Tuple[str, str]] = [(a, b) for a in folders for b in folders if a != b and inside(a, b)]
+    ck.ok(not nested, f'no report folder inside another: {nested}')
+    ck.ok(all(not PurePosixPath(f).is_absolute() and '..' not in PurePosixPath(f).parts for f in folders), 'every folder is relative and stays below OUT')
+    ck.ok(all(report_dir(n) == OUT / f for n, f in FOLDERS.items()), 'report_dir = OUT / FOLDERS[name]')
+    raised: bool = False
+    try:
+        report_dir('no such experiment')
+    except KeyError:
+        raised = True
+    ck.ok(raised, 'an unknown name is a KeyError')
+
+
+def main() -> int:
+    ck: Checks = Checks('layout')
+    layout(ck)
+    return ck.finish()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

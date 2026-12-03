@@ -8,10 +8,15 @@ Puts itself into `FEATURES` (`core/features/__init__.py` imports this file: that
 Grammar of `<signal>`:  <kind>-<f0>[+<f0>...][@<sigma>][/p<pool>]   kind: lp (unit monogenic = local phase vector) | lpe (the even channel of it: cos phi) | mono (monogenic with its
                         amplitude) | bp (band-pass image, the even channel)
                         poc-<lo>-<hi>[/w]                           the rings lo..hi (cycles / 256 px); /w = weighted by |Fc||Fq|, else unit phasors
+                        poc-<f0>[+<f0>...][@<sigma>]                unit phasors on the rings 1..127 under the log-Gabor envelope of the f0s (each band the same total weight):
+                                                                    the poc of lp's band
                         grey | grad | ngf[/p<pool>]               8 px grey | Sobel gradient magnitude | normalised gradient field
+                        cofig[/p<pool>]                           the signals of CoAE xP2's place target (`cofig_signals.P_TARGET`: lp 8 + 24, pc, tw; 10 channels), each
+                                                                  channel normalised on its own, the channels weighted equally
 """
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, ClassVar, Dict, List, Optional, Tuple
@@ -22,8 +27,10 @@ import torch.nn.functional as TF
 
 from locascope.core.config.ConfigIdentity import versions_of
 from locascope.core.stage2_retrieval.RetrieverPhaseTiles import windowed_spectrum
+from locascope.training.CoAE.CoFigure import signal_pixels
 
 from ExpAndVisualization.core.contract import TILE, FeatureIdentity, FeatureProvider, ScoreKind
+from ExpAndVisualization.core.features.cofig_signals import P_TARGET
 from ExpAndVisualization.core.features.registry import FEATURES, Memo
 from ExpAndVisualization.core.features.phase_signals import KIT_CHUNK, map_score, weigh, zero_shift
 from ExpAndVisualization.core.slides.reading import grey_np
@@ -37,11 +44,12 @@ Q_CHUNK: int = 32                   # queries a `map_score` step (its FFT produc
 POC_RINGS: Tuple[int, int] = (1, 127)
 OVERSAMPLE: int = 4                 # the poc surface grid is this many times finer than the band's Nyquist spacing
 POC_ELEMS: int = 1 << 26           # complex elements of a poc correlation-surface batch ([pairs, M, M])
+COFIG_CHUNK: int = 128             # tiles a `signal_pixels` call (`CoFigure.field_maps`' own chunk): congruency's scales are heavy
 
 
 @dataclass(frozen=True)
 class SignalSpec:
-    builder: str                       # SIGNAL_BUILDERS key: 'monogenic' | 'bandpass' | 'grey' | 'gradient' | 'ngf' | 'poc'
+    builder: str                       # SIGNAL_BUILDERS key: 'monogenic' | 'bandpass' | 'grey' | 'gradient' | 'ngf' | 'poc' | 'cofig'
     f0s: Tuple[float, ...] = ()        # log-Gabor centres, cycles / 256 px
     sigma: float = DEFAULT_SIGMA       # log-Gabor sigma / f0
     unit: bool = True                  # monogenic: divide by the local amplitude (phase) or keep it
@@ -49,6 +57,7 @@ class SignalSpec:
     pool: int = DEFAULT_POOL           # px of the pooling cell; the shift searched is +-(64 // pool) cells
     band: Tuple[int, int] = (0, 0)     # poc: the rings lo..hi
     weighted: bool = False             # poc: False = unit phasors (BLPOC); True = weighted by |Fc||Fq|
+    norm: str = 'map'                  # NORMS key: 'map' the whole map unit-norm | 'channel' each channel unit-norm, then / sqrt(C)
 
 
 SIGNAL_BUILDERS: Dict[str, Callable[[torch.Tensor, SignalSpec], torch.Tensor]] = {}     # grey [n, 256, 256] float (0-255) -> [n, C, 256, 256] (poc has none: see `PocScorer`)
@@ -59,7 +68,8 @@ KINDS: Dict[str, Dict[str, Any]] = {
     'lpe': {'builder': 'monogenic', 'unit': True, 'channels': 'even'},
     'mono': {'builder': 'monogenic', 'unit': False, 'channels': 'all'},
     'bp': {'builder': 'bandpass', 'unit': False, 'channels': 'even'},
-    'grey': {'builder': 'grey'}, 'grad': {'builder': 'gradient'}, 'ngf': {'builder': 'ngf'}, 'poc': {'builder': 'poc'}}
+    'grey': {'builder': 'grey'}, 'grad': {'builder': 'gradient'}, 'ngf': {'builder': 'ngf'}, 'poc': {'builder': 'poc'},
+    'cofig': {'builder': 'cofig', 'norm': 'channel'}}
 
 
 def parse_signal(arg: str) -> SignalSpec:
@@ -81,10 +91,21 @@ def parse_signal(arg: str) -> SignalSpec:
             raise ValueError(f'sig:{arg}: the suffix is /p<pool> (or /w for poc)')
         fields['pool'] = int(m.group(1))
     if kind == 'poc':
-        lo: str
-        hi: str
-        lo, _, hi = rest.partition('-')
-        fields['band'] = (int(lo), int(hi))
+        if '-' in rest:                    # poc-<lo>-<hi>[/w]: the rings
+            lo: str
+            hi: str
+            lo, _, hi = rest.partition('-')
+            fields['band'] = (int(lo), int(hi))
+        else:                              # poc-<f0>[+<f0>][@sigma]: the log-Gabor envelope
+            if fields.get('weighted'):
+                raise ValueError(f'sig:{arg}: /w is for poc-<lo>-<hi> only')
+            centres: str
+            width: str
+            centres, _, width = rest.partition('@')
+            fields['f0s'] = tuple(float(x) for x in centres.split('+'))
+            fields['band'] = POC_RINGS
+            if width:
+                fields['sigma'] = float(width)
     elif fields['builder'] in ('monogenic', 'bandpass'):
         f: str
         sig: str
@@ -166,11 +187,34 @@ def build_ngf(grey: torch.Tensor, spec: SignalSpec) -> torch.Tensor:
     return g / torch.sqrt(mag ** 2 + eps ** 2).clamp(min=1e-6)
 
 
-def to_map(x: torch.Tensor, pool: int) -> torch.Tensor:
-    """Signal images [n, C, 256, 256] -> the maps compared: averaged over pool x pool px, each channel minus its mean, the whole map unit-norm, fp16 (a dot product is a correlation)."""
+@register(SIGNAL_BUILDERS, 'cofig')
+def build_cofig(grey: torch.Tensor, spec: SignalSpec) -> torch.Tensor:
+    """CoAE's own signals of xP2's place target (`CoFigure.signal_pixels` under `P_TARGET`, `layout` order: lp8 [3], lp24 [3], pc [3], tw [1, z-scored over the tile's
+    interior]) at every pixel: [n, 10, 256, 256]; COFIG_CHUNK tiles a call."""
+    return torch.cat([signal_pixels(grey[s:s + COFIG_CHUNK], P_TARGET) for s in range(0, len(grey), COFIG_CHUNK)])
+
+
+NORMS: Dict[str, Callable[[torch.Tensor], torch.Tensor]] = {}     # centred maps [n, C, h, w] -> the maps compared (a dot product is the score)
+
+
+@register(NORMS, 'map')
+def norm_map(m: torch.Tensor) -> torch.Tensor:
+    """The whole map unit-norm: the channels weighted by their own spread (every kind but cofig)."""
+    return m / m.flatten(1).norm(dim=1)[:, None, None, None].clamp(min=1e-6)
+
+
+@register(NORMS, 'channel')
+def norm_channel(m: torch.Tensor) -> torch.Tensor:
+    """Each channel unit-norm, then / sqrt(C): the dot product is the mean over the C channels of each channel's correlation (each channel weighted 1 / C)."""
+    return m / (m.flatten(2).norm(dim=2)[:, :, None, None].clamp(min=1e-6) * math.sqrt(m.shape[1]))
+
+
+def to_map(x: torch.Tensor, pool: int, norm: str) -> torch.Tensor:
+    """Signal images [n, C, 256, 256] -> the maps compared: averaged over pool x pool px, each channel minus its mean, normalised by `NORMS[norm]`, fp16 (a dot product is a
+    correlation)."""
     m: torch.Tensor = TF.avg_pool2d(x, pool)
     m = m - m.mean(dim=(2, 3), keepdim=True)
-    return (m / m.flatten(1).norm(dim=1)[:, None, None, None].clamp(min=1e-6)).half()
+    return NORMS[norm](m).half()
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -218,7 +262,8 @@ def poc_fft_size(hi: int) -> int:
 
 
 class PocScorer:
-    """Band-limited phase-only correlation on the rings lo..hi (unit phasors, or weighted by |Fc||Fq|): `phase_signals.zero_shift` at shift 0 and the peak of the correlation
+    """Band-limited phase-only correlation on the rings lo..hi (unit phasors, weighted by |Fc||Fq|, or, for `poc-<f0>`, unit phasors under the fixed amplitude `loggabor`:
+    a(f)^2 = sum over the f0 of LG_f0(f)^2 / sum over the bins of LG_f0^2): `phase_signals.zero_shift` at shift 0 and the peak of the correlation
     surface within +-64 px (`peak`). The spectra are made from the same windowed tile (`windowed_spectrum`) a chunk at a time and not kept (a tile's rings 1-127 are 50 000 bins).
     The cross-power spectrum is zero outside the ring <= hi, so the surface is band-limited: it is made by an M x M inverse FFT of the cropped centred spectrum (M = `poc_fft_size`)
     and sampled on a grid of 256 / M px. M is `OVERSAMPLE` (4) times the band's Nyquist size 2 * hi + 1, so the grid is 4x finer than the Nyquist spacing: the Nyquist samples alone
@@ -234,7 +279,15 @@ class PocScorer:
         self.union: torch.Tensor = torch.nonzero((ring >= POC_RINGS[0]) & (ring <= POC_RINGS[1])).flatten()
         self.keep: torch.Tensor = (ring[self.union] >= spec.band[0]) & (ring[self.union] <= spec.band[1])
         self.ab: Dict[str, torch.Tensor] = {'ones': torch.ones(len(self.union), device=device)}
-        self.amp: str = 'weighted' if spec.weighted else 'ones'
+        if spec.f0s:
+            r_u: torch.Tensor = torch.hypot(f[:, None], f[None, :]).flatten()[self.union].clamp(min=1e-6)      # the radius of each union bin, cycles / 256 px
+            a2: torch.Tensor = torch.zeros(len(self.union), device=device)
+            f0: float
+            for f0 in spec.f0s:
+                lg2: torch.Tensor = torch.exp(-torch.log(r_u / f0) ** 2 / (2 * np.log(spec.sigma) ** 2)) ** 2
+                a2 += lg2 / lg2.sum()                                                                          # every band the same total weight
+            self.ab['loggabor'] = a2.sqrt()
+        self.amp: str = 'weighted' if spec.weighted else 'loggabor' if spec.f0s else 'ones'
         self.m: int = poc_fft_size(spec.band[1])
         fy: torch.Tensor = torch.round(f[:, None].expand(TILE, TILE).flatten()[self.union[self.keep]]).long()
         fx: torch.Tensor = torch.round(f[None, :].expand(TILE, TILE).flatten()[self.union[self.keep]]).long()
@@ -303,7 +356,7 @@ class SigProvider:
 
     def maps_of_grey(self, grey: torch.Tensor) -> torch.Tensor:
         """The maps [n, C, h, w] of grey tiles [n, 256, 256] (0-255, any dtype: a chunk at a time is made float), a chunk at a time."""
-        return torch.cat([to_map(SIGNAL_BUILDERS[self.spec.builder](grey[s:s + KIT_CHUNK].float(), self.spec), self.spec.pool) for s in range(0, len(grey), KIT_CHUNK)])
+        return torch.cat([to_map(SIGNAL_BUILDERS[self.spec.builder](grey[s:s + KIT_CHUNK].float(), self.spec), self.spec.pool, self.spec.norm) for s in range(0, len(grey), KIT_CHUNK)])
 
     def maps_of_rgb(self, cand: np.ndarray) -> torch.Tensor:
         return self.maps_of_grey(cand_grey(self.device)(cand))

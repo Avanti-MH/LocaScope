@@ -44,7 +44,6 @@ import math
 import os
 import sys
 import time
-import traceback
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -62,6 +61,7 @@ from locascope.training.CoAE.Model import CoaeNet
 from locascope.training.CoAE.Sims import GREY_WEIGHTS, sim_labs
 from locascope.training.CoAE.Supply import Batch, Probe, Supply
 from locascope.training.CoAE.Validate import probe_measures
+from locascope.training.Ranks import run_ranked
 
 #: simulated canvases made at once on the GPU (96 x 3 x 640^2 float32 = 0.47 GB an operand; a few live at a time)
 SIM_CHUNK: int = 96
@@ -306,12 +306,12 @@ def end_epoch(cfg: CoaeConfig, net: CoaeNet, scale: ChannelScale, opt: torch.opt
         val_f.flush()
 
 
-def main() -> None:
+def main() -> int:
     a = parse()
     cfg: CoaeConfig = make_cfg(a)
     if a.print_arm or a.print_dir:
         print(cfg.arm if a.print_arm else cfg.dir_name)
-        return
+        return 0
     if a.probe_every < 1:
         raise ValueError(f'--probe-every must be >= 1, got {a.probe_every}')
     distributed: bool = 'RANK' in os.environ
@@ -529,13 +529,8 @@ def main() -> None:
     if distributed:
         dist.destroy_process_group()
     say('done')
+    return 0
 
 
 if __name__ == '__main__':
-    try:
-        main()
-    except Exception:                                          # e.g. BrokenProcessPool: a Supply worker died. Leave at once, non-zero: the
-        traceback.print_exc()                                  # interpreter's own shutdown can wait on the dead pool, and torchrun ends the
-        sys.stdout.flush()                                     # other processes only when this one has exited
-        sys.stderr.flush()
-        os._exit(1)
+    sys.exit(run_ranked(main))      # training/Ranks: under torchrun a process that fails (e.g. BrokenProcessPool: a Supply worker died) leaves at once

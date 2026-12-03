@@ -647,19 +647,23 @@ def t_the_trainer_reports_host_memory_and_a_process_that_fails_leaves_at_once() 
     from locascope.training.WinEmbed import train as rh_train                          # noqa: PLC0415
     text: str = rh_train.host_memory()
     assert 'host RSS' in text and '/dev/shm' in text, text
-    # with several processes (torchrun sets WORLD_SIZE) an error ends the process now, with the traceback and exit 1;
-    # alone it is raised as it always was
+    # started by torchrun (it sets WORLD_SIZE, one process included) an error ends the process now, with the traceback and exit 1;
+    # a plain python run (no WORLD_SIZE) raises it as it always did
     code: str = ('import sys, os\n'
                  f'sys.path[:0] = {[p for p in sys.path if p]!r}\n'
                  'from locascope.training.WinEmbed import train as t\n'
                  'def boom():\n    raise ValueError("planted")\n'
                  't.main = boom\n'
                  'try:\n    t.run()\nexcept ValueError:\n    print("RAISED")\n    sys.exit(0)\n')
-    for world, want_code, want_text in (('2', 1, 'planted'), ('1', 0, 'RAISED')):
-        done = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True,
-                              env={**os.environ, 'WORLD_SIZE': world})
+    plain: Dict[str, str] = {k: v for k, v in os.environ.items() if k != 'WORLD_SIZE'}
+    world: Optional[str]
+    want_code: int
+    want_text: str
+    for world, want_code, want_text in (('2', 1, 'planted'), ('1', 1, 'planted'), (None, 0, 'RAISED')):
+        env: Dict[str, str] = plain if world is None else {**plain, 'WORLD_SIZE': world}
+        done: subprocess.CompletedProcess = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, env=env)
         assert done.returncode == want_code and want_text in done.stdout + done.stderr, (world, done.returncode, done.stderr[-300:])
-    return 'host RSS and /dev/shm in the log line; WORLD_SIZE 2: traceback and exit 1; alone: raised'
+    return 'host RSS and /dev/shm in the log line; WORLD_SIZE 2 or 1: traceback and exit 1; no WORLD_SIZE: raised'
 
 
 def t_metrics() -> str:

@@ -37,7 +37,6 @@ import os
 import resource
 import sys
 import time
-import traceback
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
@@ -62,6 +61,7 @@ from locascope.training.WinEmbed.Metrics import KS, recall_at
 from locascope.training.WinEmbed.RealPhotos import DATASET, OBSERVE, RealPhoto, list_path, read_list, real_stream
 from locascope.training.WinEmbed.Runtime import (all_sum, broadcast_parameters, dist_done, dist_init, gather_objects, plain_args,
                                                  sync_gradients, wandb_finish, wandb_init, wandb_log)
+from locascope.training.Ranks import run_ranked
 from locascope.training.WinEmbed.Steps import first_phase_rank, grads_finite, idle_step, scaled_lr
 from locascope.training.WinEmbed.Visits import (FovResult, MemoryFeatureStore, Placer, drawn_levels, fov_stream, precompute_levels, take_timers,
                                                  tick)
@@ -575,6 +575,7 @@ def main() -> int:
     base.say(f'val        : {len(val_slides)} slides of {" ".join(args.val_datasets)}   real-val {args.real_val or "off"}', console=True)
     if args.dry_run:
         base.say('dry run: nothing opened, nothing written', console=True)
+        dist_done()
         return 0
     if not own.init:
         raise ValueError('--init <the +anc1024 checkpoint> is needed')
@@ -737,16 +738,8 @@ def main() -> int:
 
 
 def run() -> int:
-    '''`main`, and with several processes an error ends THIS process at once (`WinEmbed.train.run`'s reason).'''
-    try:
-        return main()
-    except Exception:                                                          # noqa: BLE001
-        if int(os.environ.get('WORLD_SIZE', '1')) <= 1:
-            raise
-        traceback.print_exc()
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(1)
+    '''`main` under `training/Ranks.run_ranked` (`WinEmbed.train.run`'s rule).'''
+    return run_ranked(main)
 
 
 if __name__ == '__main__':

@@ -396,7 +396,7 @@ def plan_stage2(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 
 
 RETRIEVER_TESTS: Tuple[str, ...] = ('test_context', 'test_rerank', 'test_neural', 'test_arm_spec', 'test_naming',
-                                    'test_retriever_arms', 'test_arm_tables', 'test_winvit')
+                                    'test_retriever_arms', 'test_arm_tables', 'test_winvit', 'test_level_fault')
 CONFIG_TESTS: Tuple[str, ...] = ('test_config_identity', 'test_config_args', 'test_phasetiles_edge', 'test_feature_cosine',
                                'test_photo_list')
 CAMERA_SECTIONS: Tuple[str, ...] = ('sensor', 'reach', 'map', 'seed', 'augment', 'fingerprint', 'codec')
@@ -406,8 +406,8 @@ SUITES: Dict[str, Suite] = {s.name: s for s in (
     Suite('simgpu', 3, 2, ('simgpu',), ('simgpu',), plan_simgpu, 'the GPU simulation of CoAE views vs the CPU\'s'),
     Suite('hestft', 1, 1, ('test_hest_ft',), ('test_hest_ft',), single_plan(('tests/test_hest_ft.py',)), 'HEST fine-tuning, synthetic'),
     Suite('routing', 1, 1, ('episodes', 'kxk', 'ordinal'), ('episodes', 'kxk', 'ordinal'), plan_routing, 'the routing-head packages'),
-    Suite('retriever', 3, 3, RETRIEVER_TESTS, RETRIEVER_TESTS, files_plan('tests/TestRetriever', RETRIEVER_TESTS),
-          'the retriever base, arm grammar / naming / tables, retriever arms, the second-phase slot, WinViT'),
+    Suite('retriever', 5, 5, RETRIEVER_TESTS, RETRIEVER_TESTS, files_plan('tests/TestRetriever', RETRIEVER_TESTS),
+          'the retriever base, arm grammar / naming / tables, retriever arms, the second-phase slot, WinViT, how a training process leaves'),
     Suite('ladder', 1, 1, ('test_ds_ladder',), ('test_ds_ladder',), single_plan(('tests/test_ds_ladder.py',)), 'DsLadder: level resolution, footprints, reach'),
     Suite('datasets', 2, 1, ('test_access_datasets',), ('test_access_datasets',), plan_datasets,
           'AccessDatasets (pick: base; the rest reads the roots: deep)'),

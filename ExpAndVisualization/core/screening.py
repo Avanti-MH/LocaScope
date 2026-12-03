@@ -37,7 +37,7 @@ a photo), stage 2 `t_s` (the search a photo, its median; the first photo of a sl
 slide), stage 3 `t_s` (the photo's whole stage 3 wall time: the cache writes it on EVERY checked window's row, so it is read once a photo, never
 summed) and the windows checked, a photo; means over the photos.
 
-Output (OUT_DIR): long.tsv (one line per table line, every number) and table.md (one long table a stage 3 label, one line per table line that
+Output (OUT_DIR): long.tsv (one line per table line, every number; `ran` / `needed` = the photos the entry ran of those its sample needs / needs, `NEEDS`) and table.md (one long table a stage 3 label, one line per table line that
 has data, in table-file order; for a table file with a `parts` column, then one ablation table a stage 3 label; then a time table).
 The renderers are the registry LAYOUTS ('long', 'ablation'); the marked blocks of the story (story/fill_tables.py) use the same ones.
 
@@ -105,6 +105,7 @@ class Found:
     slides: int
     stage3_name: str
     stage3_dirs: List[Tuple[str, Path]]
+    ran: Set[Key]                              # every photo the entry's answer tables have a row for (an error row included): what it ran
 
 
 def wilson(k: int, n: int) -> Tuple[float, float]:
@@ -223,6 +224,7 @@ def found_of(dirs: List[Tuple[str, Path]], s3_prefix: str) -> Found:
     rank: Dict[Key, float] = {}
     s3_name: str = ''
     used: List[Tuple[str, Path]] = []
+    ran: Set[Key] = set()
     slide: str
     stage3: Path
     for slide, stage3 in dirs:
@@ -233,11 +235,13 @@ def found_of(dirs: List[Tuple[str, Path]], s3_prefix: str) -> Found:
             raise SystemExit(f'stage 3 prefix {s3_prefix!r} matches {hit} in {stage3}')
         s3_name = hit[0]
         used.append((slide, stage3))
-        a: pd.DataFrame = answer_rows(pd.read_csv(stage3 / f'answer_{s3_name}.csv'))
+        raw: pd.DataFrame = pd.read_csv(stage3 / f'answer_{s3_name}.csv')
+        ran |= {(slide, int(i)) for i in raw['index']}
+        a: pd.DataFrame = answer_rows(raw)
         if len(a):
             a = a[a['confidence'].astype(float) >= FOUND_NCC]
             rank.update({(slide, int(i)): float(r) for i, r in zip(a['index'], a['rank'])})
-    return Found(rank, len(used), s3_name, used)
+    return Found(rank, len(used), s3_name, used, ran)
 
 
 # ── the samples: how a cache's photos stand for the population ─────────────────────────────────────────────────────────────────────
@@ -272,6 +276,17 @@ def full_rates(f: Found, pop: Population, k: Optional[int]) -> Dict[str, float]:
 
 
 SAMPLES: Dict[str, Callable[[Found, Population, Optional[int]], Dict[str, float]]] = {'screen': screen_rates, 'full': full_rates}
+
+#: the photos a sample needs its entry to have run (a registry, the twin of SAMPLES): screen = the screening list (729), full = every photo (2009)
+NEEDS: Dict[str, Callable[[Population], Set[Key]]] = {'screen': lambda pop: pop.listed, 'full': lambda pop: pop.every}
+if set(NEEDS) != set(SAMPLES):
+    raise ValueError(f'screening: NEEDS {sorted(NEEDS)} and SAMPLES {sorted(SAMPLES)} name different samples')
+
+
+def coverage(f: Found, pop: Population, sample: str) -> Tuple[int, int]:
+    """(photos of what `sample` needs that the entry ran, photos it needs)."""
+    need: Set[Key] = NEEDS[sample](pop)
+    return len(need & f.ran), len(need)
 
 
 # ── the time of each stage (from the cache) ─────────────────────────────────────────────────────────────────────────────────────────
@@ -367,6 +382,28 @@ def ablation_lines(long: pd.DataFrame, pop: Population) -> List[str]:
 LAYOUTS: Dict[str, Callable[[pd.DataFrame, Population], List[str]]] = {'long': long_lines, 'ablation': ablation_lines}
 
 
+def line_numbers(line: Line, pop: Population) -> Dict[str, object]:
+    """Every number of one table line, as long.tsv holds it."""
+    entries: Dict[str, List[Tuple[str, Path]]] = entry_names(line.cache, line.s1)
+    s2: str = one(line.s2, sorted(entries), f'stage 2 ({line.cache})')
+    f: Found = found_of(entries[s2], line.s3)
+    if f.slides == 0:
+        raise SystemExit(f'{line}: no stage 3 entry starting with {line.s3!r} under {s2}')
+    sample: str = line.sample
+    rates: Dict[str, float] = SAMPLES[sample](f, pop, None)
+    r_at: Dict[str, float] = {}
+    k: int
+    for k in KS:
+        rk: Dict[str, float] = SAMPLES[sample](f, pop, k)
+        r_at.update({f'R@{k}': rk['rate1819'], f'R@{k}_lo95': rk['lo95'], f'R@{k}_hi95': rk['hi95']})
+    ran: int
+    needed: int
+    ran, needed = coverage(f, pop, sample)
+    return {'row': line.row, 'col': line.col, 'stage3': line.stage3, 'parts': line.parts, 'cache': line.cache, 'sample': sample,
+            **rates, **r_at,
+            **time_of(f, s2, pop.listed), 'slides': f.slides, 'ran': ran, 'needed': needed, 'stage2_entry': s2, 'stage3_entry': f.stage3_name}
+
+
 def screen_report(table: Path, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     pop: Population = population()
@@ -374,21 +411,10 @@ def screen_report(table: Path, out: Path) -> int:
     line: Line
     for line in read_lines(table):
         print(f'{line.row} | {line.col} | {line.stage3}: cache {line.cache}, sample {line.sample}', flush=True)
-        entries: Dict[str, List[Tuple[str, Path]]] = entry_names(line.cache, line.s1)
-        s2: str = one(line.s2, sorted(entries), f'stage 2 ({line.cache})')
-        f: Found = found_of(entries[s2], line.s3)
-        if f.slides == 0:
-            raise SystemExit(f'{line}: no stage 3 entry starting with {line.s3!r} under {s2}')
-        sample: str = line.sample
-        rates: Dict[str, float] = SAMPLES[sample](f, pop, None)
-        r_at: Dict[str, float] = {}
-        k: int
-        for k in KS:
-            rk: Dict[str, float] = SAMPLES[sample](f, pop, k)
-            r_at.update({f'R@{k}': rk['rate1819'], f'R@{k}_lo95': rk['lo95'], f'R@{k}_hi95': rk['hi95']})
-        rows.append({'row': line.row, 'col': line.col, 'stage3': line.stage3, 'parts': line.parts, 'cache': line.cache, 'sample': sample,
-                     **rates, **r_at,
-                     **time_of(f, s2, pop.listed), 'slides': f.slides, 'stage2_entry': s2, 'stage3_entry': f.stage3_name})
+        numbers: Dict[str, object] = line_numbers(line, pop)
+        if numbers['ran'] < numbers['needed']:
+            print(f'COVERAGE {line.row} | {line.col}: ran {numbers["ran"]} of the {numbers["needed"]} photos sample {line.sample} needs', flush=True)
+        rows.append(numbers)
     long: pd.DataFrame = pd.DataFrame(rows)
     long.to_csv(out / 'long.tsv', sep='\t', index=False, float_format='%.4f')
     long = pd.read_csv(out / 'long.tsv', sep='\t')        # table.md renders the stored numbers, as fill_tables does for Story.md: the two never differ

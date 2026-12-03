@@ -20,6 +20,9 @@ COFIG_KINDS: Dict[str, CoFigureConfig] = {
     'cofig-tw5-48': CoFigureConfig(signals=('t_weighted',), t_band=(5, 48)),               # 1 channel
 }
 
+#: CoAE xP2's place target's signals (its config.json `cofig`: the defaults; no `.sig` part in its name): what the P group matches on
+P_TARGET: CoFigureConfig = CoFigureConfig()
+
 
 def cofig_pooled(grey: torch.Tensor, cfg: CoFigureConfig) -> torch.Tensor:
     """The signals of `cfg` of grey tiles [n, 256, 256] (float, 0-255) averaged over CELL x CELL px: [n, C, 32, 32] (float32, before the normalisation)."""

@@ -20,16 +20,20 @@ SIMS: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')     
 F0_BAND: Dict[str, Tuple[int, int]] = {'8': (4, 16), '24': (12, 48), '8+24': (4, 48)}                       # the rings of a log-Gabor band's half height (module docstring)
 #: the measure name of a matcher's searched-shift row (`SEARCHED`, outside.py); `sig:<arg>` names its measures `<arg>, shift ...`
 FM_MEASURE: Dict[str, str] = {'fm:uni2-cls_avg': 'FM uni2 cls_avg cosine', 'fm:gigapath-cls_avg': 'FM gigapath cls_avg cosine'}
+#: the P group: CoAE xP2's place target's signals as ONE matcher (`sig:cofig`, core/features/sig.py: lp 8 + 24, pc, tw; each channel normalised on its own, the ten
+#: channels weighted equally, as the target's loss weighs its channels, each by its own sd). A stand-in for what the target holds, not the training loss. Report only.
+P_GROUP: str = 'sig:cofig'
 
 
-def measure_of(feature: str) -> str:
-    """The measure of a feature the tables read: the searched-shift row of a `sig:` feature, the cosine of an FM."""
-    return FM_MEASURE[feature] if feature in FM_MEASURE else f'{feature[len("sig:"):]}, {SEARCHED}'
+def measure_of(feature: str, kind: str = SEARCHED) -> str:
+    """The measure of a feature the tables read: `<arg>, <kind>` of a `sig:` feature (kind SEARCHED = the searched-shift row, SHIFT0 = shift 0), the cosine of an FM (it has one
+    measure: `kind` is not used)."""
+    return FM_MEASURE[feature] if feature in FM_MEASURE else f'{feature[len("sig:"):]}, {kind}'
 
 
-def row_of(feature: str, source: str) -> str:
-    """The `feature|measure|source` row id of the card's tables."""
-    return row_id(feature, measure_of(feature), source)
+def row_of(feature: str, source: str, kind: str = SEARCHED) -> str:
+    """The `feature|measure|source` row id of the card's tables (`measure_of`)."""
+    return row_id(feature, measure_of(feature, kind), source)
 
 
 def back_srcs(domains: Sequence[str]) -> Tuple[str, ...]:

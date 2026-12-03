@@ -2,12 +2,15 @@
 Runtime.py`'s own three functions (all generic), not an import across the
 package boundary: two independent training packages, and a change to one's copy
 should not move the other's runs. And the few functions that let several
-processes (one per GPU) train one model together.'''
+processes (one per GPU) train one model together. How a process of a torchrun
+leaves (`run_ranked`) is not here: it is `training/Ranks.py`'s, shared by every trainer.'''
 from __future__ import annotations
 
 import os
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
+
+from locascope.training.Ranks import in_group, launched_world
 
 
 def previous_runs(api: Any, entity: str, project: str, name: str) -> List[Any]:
@@ -81,7 +84,7 @@ def plain_args(args) -> Dict:
 def dist_init() -> Tuple[int, int, int]:
     '''`(rank, world, local_rank)`; joins the process group when launched by `torchrun` (NCCL on GPUs, gloo
     without), `(0, 1, 0)` otherwise.'''
-    world: int = int(os.environ.get('WORLD_SIZE', '1'))
+    world: int = launched_world()
     if world == 1:
         return 0, 1, 0
     import torch                                                    # noqa: PLC0415
@@ -90,7 +93,7 @@ def dist_init() -> Tuple[int, int, int]:
     if torch.cuda.is_available():
         torch.cuda.set_device(local)
     # the default timeout (10 minutes, for the first collective as for every later one) ends the job when a rank is
-    # slow to arrive (a level encoding, a node busy reading); a rank that FAILS leaves at once (`cli/train.py: run`),
+    # slow to arrive (a level encoding, a node busy reading); a rank that FAILS leaves at once (`training/Ranks.run_ranked`),
     # so a long timeout only lets a slow one be slow
     minutes: int = int(os.environ.get('DIST_TIMEOUT_MIN', '180'))
     dist.init_process_group('nccl' if torch.cuda.is_available() else 'gloo', timeout=timedelta(minutes=minutes))
@@ -102,8 +105,8 @@ def dist_init() -> Tuple[int, int, int]:
 
 def dist_done() -> None:
     '''Leave the process group, if one was joined.'''
-    import torch.distributed as dist                                # noqa: PLC0415
-    if dist.is_available() and dist.is_initialized():
+    if in_group():
+        import torch.distributed as dist                            # noqa: PLC0415
         dist.barrier()
         dist.destroy_process_group()
 

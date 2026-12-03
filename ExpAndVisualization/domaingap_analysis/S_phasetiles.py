@@ -21,7 +21,7 @@ WinViT does it) is explained by F.
 Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (not changed) reads them. This file is the table file
 `tables/S_phasetiles.tsv` (the columns `core/screening.py` documents: row, col, stage3, s2, s3, cache, s1), the paired counts and one figure, `found_vs_cost`.
 
-    python -m ExpAndVisualization.domaingap_analysis.S_phasetiles     -> results/domaingap_analysis/S_phasetiles/{long.tsv,table.md,paired.tsv,found_vs_cost.png}
+    python -m ExpAndVisualization.domaingap_analysis.S_phasetiles     -> its folder in common/layout.py: {long.tsv,table.md,paired.tsv,found_vs_cost.png}
 
 Conditions to state with the numbers: phasetiles searches the level stage 1 gives; the times are the cache's `t_s`, taken on different nodes in different jobs. If D's winner is not (8, 24)
 the extra line comes from one more screening run (-J ExpRealTest, STAGE2=phasetiles:localphase EXTRA="--stage2-freqs <f...>"), a validation, not a choice on real photos.
@@ -42,7 +42,7 @@ from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core import screening                                             # noqa: E402
 from ExpAndVisualization.core.screening import Found, Key, Line, Population                             # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.arms import OUT                                      # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                             # noqa: E402
 
 NAME: str = 'S_phasetiles'
 TABLE: Path = Path(__file__).parent / 'tables' / f'{NAME}.tsv'
@@ -174,7 +174,7 @@ def found_vs_cost(long: pd.DataFrame, out: Path) -> Path:
 
 
 def main() -> int:
-    out: Path = OUT / NAME
+    out: Path = report_dir(NAME)
     rc: int = screening.screen_report(TABLE, out)
     long: pd.DataFrame = pd.read_csv(out / 'long.tsv', sep='\t')
     found_vs_cost(long, out)

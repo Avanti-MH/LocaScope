@@ -8,18 +8,24 @@ import os
 import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Type
+from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Type
 
+import numpy as np
 import pandas as pd
 import torch
 
-from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell
+from ExpAndVisualization.core.availability import (MIN_GROUPS, PARTIAL_RC, Availability, Groups, Lack, availability_of, enough, log_lines, narrow_figure, narrow_table,
+                                                   note_lines, partial_head, resolve_groups, table_needs)
+from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell, row_parts
+from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, confusers, score_dist
+from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
 from ExpAndVisualization.core.card.stats import per_query, per_twin
 from ExpAndVisualization.core.card.tables import TABLES, TableSpec, long_table, write_tables
-from ExpAndVisualization.core.evalsets.sets import EvalSet
-from ExpAndVisualization.core.figures import FIGURES, FigureSpec
-from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORES, score_path, twins_path
+from ExpAndVisualization.core.contract import TILE
+from ExpAndVisualization.core.evalsets.sets import EvalSet, query_topleft
+from ExpAndVisualization.core.figures import FIGURES, FigureSpec, append_note
+from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORES, score_path, score_root, twins_path
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer
 from ExpAndVisualization.core.screening import GROUPS, master_counts
@@ -39,6 +45,9 @@ class Experiment:
     twin_groups: Tuple[Tuple[str, ...], ...] = ()      # groups of sources of one geometry that are scored against each other (twin scores)
     claim: str = ''                                    # the five items of the proof (claim, test, controls, not shown, what it becomes), printed at the head of the report
     verdict: Optional[Callable[[pd.DataFrame], str]] = None      # the long table -> 'holds' | 'does not hold' | 'undetermined' (+ detail), by the rules fixed before any number
+    groups: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()      # (name, feature specs) of what the reader compares; a feature in no group is a group of its own (`availability.resolve_groups`)
+    probes: Tuple[Callable[[str], Optional[str]], ...] = ()   # report only: feature spec -> what it lacks outside the score files (e.g. a pipeline cache entry), None = nothing
+    scores: str = ''      # a score space of its own (`paths.score_root`): '' = the shared files of the set; a name = results/scores/spaces/<name>/<evalset>/ (the sources it scores never touch the shared files)
 
 
 #: the fixed head of every table.md
@@ -73,34 +82,61 @@ def score(exp: Experiment, run_kind: str) -> int:
     es: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
     require_rankable(exp, es)
     scorer: CellScorer = SCORERS[str(es.config['mode'])](torch.device('cuda' if torch.cuda.is_available() else 'cpu'))
+    root: Path = score_root(exp.scores)
     cell: str
     for cell in es.cells():
         if exp.sources:
-            scorer.score_cell(es, cell, exp.sources, exp.turn_sources, exp.features, SCORES, run_kind)
+            scorer.score_cell(es, cell, exp.sources, exp.turn_sources, exp.features, root, run_kind)
         if exp.twin_groups:
-            scorer.score_twins(es, cell, exp.twin_groups, exp.features, SCORES, run_kind)
+            scorer.score_twins(es, cell, exp.twin_groups, exp.features, root, run_kind)
     return 0
 
 
-def read_cells(exp: Experiment, es: EvalSet) -> Tuple[List[ScoreCell], List[TwinCell]]:
-    """The experiment's score files (pool scores when it has sources, twin scores when it has twin groups); an absent file is a ValueError that names it."""
-    cells: List[ScoreCell] = []
-    twins: List[TwinCell] = []
+def scan_cells(exp: Experiment, es: EvalSet, groups: Groups) -> Tuple[Availability, List[ScoreCell], List[TwinCell]]:
+    """The experiment's score files that exist (pool scores when it has sources, twin scores when it has twin groups), what each feature lacks (`Lack`: a file, a source its
+    files miss that another feature's files all have, a probe), and the cells of the groups that lack nothing, in the order feature, cell. The files of a dropped group that do
+    exist are read too (`READS`: they are checked and listed like the others)."""
+    root: Path = score_root(exp.scores)
+    loaded: Dict[str, List[ScoreCell]] = {f: [] for f in exp.features}
+    twinned: Dict[str, List[TwinCell]] = {f: [] for f in exp.features}
+    lacks: List[Lack] = []
     f: str
     cell: str
     for f in exp.features:
         for cell in es.cells():
             if exp.sources:
-                path: Path = score_path(SCORES, exp.evalset, f, cell)
-                if not path.is_file():
-                    raise ValueError(f'missing score file {path}')
-                cells.append(ScoreCell.load(path, f, cell, es.set_id))
+                path: Path = score_path(root, exp.evalset, f, cell)
+                if path.is_file():
+                    loaded[f].append(ScoreCell.load(path, f, cell, es.set_id))
+                else:
+                    lacks.append(Lack(f, f'no score file {path}', 'score file'))
             if exp.twin_groups:
-                tpath: Path = twins_path(SCORES, exp.evalset, f, cell)
-                if not tpath.is_file():
-                    raise ValueError(f'missing twin score file {tpath}')
-                twins.append(TwinCell.load(tpath, f, cell, es.set_id))
-    return cells, twins
+                tpath: Path = twins_path(root, exp.evalset, f, cell)
+                if tpath.is_file():
+                    twinned[f].append(TwinCell.load(tpath, f, cell, es.set_id))
+                else:
+                    lacks.append(Lack(f, f'no twin score file {tpath}', 'twin score file'))
+    if exp.sources:
+        # a source no feature has is not one group's lack (the experiment was never scored with it): `require_rows` stops such a report
+        has: Dict[str, Set[str]] = {f: set.intersection(*(set(c.sources) for c in cs)) for f, cs in loaded.items() if cs}
+        turns: Dict[str, Set[str]] = {f: set.intersection(*({str(s) for s in c.arrays['turn_sources']} for c in cs)) for f, cs in loaded.items() if cs}
+        any_has: Set[str] = set().union(*has.values())
+        any_turn: Set[str] = set().union(*turns.values())
+        s: str
+        for f in has:
+            lacks += [Lack(f, f'its score files have no source {s} (other features have it)', f'source {s}') for s in exp.sources if s in any_has - has[f]]
+            lacks += [Lack(f, f'its score files have no wrong-turn scores of {s} (other features have them)', f'turn scores of {s}')
+                      for s in exp.turn_sources if s in any_turn - turns[f]]
+    probe: Callable[[str], Optional[str]]
+    for probe in exp.probes:
+        for f in exp.features:
+            why: Optional[str] = probe(f)
+            if why:
+                lacks.append(Lack(f, why, why))
+    av: Availability = availability_of(groups, lacks)
+    cells: List[ScoreCell] = [c for f in exp.features if f not in av.dropped_features for c in loaded[f]]
+    twins: List[TwinCell] = [t for f in exp.features if f not in av.dropped_features for t in twinned[f]]
+    return av, cells, twins
 
 
 def mixed_identities(reads: Sequence[ScoreRead]) -> List[str]:
@@ -128,44 +164,60 @@ def write_inputs(reads: Sequence[ScoreRead], out: Path) -> None:
     pd.DataFrame(rows, columns=['file', 'kind', 'set_id', 'feature', 'cell', 'identity', 'job']).to_csv(out / 'inputs.tsv', sep='\t', index=False)
 
 
-def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], gw: Tuple[Tuple[str, float], ...],
-                 memo: Dict[Tuple[str, Tuple[str, ...], str], Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...]]]) -> Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...]]:
-    """The frame a figure draws and the population weights of its queries: the experiment's own, or (`fs.evalset`) the per-query frame of the existing score files of
-    `fs.features` in that evaluation set, under `fs.recipe` (read once a (set, features, recipe); nothing is scored)."""
+#: (set, features, recipe) -> (per-query frame, population weights, the features not read)
+FigureMemo = Dict[Tuple[str, Tuple[str, ...], str], Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...], Tuple[str, ...]]]
+
+
+def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], gw: Tuple[Tuple[str, float], ...], memo: FigureMemo,
+                 exp_groups: Groups) -> Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...], Tuple[str, ...]]:
+    """The frame a figure draws, the population weights of its queries and the features not read: the experiment's own frame, or (`fs.evalset`) the per-query frame of the
+    existing score files of `fs.features` in that evaluation set, under `fs.recipe` (read once a (set, features, recipe); nothing is scored). A group (of `exp_groups`) with a
+    file missing is left out whole; when fewer than MIN_GROUPS groups would be left, a ValueError names the missing files."""
     if not fs.evalset:
-        return frames[fs.frame], gw
+        return frames[fs.frame], gw, ()
     key: Tuple[str, Tuple[str, ...], str] = (fs.evalset, fs.features, fs.recipe)
     if key not in memo:
         es: EvalSet = EvalSet.load(EVALSET_ROOT / fs.evalset)
-        cells: List[ScoreCell] = []
+        groups: Groups = resolve_groups(fs.features, tuple((g, tuple(f for f in m if f in fs.features)) for g, m in exp_groups if any(f in fs.features for f in m)))
+        lacks: List[Lack] = []
         f: str
         cell: str
+        path: Path
         for f in fs.features:
             for cell in es.cells():
-                path: Path = score_path(SCORES, fs.evalset, f, cell)
+                path = score_path(SCORES, fs.evalset, f, cell)
                 if not path.is_file():
-                    raise ValueError(f'missing score file {path}')
+                    lacks.append(Lack(f, f'no score file {path}', 'score file'))
+        av: Availability = availability_of(groups, lacks)
+        if not enough(av):
+            raise ValueError('\n'.join(f'missing: {lack.what}' for lack in lacks))
+        cells: List[ScoreCell] = []
+        for f in fs.features:
+            if f in av.dropped_features:
+                continue
+            for cell in es.cells():
+                path = score_path(SCORES, fs.evalset, f, cell)
                 cells.append(ScoreCell.load(path, f, cell, es.set_id))
-        memo[key] = (per_query(cells, fs.recipe, es.queries), group_weights(es))
+        memo[key] = (per_query(cells, fs.recipe, es.queries), group_weights(es), tuple(f for f in fs.features if f in av.dropped_features))
     return memo[key]
 
 
-def query_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell]) -> pd.DataFrame:
-    """The per-query frame of the experiment's pool score files under each of its recipes."""
+def query_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The per-query frame of the experiment's pool score files under each of its recipes (`made` unused: made from the score files)."""
     pq: pd.DataFrame = pd.concat([per_query(cells, r, es.queries) for r in exp.recipes], ignore_index=True)
     return pq[pq['source'].isin(exp.sources)].reset_index(drop=True)      # a score file keeps the sources of every job that wrote it; the report covers the experiment's own
 
 
-def twin_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell]) -> pd.DataFrame:
-    """The per-twin frame of the experiment's twin score files."""
+def twin_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The per-twin frame of the experiment's twin score files (`made` unused: made from the score files)."""
     return per_twin(twins, es.queries)
 
 
 @dataclass(frozen=True)
 class FrameSource:
-    """A frame the tables and figures read: when the experiment wants it, how it is made from the score files, and the file it is written to."""
+    """A frame the tables and figures read: when the experiment wants it, how it is made from the score files (and the frames made before it), and the file it is written to."""
     wanted: Callable[[Experiment], bool]
-    make: Callable[[Experiment, EvalSet, List[ScoreCell], List[TwinCell]], pd.DataFrame]
+    make: Callable[[Experiment, EvalSet, List[ScoreCell], List[TwinCell], Mapping[str, pd.DataFrame]], pd.DataFrame]
     file: str
 
 
@@ -183,25 +235,115 @@ register(FRAME_SOURCES, 'query')(FrameSource(has_sources, query_frame, 'per_quer
 register(FRAME_SOURCES, 'twin')(FrameSource(has_twins, twin_frame, 'per_twin.tsv'))
 
 
+def wants_common(exp: Experiment) -> bool:
+    """An experiment wants the common frame when a table or a figure of it reads `frame='common'` (it has sources then)."""
+    return has_sources(exp) and (any(t.frame == 'common' for t in exp.tables) or any(f.frame == 'common' for f in exp.figures))
+
+
+def common_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The per-query frame (`made['query']`) on the queries that have a finite hit100_lattice in EVERY row of the experiment under its first recipe (the conclusions'):
+    curves, paired and contrast tables all read the same queries. Prints how many queries are kept."""
+    pq: pd.DataFrame = made['query']
+    first: pd.DataFrame = pq[pq['recipe'] == exp.recipes[0]]
+    keep: Optional[Set[str]] = None
+    rid: str
+    for rid in dict.fromkeys(first['row']):
+        q: Set[str] = set(first.loc[(first['row'] == rid) & first['hit100_lattice'].notna(), 'qid'])
+        keep = q if keep is None else keep & q
+    kept: Set[str] = keep or set()
+    print(f'{exp.name}: common frame {len(kept)} of {pq["qid"].nunique()} queries', flush=True)
+    return pq[pq['qid'].isin(kept)].reset_index(drop=True)
+
+
+register(FRAME_SOURCES, 'common')(FrameSource(wants_common, common_frame, 'per_query_common.tsv'))
+
+
+def places_of(es: EvalSet, cells: Sequence[ScoreCell]) -> Dict[str, CellPlaces]:
+    """The candidate places of every cell that has a score file (the pool file and the query rows of the set)."""
+    out: Dict[str, CellPlaces] = {}
+    name: str
+    for name in dict.fromkeys(c.cell for c in cells):
+        rows: np.ndarray = es.rows_of(name)
+        qs: pd.DataFrame = es.queries.iloc[rows]
+        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['group'].to_numpy().astype(str), query_topleft(qs), es.pool(name).centres.astype(np.float64),
+                               es.soft[rows], float(es.config['same_place']) * TILE)
+    return out
+
+
+def wants_frame(name: str) -> Callable[[Experiment], bool]:
+    """An experiment wants the frame `name` when a figure of it reads `frame=name` (it has sources then)."""
+    def wanted(exp: Experiment) -> bool:
+        return has_sources(exp) and any(f.frame == name for f in exp.figures)
+    return wanted
+
+
+def figure_rows(exp: Experiment, name: str) -> List[Tuple[str, str]]:
+    """(recipe, row id) of every figure of the experiment that reads frame `name`: per (recipe, source) of its `columns`, its rows of that source (first-seen order, no repeats)."""
+    return list(dict.fromkeys((rec, rid) for fs in exp.figures if fs.frame == name for rec, src in fs.columns for rid in fs.rows if row_parts(rid)[2] == src))
+
+
+def score_dist_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The score distributions the `score_dist` figures of the experiment draw (`card.confusion.score_dist`)."""
+    return score_dist(cells, places_of(es, cells), figure_rows(exp, 'score_dist'), GROUPS)
+
+
+def confusers_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The drawn examples and their confusers of the `confusers` figures (`card.confusion.confusers`); `evalset` names the set the figure reads the tiles of."""
+    places: Dict[str, CellPlaces] = places_of(es, cells)
+    have: Set[str] = {c.feature for c in cells}
+    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), GROUPS) for fs in exp.figures
+                                 if fs.frame == 'confusers']
+    out: pd.DataFrame = pd.concat(parts, ignore_index=True)
+    out.insert(0, 'evalset', exp.evalset)
+    return out
+
+
+register(FRAME_SOURCES, 'score_dist')(FrameSource(wants_frame('score_dist'), score_dist_frame, 'score_dist.tsv'))
+register(FRAME_SOURCES, 'confusers')(FrameSource(wants_frame('confusers'), confusers_frame, 'confusers.tsv'))
+
+
+def offset_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The offset curves of the `offset` figures (`card.offset.offset_curve`): from the per-query frame (`made['query']`, made before: 'query' is registered first), the
+    confusers' band from `card.confusion.score_dist` of the same rows."""
+    wanted: List[Tuple[str, str]] = figure_rows(exp, 'offset')
+    band: pd.DataFrame = confuser_band(score_dist(cells, places_of(es, cells), wanted, GROUPS))
+    return offset_curve(made['query'], band, wanted, GROUPS, lattice_by_feature(cells))
+
+
+register(FRAME_SOURCES, 'offset')(FrameSource(wants_frame('offset'), offset_frame, 'offset.tsv'))
+
+
 def json_value(o: object) -> str:
     """What json.dumps cannot serialise in run.json: a function by its name, anything else as str."""
     return getattr(o, '__qualname__', None) or str(o)
 
 
-def report(exp: Experiment, out_root: Path, labels: Mapping[str, str]) -> int:
+def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
+    """The tables and figures of the experiment from its score files, written to `out` (the caller says where). With a group lacking data (`scan_cells`) and at least MIN_GROUPS left, a partial report: no verdict, the
+    missing groups named in the log, at the head of table.md and in red under every figure, exit PARTIAL_RC. A figure's note goes under the PNG files it adds: a figure that
+    rewrote an earlier figure's file name would be missed (no experiment does)."""
     READS.clear()
     es: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
     require_rankable(exp, es)
+    groups: Groups = resolve_groups(exp.features, exp.groups)
+    av: Availability
+    cells: List[ScoreCell]
+    twins: List[TwinCell]
     try:
-        cells, twins = read_cells(exp, es)
+        av, cells, twins = scan_cells(exp, es, groups)
     except ValueError as e:
         print(str(e), flush=True)
+        return 1
+    line: str
+    for line in log_lines(exp.name, av):
+        print(line, flush=True)
+    if not enough(av):
+        print(f'{exp.name}: only {len(av.kept)} of {len(av.groups)} groups have data, {MIN_GROUPS} are needed; nothing is written', flush=True)
         return 1
     mixed: List[str] = mixed_identities(READS)
     if mixed:
         print('\n'.join(mixed), flush=True)
         return 1
-    out: Path = out_root / exp.name
     out.mkdir(parents=True, exist_ok=True)
     old: Path
     for old in out.glob('*.png'):           # the report's own figures only: a renamed figure must not sit next to the new ones
@@ -212,26 +354,46 @@ def report(exp: Experiment, out_root: Path, labels: Mapping[str, str]) -> int:
     src: FrameSource
     for name, src in FRAME_SOURCES.items():
         if src.wanted(exp):
-            frames[name] = src.make(exp, es, cells, twins)
+            frames[name] = src.make(exp, es, cells, twins, frames)
             frames[name].to_csv(out / src.file, sep='\t', index=False)      # wide: one row a (feature, measure, source, recipe, query), one column a statistic
     tables: List[Tuple[str, pd.DataFrame]] = []
+    skipped: List[Tuple[str, FrozenSet[str]]] = []
     ts: TableSpec
     for ts in exp.tables:
-        spec: TableSpec = replace(ts, group_weights=gw)
-        tables.append((f'{ts.table} [{ts.recipe}]', TABLES[ts.table](frames[ts.frame], spec)))
+        title: str = f'{ts.table} [{ts.recipe}]'
+        narrowed: Optional[TableSpec] = narrow_table(ts, av)
+        if narrowed is None:
+            skipped.append((title, table_needs(ts)))
+            print(f'MISSING {exp.name}: table {title} skipped: it needs {sorted(table_needs(ts) & av.dropped_features)}', flush=True)
+            continue
+        tables.append((title, TABLES[ts.table](frames[ts.frame], replace(narrowed, group_weights=gw))))
     head: str = REPORT_HEADER
+    if av.partial:
+        head = partial_head(av, skipped, dict(labels)) + '\n\n' + head
     if exp.claim:
         head += '\n\n' + exp.claim
     if exp.verdict is not None:
-        head += f'\n\nverdict: {exp.verdict(long_table(tables))}'
+        if av.partial:
+            head += f'\n\nverdict: not computed (partial data: {", ".join(av.dropped)} missing; the rules read every group)'
+            print(f'MISSING {exp.name}: verdict not computed (partial data)', flush=True)
+        else:
+            head += f'\n\nverdict: {exp.verdict(long_table(tables))}'
     write_tables(tables, out, head)
+    notes: List[str] = note_lines(av, dict(labels)) if av.partial else []
     fs: FigureSpec
-    memo: Dict[Tuple[str, Tuple[str, ...], str], Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...]]] = {}
+    memo: FigureMemo = {}
     for fs in exp.figures:
         frame: pd.DataFrame
         weights: Tuple[Tuple[str, float], ...]
-        frame, weights = figure_input(fs, frames, gw, memo)
-        FIGURES[fs.figure](frame, replace(fs, labels=tuple(labels.items()), group_weights=weights), out)
+        lacking: Tuple[str, ...]
+        frame, weights, lacking = figure_input(fs, frames, gw, memo, groups)
+        shown: FigureSpec = narrow_figure(fs, av.dropped_features | frozenset(lacking))
+        before: Set[Path] = set(out.glob('*.png'))
+        FIGURES[fs.figure](frame, replace(shown, labels=tuple(labels.items()), group_weights=weights), out)
+        extra: List[str] = notes + ([f'PARTIAL DATA: no score files in {fs.evalset} for {", ".join(lacking)}; not drawn.'] if lacking else [])
+        png: Path
+        for png in sorted(set(out.glob('*.png')) - before):
+            append_note(png, extra)                                            # nothing is done when there is nothing to say
     write_inputs(READS, out)
     mixed = mixed_identities(READS)
     if mixed:
@@ -239,16 +401,19 @@ def report(exp: Experiment, out_root: Path, labels: Mapping[str, str]) -> int:
         return 1
     (out / 'run.json').write_text(json.dumps({'experiment': asdict(exp), 'set_id': es.set_id, 'group_weights': gw,
                                               'n_group': {g: int((es.queries['group'] == g).sum()) for g in GROUPS}}, indent=1, default=json_value))
+    if av.partial:
+        print(f'PARTIAL REPORT {exp.name}: {len(av.kept)} of {len(av.groups)} groups; exit {PARTIAL_RC}', flush=True)
+        return PARTIAL_RC
     return 0
 
 
-def run(exp: Experiment, mode: str, run_kind: str, out_root: Path, labels: Mapping[str, str]) -> int:
-    """`score`: the missing score files of the experiment; `report`: its tables and figures in `results/domaingap_analysis/<name>`."""
+def run(exp: Experiment, mode: str, run_kind: str, out: Path, labels: Mapping[str, str]) -> int:
+    """`score`: the missing score files of the experiment; `report`: its tables and figures in `out`."""
     for r in exp.recipes:
         if r not in NEGATIVES:
             raise ValueError(f'{exp.name}: recipe {r!r} is not one of {tuple(NEGATIVES)}')
     t0: float = time.time()
-    rc: int = score(exp, run_kind) if mode == 'score' else report(exp, out_root, labels) if mode == 'report' else 2
+    rc: int = score(exp, run_kind) if mode == 'score' else report(exp, out, labels) if mode == 'report' else 2
     print(f'timing: {exp.name} {mode} {time.time() - t0:.0f} s', flush=True)
     return rc
 

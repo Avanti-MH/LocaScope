@@ -21,12 +21,13 @@ from ExpAndVisualization.core.card.tables import TableSpec, contrast_label, coun
 from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec                                                    # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
+from ExpAndVisualization.core.screening import DEFAULT_S1, entry_names                                       # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                        # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.coae_factors import (EVALSET, FEATURES, P_ONLY, SOURCES, UNSEEN, VARIANTS, WITH_P, WITH_V, WITHOUT_P,   # noqa: E402
                                                                         Feature)
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                 # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.outside import GAP_MAIN, GAP_RAW, gap_rule_lower, gap_verdict   # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.pipeline_ranks import LIST_LEN, photo_ranks             # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.outside import (GAP_EVALSET, GAP_SOURCES, Z_PLANE_FIGURES, gap_rule_lower, gap_tables, gap_verdict)   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.pipeline_ranks import JOB, LIST_LEN, photo_ranks        # noqa: E402
 
 TRANSFER_CLAIM: str = """E_coae_transfer -- what P and V of a CoAE feature do for the searches that sit on it: slidewin (not trained) and WinViT (trained on simulations).
 
@@ -165,6 +166,20 @@ PIPE: Dict[str, pd.DataFrame] = {}
 QUERIES: List[pd.DataFrame] = []
 
 
+def arms_of(specs: Sequence[str]) -> Tuple[Arm, ...]:
+    """The arms whose card spec is in `specs`, in ARMS order (the arms a table is given: `TableSpec.features`)."""
+    return tuple(a for a in ARMS if a.spec in specs)
+
+
+def pipeline_probe(spec: str) -> Optional[str]:
+    """report probe: an arm with no stage 2 entry in the ExpRealTest cache lacks the pipeline side (several entries stay an error, `one`); a spec that is no arm lacks nothing."""
+    arm: Optional[Arm] = next((a for a in ARMS if a.spec == spec), None)
+    if arm is None:
+        return None
+    hits: List[str] = [n for n in entry_names(JOB, DEFAULT_S1) if n.startswith(arm.entry)]
+    return None if hits else f'no stage 2 entry {arm.entry}* of {arm.label} in the {JOB} cache'
+
+
 def fov_queries() -> pd.DataFrame:
     """The photos of the evaluation set with their truth (level-0 centre `x0`, `y0`, `ds`, the turn `k_raw`) and the slide / index that name them in the cache."""
     if not QUERIES:
@@ -228,7 +243,7 @@ def card_vs_pipeline_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     rank (pipeline, card near) with its interval (rule 3), and the 2 x 2 count of the pipeline's hit@300 against the card's near hit@300."""
     out: List[Dict[str, object]] = []
     arm: Arm
-    for arm in ARMS:
+    for arm in arms_of(spec.features):
         st: str
         sub: pd.DataFrame
         for st, sub in read_strata(card_frame(pq, arm, spec.recipe), spec).items():
@@ -258,11 +273,13 @@ def f1_pairs_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """Per pair of arms and stratum, on the photos both ran: the difference of the pipeline's hit@300 and of the card's lattice hit@300 (lower bound) with their intervals;
     `pipe_sig` = the pipeline's interval excludes 0, `same_sign` = the card's difference has the pipeline's sign (read where `pipe_sig`)."""
     out: List[Dict[str, object]] = []
-    frames: Dict[str, pd.DataFrame] = {a.label: card_frame(pq, a, spec.recipe).set_index('qid') for a in ARMS}
+    arms: Tuple[Arm, ...] = arms_of(spec.features)
+    frames: Dict[str, pd.DataFrame] = {a.label: card_frame(pq, a, spec.recipe).set_index('qid') for a in arms}
     i: int
-    for i, a in enumerate(ARMS):
+    a: Arm
+    for i, a in enumerate(arms):
         b: Arm
-        for b in ARMS[i + 1:]:
+        for b in arms[i + 1:]:
             common: pd.Index = frames[a.label].index.intersection(frames[b.label].index)
             fa: pd.DataFrame = frames[a.label].loc[common]
             fb: pd.DataFrame = frames[b.label].loc[common]
@@ -295,7 +312,7 @@ def f1_outcome(rule1: bool, rule2: bool, rule3: bool) -> str:
     return 'card does not match'
 
 
-@table('f1_rules')
+@table('f1_rules', whole=True)
 def f1_rules_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """The three rules of F1 per stratum (counts) and the outcome: `card matches pipeline` | `card ranks arms as the pipeline does, levels differ` | `card does not match`."""
     arms: pd.DataFrame = card_vs_pipeline_table(pq, spec)
@@ -323,7 +340,7 @@ def l1_pairs() -> List[Tuple[str, str, Arm, Arm]]:
     return out + [('b', f'b: {p.name} - {n.name} (WinViT)', by[(p.name, 'WinViT')], by[(n.name, 'WinViT')]) for p in WITH_P for n in WITHOUT_P]
 
 
-@table('pipeline_contrast')
+@table('pipeline_contrast', whole=True)
 def pipeline_contrast_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """L1: per pair of arms and stratum, on the photos both ran, the difference of `found` (stage 3) and of the pipeline's hit@300 (the truth's stage 2 rank), with intervals
     resampled by slide."""
@@ -370,28 +387,17 @@ def scorers_of(names: Sequence[str]) -> Tuple[str, ...]:
     return tuple(out)
 
 
-#: the tile set of E1 (the score files M1Real reads) and its query sources, every one a turn source
-TILE_SET: str = 'tile256'
-TILE_SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH', 'sim-ad-chroma4:invH', 'photo:H', 'wsi:raw')
-
-
 #: the gap plane of F's "why" (spec_fixes 14): the CoAE variants against uni2 cls_avg (the echo, drawn faint), read from the score files of `tile256` (the twin files for x, the pool
-#: files for y)
+#: files for y); the tables, sources and figures are `common/outside.py`'s (shared with D_signal_zplane)
 GAP_FM: str = VARIANTS['uni2'].tile
-
-
-def gap_tables(features: Tuple[str, ...]) -> Tuple[TableSpec, ...]:
-    """The main (photo:H, `turn-known`) and the secondary (photo:raw, `realistic`) gap plane of `features` with uni2 cls_avg as the echo and the reference."""
-    return (TableSpec('gap_plane', GAP_MAIN, features=features, echo=(GAP_FM,), against=(GAP_FM,)),
-            TableSpec('gap_plane', GAP_RAW, features=features, echo=(GAP_FM,), against=(GAP_FM,), y_source='photo:raw', sim_y=('sim-ad-chroma4:invH',),
-                      sim_more=('sim-ood-heavy:invH', 'sim-ood-soft:invH')))
 
 
 def transfer_experiment(names: Sequence[str] = tuple(FEATURES)) -> Experiment:
     scorers: Tuple[str, ...] = scorers_of(names)
     shift_rows: Tuple[str, ...] = tuple(row(s, src) for f in FEATURES.values() for s in (f.sw, f.wv) for src in ('photo:raw', 'wsi:invH'))
-    tables: List[TableSpec] = ([TableSpec('rank', REAL), TableSpec('margin', REAL), TableSpec('card_vs_pipeline', REAL), TableSpec('f1_pairs', REAL), TableSpec('f1_rules', REAL),
-                                TableSpec('pipeline_contrast', REAL)] + contrast_tables()
+    tables: List[TableSpec] = ([TableSpec('rank', REAL), TableSpec('margin', REAL), TableSpec('card_vs_pipeline', REAL, features=scorers),
+                                TableSpec('f1_pairs', REAL, features=scorers), TableSpec('f1_rules', REAL, features=scorers),
+                                TableSpec('pipeline_contrast', REAL, features=scorers)] + contrast_tables()
                                + [TableSpec('shift', REAL, rows=shift_rows, stat='hit30'), TableSpec('shift', REAL, rows=shift_rows, stat='z'), TableSpec('rank', KNOWN)]
                                + [TableSpec('paired', REAL, pair=(row(f.wv, s), row(f.sw, s))) for f in FEATURES.values() for s in GAIN_SOURCES if s in SOURCES])    # the gain_by_domain figure's data
     figures: Tuple[FigureSpec, ...] = (
@@ -399,7 +405,8 @@ def transfer_experiment(names: Sequence[str] = tuple(FEATURES)) -> Experiment:
         FigureSpec('shift', REAL, rows=shift_rows, stat='hit30', by_source=True))
     return Experiment(
         'E_coae_transfer', 'What do P and V of a CoAE feature do for slidewin (not trained) and for WinViT (trained on simulations) across the real domain gap?',
-        EVALSET, SOURCES, SOURCES, scorers, (REAL, KNOWN), tuple(tables), figures, claim=TRANSFER_CLAIM, verdict=verdict)
+        EVALSET, SOURCES, SOURCES, scorers, (REAL, KNOWN), tuple(tables), figures, claim=TRANSFER_CLAIM, verdict=verdict,
+        groups=tuple((n, (FEATURES[n].sw, FEATURES[n].wv)) for n in names), probes=(pipeline_probe,))
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -474,13 +481,12 @@ def verdict_gap(long: pd.DataFrame) -> str:
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 def zplane_experiment() -> Experiment:
-    """E1: every variant of `VARIANTS` on the tile set: the pool score files of `TILE_SOURCES` (the sources M1Real scored uni2 and xP2 with, every one a turn source), the two
+    """E1: every variant of `VARIANTS` on the tile set: the pool score files of `GAP_SOURCES` (the sources M1Real scored uni2 and xP2 with, every one a turn source), the two
     gap plane tables (uni2 the echo) and their z plane."""
     tiles: Tuple[str, ...] = tuple(v.tile for v in VARIANTS.values())
     coae: Tuple[str, ...] = tuple(t for t in tiles if t != GAP_FM)
-    figures: Tuple[FigureSpec, ...] = (FigureSpec('z_plane', GAP_MAIN, tag='_H'), FigureSpec('z_plane', GAP_RAW, tag='_raw'))
-    return Experiment('E_coae_zplane', 'Do the CoAE variants keep the places apart with the real photo as well as without the gap (z plane)?', TILE_SET, TILE_SOURCES, TILE_SOURCES,
-                      tiles, (REAL, KNOWN), gap_tables(coae), figures, claim=ZPLANE_CLAIM, verdict=verdict_gap)
+    return Experiment('E_coae_zplane', 'Do the CoAE variants keep the places apart with the real photo as well as without the gap (z plane)?', GAP_EVALSET, GAP_SOURCES, GAP_SOURCES,
+                      tiles, (REAL, KNOWN), gap_tables(coae, GAP_FM), Z_PLANE_FIGURES, claim=ZPLANE_CLAIM, verdict=verdict_gap)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------

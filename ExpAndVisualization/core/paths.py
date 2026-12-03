@@ -1,4 +1,4 @@
-"""Where things are: the one results root and everything derived from it, the program root, the pipeline's own roots, and the address of a score file. Imports no torch;
+"""Where things are: the one results root and everything derived from it, the program root, the pipeline's own roots, the score space of an experiment (`score_root`) and the address of a score file. Imports no torch;
 `python -m ExpAndVisualization.core.paths RESULTS` prints a root for the shell scripts."""
 from __future__ import annotations
 
@@ -40,6 +40,12 @@ def score_path(root: Path, set_key: str, feature: str, cell: str) -> Path:
 def twins_path(root: Path, set_key: str, feature: str, cell: str) -> Path:
     """The twin score file of a (feature, cell): the scores of the sources of one place against each other (`TileScorer.score_twins`)."""
     return root / set_key / feature_tag(feature) / f'{cell}.twins.npz'
+
+
+def score_root(space: str) -> Path:
+    """The root the score files of an experiment are under: `SCORES` (the shared files of each set), or `SCORES/spaces/<space>` for an experiment with a space of its own
+    (its sources are never merged into the shared files). The set key and the cell follow as in `score_path`."""
+    return SCORES / 'spaces' / space if space else SCORES
 
 
 def main() -> int:

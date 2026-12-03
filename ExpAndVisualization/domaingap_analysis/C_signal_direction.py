@@ -1,9 +1,10 @@
 """C_signal_direction -- which cue to depend on, judged on the SIMULATIONS (the real photo is never used here).
-C1 (tolerance curves on the simulations: scale error, turn error, imaging strength; y = R@100; lines = grey, bp, mono, poc, lp at one band and uni2): not built yet, no
-experiment here (it needs new scaled / turned / strength-swept query sources; D1 draws the same form on the real photos).
+C1 (`C_tolerance`, `tolerance`; `common/tolerance.py`): the tolerance curves on the simulations: scale and turn errors on sim-ad-chroma4, imaging strength on the WSI +
+`sim-imaging-x<k>`; y = R@100; lines = grey, bp, mono, poc, lp at one band and uni2; D1 draws the same form on the real photos. Its score files are in a space of their own,
+`results/scores/spaces/tolerance/`.
 C2 (`C_band_phase`, `band_profile`): the octave bands' phase agreement (BLPOC), a line a simulation: which bands survive and which single factor a band's loss resembles.
 
-    python -m ExpAndVisualization.domaingap_analysis.C_signal_direction <score|report> [band|all] [resume|fresh] [k/n]
+    python -m ExpAndVisualization.domaingap_analysis.C_signal_direction <score|report> [band|tol|all] [resume|fresh] [k/n]
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from ExpAndVisualization.core.figures import FigureSpec, figure                 
 from ExpAndVisualization.domaingap_analysis.common.arms import run_named                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED                                # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.signals import CONTEXT, KNOWN, REAL, SIMS, STRATA, combine, grid_srcs, row_of, turn_of      # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.tolerance import c1_experiment                           # noqa: E402
 
 ONLY: Tuple[str, ...] = tuple(f'sim-only-{f}' for f in ('blur', 'noise', 'colour', 'chroma', 'soft', 'level'))
 BANDS: Tuple[Tuple[int, int], ...] = ((1, 2), (3, 4), (5, 8), (9, 16), (17, 32), (33, 64), (65, 127))      # octave bands, cycles / 256 px
@@ -113,8 +115,8 @@ def band_profile(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 # main
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-EXPERIMENTS: Dict[str, Experiment] = {e.name: e for e in (exp_b(),)}
-ALIASES: Dict[str, str] = {'band': 'C_band_phase'}
+EXPERIMENTS: Dict[str, Experiment] = {e.name: e for e in (c1_experiment(), exp_b())}
+ALIASES: Dict[str, str] = {'band': 'C_band_phase', 'tol': 'C_tolerance'}
 
 
 def main() -> int:

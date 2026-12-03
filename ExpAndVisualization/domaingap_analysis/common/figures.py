@@ -2,7 +2,6 @@
 the whole pipeline's found by search head, and the helpers the analyses read their long tables with. They draw per-query frames and the card's tables; the means and intervals come from `core.card`."""
 from __future__ import annotations
 
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Sequence, Set, Tuple
@@ -20,8 +19,8 @@ from ExpAndVisualization.core.card.boot import Boot, Z95                        
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec, population_arrays, population_side, select_rows     # noqa: E402
 from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, HUES, INK, INK_SOFT,   # noqa: E402
-                                              LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, domain_label, family_of, feature_label,
-                                              feature_of, figure, legends, mark, ramp, source_colour, source_label, source_of, style_axes, wrapped_suptitle)
+                                              LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, append_note, domain_label, family_of,
+                                              feature_label, feature_of, figure, legends, mark, ramp, source_colour, source_label, source_of, style_axes, wrapped_suptitle)
 
 
 E30_K: int = 30          # the K of the e_K figures
@@ -340,8 +339,6 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 FOUND_SEARCHES: Dict[str, str] = {'slidewin': 'slidewin (untrained)', 'winvit': 'WinViT (trained)'}
 FOUND_STRATA: Tuple[str, ...] = ('hard', 'easy')
 FOUND_DODGE: float = 0.08           # x distance between the domains at one search head (the heads are 1 apart), so their error bars do not cover one another
-FOUND_NOTE_CHARS: int = 55          # the width the note under a panel is wrapped to
-FOUND_NOTE_DROP_PT: float = 20.0    # the note starts this many points below its axis: just under the tick labels
 FOUND_PANEL_IN: Tuple[float, float] = (3.6, 3.2)      # width and height of a panel's share of the figure, inches
 FOUND_LEGEND_IN: float = 1.4        # the width the figure has for the legend, inches
 FOUND_LEGEND_GAP: float = 0.03      # between the last column and the legend, in panel widths
@@ -370,14 +367,10 @@ def found_style(domain: str) -> FoundStyle:
     return FoundStyle(ramp(HUES.of(family_of(domain)))[0], ERROR_PX, ERROR_ALPHA, CURVE_MARKER_PX, 0.0)
 
 
-def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], domains: Sequence[str], out: Path) -> Path:
-    """The whole pipeline's found rate, stage-1 route, before and after training: a column a feature, a row a stratum, x = the search head (`FOUND_SEARCHES`), y = found
-    with its interval, a line a domain, one y range. `arms` is (label, feature, search) per arm; `rank` is A's rank table (`row` = `label|route|domain`, `col` = stratum),
-    read as it is, nothing is computed here. An (arm, domain) with no row is not drawn and is named under its panel. The real photo is the main line (black, thicker,
-    larger markers, on top), each simulation in its family's colour (`found_style`); the layout is constrained (the rows are only as far apart as the tick labels and notes
-    need), the legend sits right of the last column, level with the upper panels."""
+def found_labels(arms: Sequence[Tuple[str, str, str]]) -> Dict[Tuple[str, str], str]:
+    """(feature, search) -> the label of its arm; `arms` is (label, feature, search) per arm. An unknown search or two arms of one (feature, search) is an error."""
     label_of: Dict[Tuple[str, str], str] = {}
-    label: str | None
+    label: str
     feature: str
     search: str
     for label, feature, search in arms:
@@ -386,6 +379,38 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
         if (feature, search) in label_of:
             raise ValueError(f'found_by_search: arms {label_of[(feature, search)]} and {label} are both ({feature}, {search})')
         label_of[(feature, search)] = label
+    return label_of
+
+
+def found_missing(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], domains: Sequence[str]) -> List[str]:
+    """One line a (feature, stratum) with (search, domain) points that have no row in `rank` (the found_by_search panels): '<feature>, <stratum>: <search>: <domain>, ...'.
+    Empty when every point has its row."""
+    label_of: Dict[Tuple[str, str], str] = found_labels(arms)
+    out: List[str] = []
+    stratum: str
+    feature: str
+    for stratum in FOUND_STRATA:
+        for feature in dict.fromkeys(f for _, f, _ in arms):
+            missing: List[str] = []
+            domain: str
+            search: str
+            for domain in domains:
+                for search in FOUND_SEARCHES:
+                    label: str | None = label_of.get((feature, search))
+                    if label is None or not ((rank['row'] == f'{label}|stage1|{domain}') & (rank['col'] == stratum)).any():
+                        missing.append(f'{search}: {domain}')
+            if missing:
+                out.append(f'{feature}, {stratum}: {", ".join(missing)}')
+    return out
+
+
+def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], domains: Sequence[str], out: Path) -> Path:
+    """The whole pipeline's found rate, stage-1 route, before and after training: a column a feature, a row a stratum, x = the search head (`FOUND_SEARCHES`), y = found
+    with its interval, a line a domain, one y range. `arms` is (label, feature, search) per arm; `rank` is A's rank table (`row` = `label|route|domain`, `col` = stratum),
+    read as it is, nothing is computed here. An (arm, domain) with no row is not drawn and is named in red under the figure (`found_missing`, `append_note`). The real photo is
+    the main line (black, thicker, larger markers, on top), each simulation in its family's colour (`found_style`); the layout is constrained (the rows are only as far apart as
+    the tick labels need), the legend sits right of the last column, level with the upper panels."""
+    label_of: Dict[Tuple[str, str], str] = found_labels(arms)
     features: List[str] = list(dict.fromkeys(f for _, f, _ in arms))
     styles: Dict[str, FoundStyle] = {d: found_style(d) for d in domains}
     fig: plt.Figure
@@ -396,9 +421,9 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
     stratum: str
     for i, stratum in enumerate(FOUND_STRATA):
         j: int
+        feature: str
         for j, feature in enumerate(features):
             ax: plt.Axes = axes[i][j]
-            missing: List[str] = []
             counts: List[int] = []
             k: int
             domain: str
@@ -409,11 +434,11 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
                 lo: List[float] = []
                 hi: List[float] = []
                 x: int
+                search: str
                 for x, search in enumerate(FOUND_SEARCHES):
-                    label = label_of.get((feature, search))
+                    label: str | None = label_of.get((feature, search))
                     hit: pd.DataFrame = rank.iloc[0:0] if label is None else rank[(rank['row'] == f'{label}|stage1|{domain}') & (rank['col'] == stratum)]
                     if not len(hit):
-                        missing.append(f'{search}: {domain}')
                         continue
                     xs.append(x + dodge)
                     ys.append(float(hit['found'].iloc[0]))
@@ -440,9 +465,6 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
             if j == 0:
                 ax.set_ylabel('found')
             style_axes(ax)
-            if missing:
-                ax.annotate(textwrap.fill('no rows: ' + ', '.join(missing), FOUND_NOTE_CHARS, break_long_words=False, break_on_hyphens=False), xy=(0.0, 0.0),
-                            xycoords='axes fraction', xytext=(0.0, -FOUND_NOTE_DROP_PT), textcoords='offset points', ha='left', va='top', fontsize=6, color=INK_SOFT)
     wrapped_suptitle(fig, 'Whole pipeline, stage 1 route: found rate by query domain, slidewin vs WinViT; 95 % interval over slides', 10)
     handles: List[Line2D] = [Line2D([], [], marker='o', color=styles[d].colour, ls='', markersize=styles[d].marker_px * PX, markeredgecolor='white', label=domain_label(d))
                              for d in domains]
@@ -451,4 +473,6 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
     path: Path = out / 'found_by_search.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
+    lacks: List[str] = found_missing(rank, arms, domains)
+    append_note(path, ['MISSING (no rows, not drawn): ' + '; '.join(lacks)] if lacks else [])
     return path

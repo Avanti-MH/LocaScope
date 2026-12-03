@@ -30,8 +30,8 @@ from ExpAndVisualization.core.card.cells import ScoreCell, TwinCell, row_id     
 from ExpAndVisualization.core.card.stats import nanmean, per_query, per_twin, twin_stat              # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec, counts_columns, lookup, population_arrays, population_gap, population_side, table   # noqa: E402
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
-from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec, feature_label, figure,   # noqa: E402
-                                               flush_headers, mark, mix, style_axes)
+from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MISSING_INK, PX, REFERENCE, FigureSpec, feature_label,   # noqa: E402
+                                               figure, flush_headers, mark, mix, style_axes)
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORES, score_path, twins_path                              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import interval_of, long_rows                            # noqa: E402
 
@@ -49,6 +49,7 @@ LOG_EPS: float = 1e-6
 NULL_PREFIX: str = 'null_'                 # per-twin columns `null_<i>`: the effect of pseudo-photo i = draw i of every left-out family, averaged over the families (`pseudo_effects`)
 SIM_SOURCE = re.compile(r'sim-(.+)#(\d+):')
 SEARCHED: str = 'shift searched'          # the measure of a matcher that takes the maximum over shifts: a similarity, not an inner product of two fixed vectors
+SHIFT0: str = 'shift 0'                   # the measure of a matcher at shift 0 (core/features/sig.py names its measures '<arg>, shift 0' / '<arg>, shift searched')
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -278,13 +279,14 @@ GAP_NONE: str = 'complete'                            # the `missing` column of 
 GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#1f4e79', 'fm:gigapath-cls_avg': '#6a3d9a', 'coae:': '#b15928', 'sig:grey': '#4d4d4d', 'sig:bp-8': '#1b7837', 'sig:mono-8+24': '#8c510a',
                            'sig:poc-4-48/w': '#c51b7d', 'sig:poc-4-48': '#01665e', 'sig:lp-8+24': '#b2182b',
                            'sig:bp-8+24': '#1b7837',                                                     # the band-pass image of D2 (the colour of its family, as sig:bp-8)
+                           'sig:poc-8+24': '#d95f02',                                                    # the poc of lp's band (C1 / D1)
+                           'sig:cofig': '#7b3294',                                                       # the P group (common/signals.py P_GROUP): D2, C1 / D1
                            'coae:large-mix-vref-sims-bench+bench-real-uni2:cls': '#2e7d32',              # CoAE RP2 (the specs of common/arms.py)
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls': '#4a148c',  # CoAE RV2
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#ad1457',         # CoAE RPV2
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#006064'}     # CoAE xV
 ECHO_LIGHTEN: float = 0.55                            # the echoed reference is its colour mixed this far towards white
 GAP_SCALE: float = 1.6                                # the marks of this figure (and their legend symbols) against the shared marker sizes
-MISSING_INK: str = '#c00000'                          # the line that names what is not drawn
 #: the frame of `z_plane` is square and taken from the data (both axes (lo, hi)): lo = min(Z_FRAME_FLOOR, smallest mark - Z_FRAME_PAD_LO * span), hi = largest mark + Z_FRAME_PAD_HI * span
 Z_FRAME_FLOOR: float = -1.0
 Z_FRAME_PAD_LO: float = 0.05
@@ -571,6 +573,19 @@ def gap_verdict(long: pd.DataFrame, rule: GapRule) -> str:
     main: Tuple[str, str] = gap_summary({st: rule(long, GAP_MAIN, st) for st in STRATA_ORDER})
     raw: Tuple[str, str] = gap_summary({st: rule(long, GAP_RAW, st) for st in STRATA_ORDER})
     return f'{main[1]} [gap plane, {GAP_MAIN}, photo:H]; secondary [{GAP_RAW}, photo:raw]: {raw[1]}' + ('' if main[0] == raw[0] else '; the main and the secondary figure differ')
+
+
+#: the query sources of a z-plane experiment on `GAP_EVALSET` (E1: every one a turn source; D_signal_zplane: `turn_of` of them): `realistic` needs the wrong turns of y (`photo:raw`) AND of x (`wsi:raw`)
+GAP_SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH', 'sim-ad-chroma4:invH', 'photo:H', 'wsi:raw')
+#: the two `z_plane` figures of those experiments: `_H` (the main recipe, a ceiling) and `_raw`
+Z_PLANE_FIGURES: Tuple[FigureSpec, ...] = (FigureSpec('z_plane', GAP_MAIN, tag='_H'), FigureSpec('z_plane', GAP_RAW, tag='_raw'))
+
+
+def gap_tables(features: Tuple[str, ...], fm: str) -> Tuple[TableSpec, ...]:
+    """The main (photo:H, `turn-known`) and the secondary (photo:raw, `realistic`) gap plane of `features` with the FM `fm` as the echo and the reference."""
+    return (TableSpec('gap_plane', GAP_MAIN, features=features, echo=(fm,), against=(fm,)),
+            TableSpec('gap_plane', GAP_RAW, features=features, echo=(fm,), against=(fm,), y_source='photo:raw', sim_y=('sim-ad-chroma4:invH',),
+                      sim_more=('sim-ood-heavy:invH', 'sim-ood-soft:invH')))
 
 
 def gap_row_of(long: pd.DataFrame, recipe: str, feature: str, st: str) -> Optional[pd.Series]:

@@ -23,7 +23,6 @@ import math
 import os
 import sys
 import time
-import traceback
 from dataclasses import replace
 from typing import Any, Dict, List, Sequence, Tuple
 
@@ -36,6 +35,7 @@ from locascope.core.query_sim.FovSupply import fov_from_args
 from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, phase_configs
 from locascope.host.cpu import CpuBudget
 from locascope.paths import RESULT_DIR
+from locascope.training.Ranks import run_ranked
 from locascope.training.WinEmbed import fit_proj, train
 from locascope.training.WinEmbed.Runtime import dist_done, dist_init, gather_objects, plain_args
 from locascope.training.WinEmbed.Visits import MemoryFeatureStore
@@ -205,16 +205,8 @@ def main() -> int:
 
 
 def run() -> int:
-    '''`main`, and with several processes an error ends THIS process at once (`train.run`'s reason).'''
-    try:
-        return main()
-    except Exception:                                                          # noqa: BLE001
-        if int(os.environ.get('WORLD_SIZE', '1')) <= 1:
-            raise
-        traceback.print_exc()
-        sys.stdout.flush()
-        sys.stderr.flush()
-        os._exit(1)
+    '''`main` under `training/Ranks.run_ranked`.'''
+    return run_ranked(main)
 
 
 if __name__ == '__main__':

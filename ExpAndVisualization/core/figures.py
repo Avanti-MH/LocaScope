@@ -4,7 +4,7 @@ from __future__ import annotations
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import matplotlib
 
@@ -43,6 +43,8 @@ class FigureSpec:
     marked: Tuple[str, ...] = ()         # arms_by_source grid: the feature specs whose cell title is drawn in MARK_INK (they share a property the figure's note names)
     pairs: Tuple[Tuple[str, str], ...] = ()      # gain_by_domain: a row of panels per (WinViT scorer spec, slidewin scorer spec) of one feature
     ylim: Tuple[float, ...] = ()         # gain_by_domain: the y range (low, high) of every panel, so two analyses can pin one range; empty: the data's own, shared by the panels
+    panels: Tuple[str, ...] = ()         # tolerance: the panels left to right, each '<axis>@<domain>' (domaingap_analysis/common/tolerance.py AXES); empty for every other figure
+    columns: Tuple[Tuple[str, str], ...] = ()     # score_dist: the panels' columns left to right; offset: the lines of every panel; each (recipe, source); `recipe` of the spec is the conclusions'
 
 
 Figure = Callable[[pd.DataFrame, FigureSpec, Path], Path]
@@ -67,6 +69,9 @@ INK: str = '#1a1a1a'
 INK_SOFT: str = '#5c5c5c'
 GRID: str = '#e3e3e3'
 REFERENCE: str = '#8c8c8c'
+MISSING_INK: str = '#c00000'          # the text that names what is not drawn
+NOTE_FONT_PT: float = 8.0             # the red note under a figure drawn from partial data
+NOTE_PAD_PX: int = 12                 # white space above and below the note, px
 
 #: the marks are sized in output pixels (the figures are saved at DPI)
 DPI: int = 150
@@ -282,3 +287,24 @@ def legends(ax: plt.Axes, features: List[str], sources: List[str], labels: Dict[
         plt.setp(leg.get_texts(), color=INK)
         plt.setp(leg.get_title(), color=INK)
     flush_headers(second, [domain_label(fam) for fam in families])
+
+
+def append_note(path: Path, lines: Sequence[str]) -> None:
+    """Appends a white strip with `lines` in MISSING_INK under the saved PNG `path` (rewrites it). The image above the strip keeps every pixel (`figimage`, no resampling);
+    nothing is done when `lines` is empty."""
+    if not lines:
+        return
+    img: np.ndarray = np.round(plt.imread(path) * 255.0).astype(np.uint8)      # H x W x (3|4); bytes, so that figimage copies them as they are
+    h: int = img.shape[0]
+    w: int = img.shape[1]
+    font_px: float = NOTE_FONT_PT * DPI / 72.0
+    chars: int = max(20, int(w / (font_px * TITLE_CHAR_EM)))
+    text: str = '\n'.join(textwrap.fill(line, chars, break_long_words=False, break_on_hyphens=False) for line in lines)
+    n_lines: int = text.count('\n') + 1
+    strip: int = int(round(n_lines * font_px * 1.35)) + 2 * NOTE_PAD_PX
+    # + 0.5 px: the canvas truncates inches x DPI to whole pixels, which must not lose a column or a row to the float rounding
+    fig: plt.Figure = plt.figure(figsize=((w + 0.5) / DPI, (h + strip + 0.5) / DPI), dpi=DPI, facecolor='white')
+    fig.figimage(img, xo=0, yo=strip, origin='upper')                           # the old figure on top, unchanged
+    fig.text(NOTE_PAD_PX / w, (strip - NOTE_PAD_PX) / (h + strip), text, ha='left', va='top', fontsize=NOTE_FONT_PT, color=MISSING_INK)
+    fig.savefig(path, dpi=DPI)                                                  # no bbox_inches: the size is exactly w x (h + strip)
+    plt.close(fig)

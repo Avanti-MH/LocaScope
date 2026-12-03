@@ -66,10 +66,14 @@ def set_other_soft(c: ScoreCell, m: int, si: int, rows: np.ndarray) -> Optional[
     return v.reshape(len(rows), -1), np.repeat(c.arrays['other_valid'][rows], v.shape[-1], axis=1), 1.0
 
 
-def block_negatives(c: ScoreCell, recipe: NegativeRecipe, m: int, si: int, rows: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """The negatives of the queries `rows`: scores float32 [B, K] (-inf where a score is not a negative) and their weights float32 [B, K] (0 there)."""
-    vs: List[np.ndarray] = []
-    ws: List[np.ndarray] = []
+#: (label, scores float32 [B, K_label] with -inf where a score is not a negative, weights float32 [B, K_label] with 0 there)
+NegativePart = Tuple[str, np.ndarray, np.ndarray]
+
+
+def negative_parts(c: ScoreCell, recipe: NegativeRecipe, m: int, si: int, rows: np.ndarray) -> List[NegativePart]:
+    """The negatives of the queries `rows`, one part a label of the recipe in its order (the wrong-turn sets are dropped under turns 'right'; a label the source lacks is
+    absent)."""
+    parts: List[NegativePart] = []
     label: str
     for label in recipe.sets:
         if recipe.turns == 'right' and label in WRONG_TURN_SETS:
@@ -79,9 +83,14 @@ def block_negatives(c: ScoreCell, recipe: NegativeRecipe, m: int, si: int, rows:
             continue
         v: np.ndarray = got[0].astype(np.float32)
         ok: np.ndarray = got[1] & np.isfinite(v)
-        vs.append(np.where(ok, v, -np.inf).astype(np.float32))
-        ws.append(np.where(ok, got[2], 0.0).astype(np.float32))
-    return np.concatenate(vs, axis=1), np.concatenate(ws, axis=1)
+        parts.append((label, np.where(ok, v, -np.inf).astype(np.float32), np.where(ok, got[2], 0.0).astype(np.float32)))
+    return parts
+
+
+def block_negatives(c: ScoreCell, recipe: NegativeRecipe, m: int, si: int, rows: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """The negatives of the queries `rows`: scores float32 [B, K] (-inf where a score is not a negative) and their weights float32 [B, K] (0 there)."""
+    parts: List[NegativePart] = negative_parts(c, recipe, m, si, rows)
+    return np.concatenate([p[1] for p in parts], axis=1), np.concatenate([p[2] for p in parts], axis=1)
 
 
 def weighted_stats(vals: np.ndarray, w: np.ndarray, probes: np.ndarray, ks: Sequence[int]

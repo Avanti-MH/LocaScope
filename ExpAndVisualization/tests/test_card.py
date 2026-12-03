@@ -9,9 +9,12 @@ import pandas as pd
 
 from ExpAndVisualization.core.card.boot import Boot, mcnemar
 from ExpAndVisualization.core.card.cells import ScoreCell
-from ExpAndVisualization.core.card.negatives import KS, NEGATIVES, neg_table, weighted_stats
+from ExpAndVisualization.core.card.confusion import BAND_QS, PLACES, TOP, CellPlaces, confuser_band, confusers, positive_points, score_dist
+from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
+from ExpAndVisualization.core.card.negatives import KS, NEGATIVE_SETS, NEGATIVES, NegativePart, NegativeRecipe, NegTable, block_negatives, neg_table, negative_parts, weighted_stats
 from ExpAndVisualization.core.card.stats import LATTICE_KS, STATS, derived, lattice_weights, per_query
-from ExpAndVisualization.core.card.tables import (MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, paired_table, population_table)
+from ExpAndVisualization.core.card.tables import (MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, paired_table, population_table,
+                                                 rank_table)
 from ExpAndVisualization.tests.harness import Checks
 
 N: int = 60
@@ -115,6 +118,8 @@ def main() -> int:
     lattice(ck)
     margin(ck)
     contrast(ck)
+    confusion(ck)
+    offset(ck)
     return ck.finish()
 
 
@@ -192,6 +197,105 @@ def contrast(ck: Checks) -> None:
     d: pd.DataFrame = did_table(pq, TableSpec('did', 'realistic', pair=ids))
     k: pd.DataFrame = contrast_table(pq, TableSpec('contrast', 'realistic', pair=ids, signs=(1.0, -1.0, -1.0, 1.0)))
     ck.close(float(np.nanmax(np.abs(d['did_hit30'].to_numpy() - k['contrast_hit30'].to_numpy()))), 0.0, 1e-12, 'did = contrast with signs 1, -1, -1, 1')
+
+
+def synthetic_places(c: ScoreCell, same_place_px: float) -> CellPlaces:
+    """Hand places of the synthetic file: pool tile n at (2n, 2n + 1), query q's true place at (2000q, 2000q + 1000), no soft shift."""
+    return CellPlaces('cell', c.arrays['qid'].astype(str), synthetic_queries(c)['group'].to_numpy().astype(str), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
+                      np.arange(N * 2, dtype=np.float64).reshape(N, 2), np.zeros((Q, 2, 2, 2), dtype=np.int16), same_place_px)
+
+
+def confusion(ck: Checks) -> None:
+    """The labelled parts are the negatives; every negative set has a place; the weighted true place gives R@100_lattice; the shares add to 1; the drawn confusers."""
+    c: ScoreCell = synthetic()
+    rows: np.ndarray = np.arange(Q)
+    name: str
+    for name in ('realistic', 'turn-known'):
+        parts: List[NegativePart] = negative_parts(c, NEGATIVES[name], 0, 0, rows)
+        vals: np.ndarray
+        w: np.ndarray
+        vals, w = block_negatives(c, NEGATIVES[name], 0, 0, rows)
+        ck.ok(np.array_equal(np.concatenate([p[1] for p in parts], axis=1), vals) and np.array_equal(np.concatenate([p[2] for p in parts], axis=1), w),
+              f'negative_parts concatenated = block_negatives ({name})')
+    ck.ok(set(PLACES) == set(NEGATIVE_SETS), 'every negative set has a place and no place lacks a set')
+    # soft positives low enough that some of them rank below 100 (the plain synthetic file's all rank within it, which would make the identity trivial)
+    low: ScoreCell = synthetic()
+    low.arrays['s_soft'] = np.random.default_rng(2).uniform(0.0, 0.4, low.arrays['s_soft'].shape).astype(np.float16)
+    rec: NegativeRecipe = NEGATIVES['realistic']
+    want: np.ndarray = STATS['lattice_hit'](low, rec)['hit100_lattice'][0, :, 0]
+    worst_mass: float = 0.0
+    worst_hit: float = 0.0
+    q: int
+    for q in range(Q):
+        pv: np.ndarray
+        pw: np.ndarray
+        pv, pw = positive_points(low, 0, 0, q)
+        vals, w = block_negatives(low, rec, 0, 0, np.array([q]))
+        rank: np.ndarray = weighted_stats(vals, w, pv[None, :], KS)[3][0]
+        worst_mass = max(worst_mass, abs(float(pw.sum()) - 1.0))
+        worst_hit = max(worst_hit, abs(float((pw * (rank <= 100)).sum()) - float(want[q])))
+    ck.close(worst_mass, 0.0, 1e-9, 'positive_points: the masses add to 1')
+    ck.close(worst_hit, 0.0, 1e-9, 'positive_points: the mass ranked within 100 = hit100_lattice')
+    ck.ok(bool(((want > 1e-9) & (want < 1.0 - 1e-9)).any()), 'positive_points: the identity is checked on a query with a share strictly between 0 and 1')
+    places: Dict[str, CellPlaces] = {'cell': synthetic_places(c, 1.0)}
+    dist: pd.DataFrame = score_dist([c], places, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')], ('hard', 'easy'))
+    sums: pd.Series = dist.groupby(['row', 'recipe', 'stratum', 'kind'])['share'].sum()
+    ck.ok(len(sums) == 8 and bool(np.allclose(sums.to_numpy(), 1.0, rtol=0.0, atol=1e-9)), 'score_dist: the shares of every (row, recipe, stratum, kind) add to 1')
+    got: pd.DataFrame = confusers([c], places, 'realistic', ('syn|m|a',), ('hard', 'easy'))
+    nt: NegTable = neg_table(c, rec)
+    qids: List[str] = [str(s) for s in c.arrays['qid']]
+    truth: pd.DataFrame = got[got['slot'] == 0]
+    ck.ok(len(truth) > 0 and all(float(r['rank']) == float(nt.rank[0, qids.index(r['qid']), 0]) for _, r in truth.iterrows()), 'confusers: the true place has the card\'s rank')
+    falling: bool = True
+    qid: str
+    for qid in truth['qid']:
+        zs: np.ndarray = got[(got['qid'] == qid) & (got['slot'] > 0)].sort_values('slot')['z'].to_numpy(dtype=np.float64)
+        falling = falling and len(zs) == TOP and bool(np.all(np.diff(zs) <= 0.0))
+    ck.ok(falling, f'confusers: {TOP} confusers a query, z falling with the slot')
+    pl: CellPlaces = places['cell']
+    ck.ok(PLACES['pool_wrong'](pl, 0, 2 * N + 5) == (float(pl.pool_tl[5, 0]), float(pl.pool_tl[5, 1]), 3), 'place pool_wrong: index 2N + 5 is pool tile 5, turn 3')
+    shifted: CellPlaces = synthetic_places(c, 1.0)
+    shifted.soft[1, 1, 1] = (7, 9)
+    i: int = 1 * (2 * 2) + 3              # query 1, ring 1, direction 1 (R = D = 2)
+    ck.ok(PLACES['other_soft'](shifted, 0, i) == (float(shifted.query_tl[1, 0]) + 7.0, float(shifted.query_tl[1, 1]) + 9.0, 0), 'place other_soft: query 1, ring 1, direction 1')
+
+
+def offset(ck: Checks) -> None:
+    """Σ p · share = R@100_lattice of the rank table, share at 0 = R@100; the band's quantiles on a hand histogram; one lattice a feature."""
+    c: ScoreCell = synthetic()
+    c.arrays['s_soft'] = np.random.default_rng(2).uniform(0.0, 0.4, c.arrays['s_soft'].shape).astype(np.float16)    # some soft positives below rank 100 (as `confusion`)
+    qs: pd.DataFrame = synthetic_queries(c)
+    pq: pd.DataFrame = pd.concat([per_query([c], r, qs) for r in ('realistic', 'turn-known')], ignore_index=True)
+    wanted: List[Tuple[str, str]] = [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')]
+    band: pd.DataFrame = confuser_band(score_dist([c], {'cell': synthetic_places(c, 1.0)}, wanted, ('hard', 'easy')), BAND_QS)
+    got: pd.DataFrame = offset_curve(pq, band, wanted, ('hard', 'easy'), lattice_by_feature([c]))
+    worst_lat: float = 0.0
+    worst_centre: float = 0.0
+    recipe: str
+    for recipe in ('realistic', 'turn-known'):
+        rk: pd.DataFrame = rank_table(pq, TableSpec('rank', recipe))
+        st: str
+        for st in ('hard', 'easy'):
+            g: pd.DataFrame = got[(got['recipe'] == recipe) & (got['stratum'] == st)]
+            r: pd.Series = rk[(rk['row'] == 'syn|m|a') & (rk['col'] == st)].iloc[0]
+            worst_lat = max(worst_lat, abs(float(g['lattice_sum'].iloc[0]) - float(r['R@100_lattice'])))
+            worst_lat = max(worst_lat, abs(float(g['R_lattice'].iloc[0]) - float(r['R@100_lattice'])))
+            if int(g['n_rank'].iloc[0]) == int(g['n_queries'].iloc[0]):
+                worst_centre = max(worst_centre, abs(float(g[g['offset'] == 0]['share'].iloc[0]) - float(r['R@100'])))
+    ck.close(worst_lat, 0.0, 1e-12, 'offset: Σ p · share = R@100_lattice of the rank table')
+    ck.close(worst_centre, 0.0, 1e-12, 'offset: the share at offset 0 = R@100 of the rank table')
+    ck.ok(bool(((got['share'] > 1e-9) & (got['share'] < 1 - 1e-9)).any()), 'offset: some share strictly between 0 and 1 (the identity is not trivial)')
+    ck.ok(len(got) == 2 * 2 * 3 and bool(got['band_lo'].notna().all()), 'offset: 2 recipes x 2 strata x 3 offsets, each with a band')   # synthetic radii (8, 16)
+    hand: pd.DataFrame = pd.DataFrame({'row': 'r', 'recipe': 'x', 'stratum': 'hard', 'kind': 'confuser', 'bin_lo': [0.0, 1.0], 'bin_hi': [1.0, 2.0], 'share': [0.5, 0.5]})
+    hb: pd.Series = confuser_band(hand, (0.25, 0.5, 0.75)).iloc[0]
+    ck.ok((float(hb['band_lo']), float(hb['band_mid']), float(hb['band_hi'])) == (0.5, 1.0, 1.5), 'confuser_band: linear quantiles of a hand histogram')
+    other: ScoreCell = ScoreCell('syn', 'cell2', c.arrays, {**c.meta, 'stride': 64})
+    raised: bool = False
+    try:
+        lattice_by_feature([c, other])
+    except ValueError:
+        raised = True
+    ck.ok(raised, 'lattice_by_feature: two files of one feature with different lattices raise')
 
 
 if __name__ == '__main__':

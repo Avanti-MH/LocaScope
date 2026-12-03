@@ -31,8 +31,8 @@ WHAT THIS DEFENDS
                  retriever makes its own; the kind under another key only: BridgeError
     encoders     one loaded model per trunk, read through any pooling; another trunk (encoder or
                  precision) and other weights under one trunk are refused
-    levels       (`SlideLevels`) a level too small rules out the coarser ones, a level that raised is
-                 remembered and not read again, the walk ends at the first level that lists windows;
+    levels       (`SlideLevels`) a level too small rules out the coarser ones, a level that cannot be
+                 prepared ends the route (`LevelNotPrepared`), the walk ends at the first level that lists windows;
                  `nearest_window` is the window centred on the point; a `GridSource` reads the same
                  windows as a `MemorySource` holding the same tensors
     slidewin     every window's score is its score of the cosines of the tiles under it (mean, geomean,
@@ -58,8 +58,8 @@ import torch                                                     # noqa: E402
 import torch.nn.functional as F                                  # noqa: E402
 
 from locascope.cli.bench.BenchCommon import stored_candidates                        # noqa: E402
-from locascope.core.stage2_retrieval.Context import (GridSource, LevelFeatures, MemorySource,   # noqa: E402
-                                      OnDemandTiles, QueryFeatures, SlideLevels, WindowBatch,
+from locascope.core.stage2_retrieval.Context import (GridSource, LevelFeatures, LevelNotPrepared, MemorySource,   # noqa: E402
+                                      OnDemandTiles,QueryFeatures, SlideLevels, WindowBatch,
                                       box_area, encode_queries, encode_query, gather_windows, iou_matrix, nearest_window,
                                       separated, top_candidates, window_boxes)
 from locascope.core.stage2_retrieval.Retriever import (BridgeError, EncoderPool, Extra, RetrievalOutput,   # noqa: E402
@@ -656,29 +656,36 @@ class _Slide:
     level_dimensions: Tuple[Tuple[int, int], ...] = ((4096, 4096), (1024, 1024), (256, 256))
 
 
-def t_route_walks_to_a_finer_level_and_remembers_an_unusable_one() -> str:
+def t_route_walks_to_a_finer_level_and_stops_on_an_unpreparable_one() -> str:
     levels: SlideLevels = SlideLevels(_Slide(), None, TILE, True)
     query: np.ndarray = np.zeros((768, 768, 3), dtype=np.uint8)            # 3 x 3 tiles
     dims: Dict[int, Tuple[int, int]] = levels.query_dims(query)
     assert dims[0] == (3, 3) and not levels.fitting_rotations(2, dims) and levels.fitting_rotations(1, dims)
-    prepared: List[int] = []
-
-    def prepare(level: int) -> None:
-        prepared.append(level)
-        if level == 1:
-            raise OSError('unreadable')
 
     def search(level: int) -> CandidateSet:
         return replace(levels.frame(level), candidates=(Candidate(0, 'main', 0, 0, 0, 1.0),))
 
-    got: CandidateSet = levels.route(2, dims, prepare, search)
-    assert got.level == 0 and got.irretrievable_lvl == (1, 2) and got.alter_lvl == (1, 0), got
-    levels.route(2, dims, prepare, search)
-    assert prepared == [1, 0, 0], 'a level that raised is not prepared again'
-    none: CandidateSet = SlideLevels(_Slide(), None, TILE, True).route(
-        2, dims, lambda level: None, lambda level: levels.frame(level))
+    prepared: List[int] = []
+    got: CandidateSet = levels.route(2, dims, prepared.append, search)
+    assert got.level == 1 and got.irretrievable_lvl == (2,) and got.alter_lvl == (1,) and prepared == [1], got
+
+    def broken(level: int) -> None:
+        raise OSError('unreadable')
+
+    caught: Optional[LevelNotPrepared] = None
+    swallowed: bool = False
+    try:
+        try:
+            levels.route(2, dims, broken, search)
+        except Exception:                                            # noqa: BLE001  (a runner's per-photo handler)
+            swallowed = True
+    except LevelNotPrepared as e:
+        caught = e
+    assert not swallowed and caught is not None, 'a per-photo except Exception does not take it'
+    assert caught.level == 1 and isinstance(caught.__cause__, OSError) and 'unreadable' in str(caught), caught
+    none: CandidateSet = SlideLevels(_Slide(), None, TILE, True).route(2, dims, lambda level: None, lambda level: levels.frame(level))
     assert not len(none) and none.level == 2 and none.irretrievable_lvl == (0, 1, 2)
-    return 'L2 too small, L1 unreadable, L0 searched; L1 not read again'
+    return 'L2 too small (quiet), L1 searched; L1 unpreparable ends the route past a per-photo handler, the cause chained'
 
 
 def t_nearest_window_is_geometry() -> str:

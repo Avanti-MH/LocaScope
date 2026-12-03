@@ -678,6 +678,11 @@ def time_since(t0: float) -> float:
 # reading it back
 # ----------------------------------------------------------------------------------------------------------------------------------
 
+def query_topleft(qs: pd.DataFrame) -> np.ndarray:
+    """float64 [Q, 2]: the top-left (y, x; level px) of each query's positive tile, centred on (cy, cx): the one formula the scorer and the card read."""
+    return np.stack([qs['cy'].to_numpy(dtype=np.float64) - (TILE - 1) / 2, qs['cx'].to_numpy(dtype=np.float64) - (TILE - 1) / 2], axis=1)
+
+
 class EvalSet:
     """A built set: `queries` (the rows of queries.tsv), `soft` int16 [Q, R, D, 2], `pool(cell)`, `cells()`, the `manifest` (and in it the settings the cells were built with)."""
 
