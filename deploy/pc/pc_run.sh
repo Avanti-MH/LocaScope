@@ -5,8 +5,9 @@
 #   bash deploy/pc/pc_run.sh -s                             # last 20 jobs and their state (a job whose log is gone is not listed)
 #   bash deploy/pc/pc_run.sh -l <JobName> [-f]              # tail -n 40 of its log; -f follows
 #   bash deploy/pc/pc_run.sh -c <JobName>                   # stop it
-# A job gets <DATA>/log/<JobName> (overwritten by the next job of that name), <DATA>/result/<JobName>/ (kept as it is) and a line
-# in <DATA>/log/AJobList (id, name, log, result). Inside, it has JOB_NAME and RESULT_DIR; the last line of its log is ALL PASS or
+# A job gets <DATA>/log/<JobName> (overwritten by the next job of that name) and a line in <DATA>/log/AJobList (id, name, log,
+# result). <DATA>/result/<JobName>/ is where its results go; this script does not make it (the job's own code does when it writes
+# there, so a job that writes nothing leaves no empty folder). Inside, it has JOB_NAME and RESULT_DIR; the last line of its log is ALL PASS or
 # FAILED (exit N). The start time in the log is the host's, with its zone (the container has no time zone).
 # Knobs: DATA, MOUNT, IMAGE as in shell.sh, with the same defaults (the other knobs of shell.sh pass through, among them
 # LOCASCOPE_CACHE_ENV=relaxed: the job accepts a cache entry written under another python / library environment).
@@ -89,7 +90,7 @@ submit() {
   id="$(date +%y%m%d-%H%M%S)"
   log="$DATA/log/$name"
   result="$DATA/result/$name"
-  mkdir -p "$DATA/log" "$result"
+  mkdir -p "$DATA/log"                # not $result: a job that writes results makes its own folder (locascope/paths.py job_result_dir)
   branch="$(git -C "$REPO" rev-parse --abbrev-ref HEAD 2>/dev/null)" || branch='?'
   commit="$(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)" || commit='?'
   # the first line is there before the container is: it says whose log this is, also when the start fails
