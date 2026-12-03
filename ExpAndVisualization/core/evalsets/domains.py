@@ -251,7 +251,7 @@ class SimOnlyDomain(SimDomain):
 
 
 #: `sim-imaging-x<k>`: blur, colour and noise TOGETHER on the neutral base at k thirds of the strength `SIM_ONLY` takes from ood-heavy (k = 3: defocus radius 3, noise sigma 6,
-#: colour range +-0.25): C1's imaging axis (domaingap_analysis/common/tolerance.py). Never tuned to the real photos. The levels share one random stream (the same draw scaled).
+#: colour range +-0.25): C3 sim's imaging axis (domaingap_analysis/common/tolerance.py). Never tuned to the real photos. The levels share one random stream (the same draw scaled).
 IMAGING_LEVELS: Tuple[int, ...] = (1, 2, 3, 5)
 
 

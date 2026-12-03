@@ -37,7 +37,7 @@ RAW_SIMS: Tuple[str, ...] = ()      # held (budget, 2026-12-02): set back to tup
 
 
 def run(exp: Experiment, mode: str, run_kind: str) -> int:
-    return experiment.run(exp, mode, run_kind, report_dir(exp.name), LABELS)      # LABELS is read at the call: F's LABELS.setdefault takes effect
+    return experiment.run(exp, mode, run_kind, report_dir(exp.name), LABELS)      # LABELS is read at the call: coae_factors' LABELS.setdefault takes effect
 
 
 def part_of(exp: Experiment, part: str) -> Experiment:

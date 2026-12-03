@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import sys
 from pathlib import PurePosixPath
-from typing import List, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
-from ExpAndVisualization.domaingap_analysis import (A_phenomenon, B_intervention, C_signal_direction, D_signal_validation, E_closed_loop, M1_real,
-                                                    S_phasetiles)
+from ExpAndVisualization.domaingap_analysis import A_phenomenon, B_intervention, C_signals, D_coae, M1_real, S_phasetiles
 from ExpAndVisualization.domaingap_analysis.common.layout import FOLDERS, OUT, report_dir
 from ExpAndVisualization.tests.harness import Checks
 
@@ -15,7 +14,13 @@ from ExpAndVisualization.tests.harness import Checks
 def report_names() -> Set[str]:
     """Every name a story program writes a report folder under (the experiments of each program, and the two reports of their own: B_intervention, S_phasetiles)."""
     return ({A_phenomenon.EXPERIMENT.name, M1_real.EXPERIMENT.name, B_intervention.NAME, B_intervention.CARD.name, S_phasetiles.NAME}
-            | set(C_signal_direction.EXPERIMENTS) | set(D_signal_validation.NAMED) | set(E_closed_loop.EXPERIMENTS))
+            | set(C_signals.NAMED) | set(D_coae.NAMED))
+
+
+def programs() -> Dict[str, Set[str]]:
+    """Step letter -> the report names its program writes (M1Real is not a step)."""
+    return {'A': {A_phenomenon.EXPERIMENT.name}, 'B': {B_intervention.NAME, B_intervention.CARD.name}, 'C': set(C_signals.NAMED),
+            'D': set(D_coae.NAMED), 'S': {S_phasetiles.NAME}}
 
 
 def inside(a: str, b: str) -> bool:
@@ -40,6 +45,10 @@ def layout(ck: Checks) -> None:
     except KeyError:
         raised = True
     ck.ok(raised, 'an unknown name is a KeyError')
+    owned: Dict[str, Set[str]] = programs()
+    wrong: List[Tuple[str, str, str]] = [(letter, n, FOLDERS[n]) for letter, names in owned.items() for n in names
+                                         if not (n.startswith(letter) and PurePosixPath(FOLDERS[n]).parts[0] == letter)]
+    ck.ok(not wrong, f'every report name starts with its program\'s step letter and lies in that letter\'s folder: {wrong}')
 
 
 def main() -> int:

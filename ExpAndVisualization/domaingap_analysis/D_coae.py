@@ -1,10 +1,13 @@
-"""E_closed_loop -- do the CoAE features get invariance from P and discrimination from contrast? Two experiments.
-`E_coae_transfer` (the former F): what P and V of a CoAE feature do for slidewin (not trained) and WinViT (trained on simulations) on `fov`: the card against the pipeline (F1),
-the pipeline's contrasts (L1), the card's transfer contrasts (L2), the verdict; E2 the shift curves (`shift_hit30_realistic.png`). Its features: uni2, xV, xP2,
+"""D_coae -- step D, the CoAE check: do the CoAE features get invariance from P and discrimination from contrast? Every report of the folders D/ (common/layout.py).
+D1 (`D1_zplane`, `zplane`): the z plane of the variants (uni2, xP2, xV, RP2, RV2, RPV2: `coae_factors.VARIANTS`) on `tile256`, x = z of wsi:raw, y = z of the photo, with the
+gap plane tables (D2's "why").
+D2 (`D2_transfer`, `transfer`): what P and V of a CoAE feature do for slidewin (not trained) and WinViT (trained on simulations) on `fov`: the card against the pipeline (F1),
+the pipeline's contrasts (L1), the card's transfer contrasts (L2), the verdict; the shift curves (`shift_hit30_realistic.png`). Its features: uni2, xV, xP2,
 RPV2 (`coae_factors.FEATURES`), each under slidewin and WinViT vit1024.
-`E_coae_zplane` (E1): the z plane of the variants (uni2, xP2, xV, RP2, RV2, RPV2: `coae_factors.VARIANTS`) on `tile256`, x = z of wsi:raw, y = z of the photo.
+D3 (`D3_offset`, `offset_coae`, report only, not in `all`; never `score` it): the offset curves of C6 (`common/offset.py`) for uni2, xV, xP2, RPV2 (the tile specs of
+`coae_factors.VARIANTS`, one cosine each), from the `tile256` score files D1 wrote.
 
-    python -m ExpAndVisualization.domaingap_analysis.E_closed_loop <score|report> [transfer|zplane|all] [resume|fresh] [k/n]
+    python -m ExpAndVisualization.domaingap_analysis.D_coae <score|report> [zplane|transfer|offset_coae|all] [resume|fresh] [k/n]
 """
 from __future__ import annotations
 
@@ -23,24 +26,25 @@ from ExpAndVisualization.core.figures import FigureSpec                         
 from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
 from ExpAndVisualization.core.screening import DEFAULT_S1, entry_names                                       # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                        # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.coae_factors import (EVALSET, FEATURES, GAIN_PAIRS, P_ONLY, SOURCES, UNSEEN, VARIANTS, WITH_P, WITH_V,   # noqa: E402
-                                                                        WITHOUT_P, Feature)
+from ExpAndVisualization.domaingap_analysis.common.coae_factors import (EVALSET, FEATURES, FOV_FEATURES, GAIN_PAIRS, P_ONLY, SOURCES, UNSEEN, VARIANTS, WITH_P,   # noqa: E402
+                                                                        WITH_V, WITHOUT_P, Feature)
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_YLIM, gain_tables                  # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.outside import (GAP_EVALSET, GAP_SOURCES, gap_rule_lower, gap_tables, gap_verdict, z_plane_figures)   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                        # noqa: E402  (the import registers the `offset` figure)
+from ExpAndVisualization.domaingap_analysis.common.outside import (GAP_EVALSET, GAP_SOURCES, SEARCHED, gap_rule_lower, gap_tables, gap_verdict, z_plane_figures)   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.pipeline_ranks import JOB, LIST_LEN, photo_ranks        # noqa: E402
 
-TRANSFER_CLAIM: str = """E_coae_transfer -- what P and V of a CoAE feature do for the searches that sit on it: slidewin (not trained) and WinViT (trained on simulations).
+TRANSFER_CLAIM: str = """D2_transfer -- what P and V of a CoAE feature do for the searches that sit on it: slidewin (not trained) and WinViT (trained on simulations).
 
 CONTEXT. Observation (story02, whose WinViT is not the one of this experiment): the P-only CoAE feature xP2 is low under slidewin (70.4 %) and high under that WinViT (98.9 %); the
 V-only xV (xV2.weightV1) is good under slidewin (94.5 %) and lower under that WinViT (86.2 %); RPV2 (P and V): 98.3 under slidewin, 95.3 under that WinViT; uni2 itself: 97.2 under
-slidewin, 90.2 under that WinViT. Step 0 of the chain: a WinViT trained on simulations loses on real photos. F is the join of the side branch (the invariance has to come from
+slidewin, 90.2 under that WinViT. Step 0 of the chain: a WinViT trained on simulations loses on real photos. D2 is the join of the side branch (the invariance has to come from
 the signal) and the main line (CoAE): its result is the explanation of main line M4, and a check that the card counts what the pipeline counts.
 
 1. CLAIM. (a) For a scorer that is not trained (slidewin), a CoAE feature needs a discriminating term (V; or N) to be good: P alone is not enough. (b) P lets a scorer trained
    contrastively on simulations (WinViT, InfoNCE) keep its effect across the real domain gap: on a feature with P it falls little from the simulated to the real photos, on a
    feature without P it falls.
    FEATURES (below) is the factor table, the 2 x 2 of P and V: uni2 (neither), xV (V only), xP2 (P only), RPV2 (P and V), each under slidewin and under WinViT vit1024 (user
-   2026-12-03). RPV2 was moved out of this table and put back on 2026-12-03, after E1's and B1's numbers had been seen. (a) is each feature with V (xV, RPV2) against the P-only
+   2026-12-03). RPV2 was moved out of this table and put back on 2026-12-03, after D1's and B1's numbers had been seen. (a) is each feature with V (xV, RPV2) against the P-only
    xP2 under slidewin; (b) is each feature with P (xP2, RPV2) against each without P (uni2, xV). N (RN3) is not tested: the cache has no
    `Uni2CoAE+RN3:SlidingWindow::cls-edge1024+mean` entry (only latent-map-move96, a different usage) and no WinViT of it.
 2. THE TESTS THAT CAN FAIL (these rules were REWRITTEN 2026-12-03, AFTER B1's whole-pipeline numbers of uni2, xV and xP2 had been seen, and with the story02 screening numbers of
@@ -69,10 +73,10 @@ the signal) and the main line (CoAE): its result is the explanation of main line
    (not checked); one microscope; photos inside the tissue. The rules are not blind (item 2).
 5. IF IT DOES NOT HOLD. F1 fails: the card says nothing for the pipeline, the conclusion is L1 alone and A extended to these variants' simulated photos is the open cost. A claim
    holds in a stratum only if every one of its pairs passes. (b) fails in one of its four pairs: (b) does not hold there, the pairs that passed are observations. (a) fails in one of
-   its two pairs: "P alone is enough or not depending on the feature it is compared with", (a) is a description; (b) and the main line stand. E's result (CoAE P + WinViT: found rate
-   and speed) stays in every case; A, B, C, D are not affected."""
+   its two pairs: "P alone is enough or not depending on the feature it is compared with", (a) is a description; (b) and the main line stand. S_phasetiles' result (CoAE P + WinViT: found rate
+   and speed) stays in every case; A, B, C are not affected."""
 
-ZPLANE_CLAIM: str = """6. THE GAP PLANE (F's "why"; `outside.py`, spec_fixes 14). CoAE xP2 is still outside the simulations on `effect` (the distance of the photo is divided by an unseen simulation's, and CoAE is
+ZPLANE_CLAIM: str = """6. THE GAP PLANE (D2's "why"; `outside.py`, spec_fixes 14). CoAE xP2 is still outside the simulations on `effect` (the distance of the photo is divided by an unseen simulation's, and CoAE is
    trained to be invariant to simulations, so both shrink and the ratio stays); `consumed` is in the unit of the distance to the other places. Tables `gap_plane [turn-known]` (photo:H: a ceiling) and `gap_plane [realistic]` (photo:raw), read from the `tile256` score files, now for every variant of `coae_factors.VARIANTS` with uni2 cls_avg as the echo; figures `z_plane_H`, `z_plane_raw` (x = z of wsi:raw, y = z of the photo).
    Rule (hard and easy each): consumed(xP2) -
    consumed(uni2) and z_loss(xP2) - z_loss(uni2) (paired, 95 % intervals over slides) both with the upper end below 0 = holds; only the first = `consumed only` (the shift that carries no rank went,
@@ -380,7 +384,7 @@ def scorers_of(names: Sequence[str]) -> Tuple[str, ...]:
     """The scorer specs of the named features (slidewin and WinViT vit1024 each)."""
     unknown: List[str] = [n for n in names if n not in FEATURES]
     if unknown:
-        raise ValueError(f'E_coae_transfer: {unknown} are not features; the features are {tuple(FEATURES)}')
+        raise ValueError(f'D2_transfer: {unknown} are not features; the features are {tuple(FEATURES)}')
     out: List[str] = []
     n: str
     for n in names:
@@ -388,7 +392,7 @@ def scorers_of(names: Sequence[str]) -> Tuple[str, ...]:
     return tuple(out)
 
 
-#: the gap plane of F's "why" (spec_fixes 14): the CoAE variants against uni2 cls_avg (the echo and the reference), read from the score files of `tile256` (the twin files for x, the
+#: the gap plane of D2's "why" (spec_fixes 14): the CoAE variants against uni2 cls_avg (the echo and the reference), read from the score files of `tile256` (the twin files for x, the
 #: pool files for y); the tables, sources and figures are `common/outside.py`'s
 GAP_FM: str = VARIANTS['uni2'].tile
 
@@ -405,7 +409,7 @@ def transfer_experiment(names: Sequence[str] = tuple(FEATURES)) -> Experiment:
         FigureSpec('gain_by_domain', REAL, pairs=GAIN_PAIRS, ylim=GAIN_YLIM),
         FigureSpec('shift', REAL, rows=shift_rows, stat='hit30', by_source=True))
     return Experiment(
-        'E_coae_transfer', 'What do P and V of a CoAE feature do for slidewin (not trained) and for WinViT (trained on simulations) across the real domain gap?',
+        'D2_transfer', 'What do P and V of a CoAE feature do for slidewin (not trained) and for WinViT (trained on simulations) across the real domain gap?',
         EVALSET, SOURCES, SOURCES, scorers, (REAL, KNOWN), tuple(tables), figures, claim=TRANSFER_CLAIM, verdict=verdict,
         groups=tuple((n, (FEATURES[n].sw, FEATURES[n].wv)) for n in names), probes=(pipeline_probe,))
 
@@ -472,35 +476,58 @@ def verdict(long: pd.DataFrame) -> str:
 
 
 def verdict_gap(long: pd.DataFrame) -> str:
-    """The gap plane's rule for CoAE xP2 (F's "why": consumed and z_loss of xP2 both below uni2's, hard and easy each; written after xP2's consumed had been seen, so it is not a
-    prediction); the behavioural verdict of `E_coae_transfer` does not depend on it."""
+    """The gap plane's rule for CoAE xP2 (D2's "why": consumed and z_loss of xP2 both below uni2's, hard and easy each; written after xP2's consumed had been seen, so it is not a
+    prediction); the behavioural verdict of `D2_transfer` does not depend on it."""
     return f'gap plane (the "why"): {gap_verdict(long, gap_rule_lower(COAE_XP2, GAP_FM))}'
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# E1: the z plane of the variants
+# D1: the z plane of the variants
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 def zplane_experiment() -> Experiment:
-    """E1: every variant of `VARIANTS` on the tile set: the pool score files of `GAP_SOURCES` (the sources M1Real scored uni2 and xP2 with, every one a turn source), the two
+    """D1: every variant of `VARIANTS` on the tile set: the pool score files of `GAP_SOURCES` (the sources M1Real scored uni2 and xP2 with, every one a turn source), the two
     gap plane tables (uni2 the echo) and their z plane: filled = a variant with V (`Feature.v`), hollow = without."""
     tiles: Tuple[str, ...] = tuple(v.tile for v in VARIANTS.values())
     coae: Tuple[str, ...] = tuple(t for t in tiles if t != GAP_FM)
     with_v: Tuple[str, ...] = tuple(v.tile for v in VARIANTS.values() if v.v)
-    return Experiment('E_coae_zplane', 'Do the CoAE variants keep the places apart with the real photo as well as without the gap (z plane)?', GAP_EVALSET, GAP_SOURCES, GAP_SOURCES,
+    return Experiment('D1_zplane', 'Do the CoAE variants keep the places apart with the real photo as well as without the gap (z plane)?', GAP_EVALSET, GAP_SOURCES, GAP_SOURCES,
                       tiles, (REAL, KNOWN), gap_tables(coae, GAP_FM), z_plane_figures(with_v), claim=ZPLANE_CLAIM, verdict=verdict_gap)
+
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# D3: the offset curves of C6 for the CoAE step's features (report only, from the existing score files)
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+#: uni2, xV, xP2, RPV2 as tile features (the specs D1 scored on `tile256`, in the shared score files: D1 has no score space of its own)
+OFFSET_COAE_FEATURES: Tuple[str, ...] = tuple(VARIANTS[n].tile for n in FOV_FEATURES)
+OFFSET_COAE_KINDS: Tuple[Tuple[str, str], ...] = (('', SEARCHED),)      # one figure file a stratum: each of these features has one measure (a cosine), `measure_of` does not read the kind
+OFFSET_CLAIM: str = ('CONTEXT. D1 (`D1_zplane`) gives the z of the true place at its centre for the CoAE variants; this draws, for uni2, xV, xP2 and RPV2, that z and '
+                     'the share within rank 100 as the true place is offset from the centre by 0, 8, ..., 96 level px, for the same domain (wsi:raw: the scan tile against '
+                     'the scan shifted; turn-known), the photo aligned by H (photo:H, turn-known: a ceiling) and the photo as it is (photo:raw, realistic: the conclusion). '
+                     'z = 0 is the mean of the query\'s own negatives (a random place), the dashed line the mean rank-100 line, the band the confusers\' 5-95 % (mean 0, sd 1 '
+                     'by construction). Exactly: R@100_lattice = Σ_r p_r R@100(r) on the same queries, p = the lattice weights. One measure a feature (cosine, no shift '
+                     'search). Offsets beyond 96 px are not measured. Descriptive: no verdict. Written on 2026-12-03 AFTER D1\'s z values had been seen. Report only, from '
+                     'the existing score files.')
+
+
+def offset_coae_experiment() -> Experiment:
+    """D3: the offset curves of C6 for the CoAE step's features, from the score files of D1."""
+    return offset_experiment('D3_offset', 'How far must the centre be offset until the true place scores as a random place does, for uni2, xV, xP2 and RPV2?',
+                             OFFSET_COAE_FEATURES, OFFSET_COAE_KINDS, OFFSET_CLAIM)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
 # main
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-EXPERIMENTS: Dict[str, Experiment] = {e.name: e for e in (transfer_experiment(), zplane_experiment())}
-ALIASES: Dict[str, str] = {'transfer': 'E_coae_transfer', 'zplane': 'E_coae_zplane'}
+EXPERIMENTS: Dict[str, Experiment] = {e.name: e for e in (zplane_experiment(), transfer_experiment())}      # `all`, in folder order
+NAMED: Dict[str, Experiment] = {**EXPERIMENTS, **{e.name: e for e in (offset_coae_experiment(),)}}             # D3: report only, by name, never part of `all`
+ALIASES: Dict[str, str] = {'zplane': 'D1_zplane', 'transfer': 'D2_transfer', 'offset_coae': 'D3_offset'}
 
 
 def main() -> int:
-    return run_named(EXPERIMENTS, tuple(EXPERIMENTS), ALIASES, sys.argv)
+    return run_named(NAMED, tuple(EXPERIMENTS), ALIASES, sys.argv)
 
 
 if __name__ == '__main__':

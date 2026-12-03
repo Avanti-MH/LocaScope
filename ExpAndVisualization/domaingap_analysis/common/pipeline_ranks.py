@@ -1,4 +1,4 @@
-"""The pipeline's stage 2 ranks of the real photos of an evaluation set, read from the screening cache (`ExpRealTest`), for the card-against-pipeline check of E (`E_closed_loop`).
+"""The pipeline's stage 2 ranks of the real photos of an evaluation set, read from the screening cache (`ExpRealTest`), for the card-against-pipeline check of D2 (`D_coae`).
 
 A stage 2 entry's `stage2/output_<entry>.csv` lists, for every photo of a slide, its candidate windows by `rank`: `x0`, `y0` the window's top-left and `w0`, `h0` its size
 (level-0 px), `rotation` its quarter turn in degrees. The truth of a photo is the level-0 centre `(x0, y0)` of `queries.tsv` and the turn `90 * k_raw` (the turn `B_intervention`

@@ -1,5 +1,6 @@
-"""The offset figure (registered into `core.figures.FIGURES`): per feature (a signal, an FM, a CoAE usage) the z and the R@K of the true place against the offset of its centre,
-in the same domain and across it. It draws the `offset` frame of `core.card.offset`; it computes no statistic."""
+"""The offset curves (C6 on the signals, D3 on the CoAE features): the experiment builder `offset_experiment` and the offset figure (registered into
+`core.figures.FIGURES`): per feature (a signal, an FM, a CoAE usage) the z and the R@K of the true place against the offset of its centre, in the same domain and across it.
+The figure draws the `offset` frame of `core.card.offset`; it computes no statistic. One module for both, as `tolerance.py`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,13 +17,20 @@ from matplotlib.patches import Patch     # noqa: E402
 
 from ExpAndVisualization.core.card.cells import row_parts                                                                       # noqa: E402
 from ExpAndVisualization.core.card.offset import OFFSET_K                                                                       # noqa: E402
+from ExpAndVisualization.core.card.tables import TableSpec                                                                       # noqa: E402
+from ExpAndVisualization.core.experiment import Experiment                                                                       # noqa: E402
 from ExpAndVisualization.core.features.sig import SEARCH_PX                                                                     # noqa: E402
 from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
                                               LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec, feature_label, figure, mark, source_colour, style_axes, wrapped_suptitle)
 from ExpAndVisualization.core.screening import GROUPS                                                                           # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED, SHIFT0, red_lines                                   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.signals import KNOWN, R100_CEILING, R100_REAL, REAL, row_of                  # noqa: E402
 
 OFFSET: str = 'offset'
+OFFSET_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H', 'wsi:raw')
+OFFSET_TURN_SOURCES: Tuple[str, ...] = ('photo:raw',)      # NOT turn_of(OFFSET_SOURCES): the sig files have no wrong turns of wsi:raw, uni2's do; asking for them would drop every sig (scan_cells)
+OFFSET_SAME: Tuple[str, str] = (KNOWN, 'wsi:raw')          # the same domain: the scan tile itself (no wrong-turn scores in the sig files: turn-known for every signal)
+OFFSET_LINES: Tuple[Tuple[str, str], ...] = (OFFSET_SAME, R100_CEILING, R100_REAL)
 Z_LINTHRESH: float = 3.0                 # the z axis is linear within +-this, logarithmic beyond (wsi:raw at offset 0 is the tile against itself: z far above the photos')
 BAND_ALPHA: float = 0.12
 SPAN_ALPHA: float = 0.6                  # the searched span's shade (GRID colour)
@@ -55,7 +63,7 @@ def measure_title(measure: str) -> str:
 
 
 def point(ax: plt.Axes, x: float, y: float, err: Tuple[float, float], colour: str, marker: str, filled: bool) -> None:
-    """One point of a curve over its interval (`err`: the lower and upper distances): filled as every population point (`mark`), hollow as D2's hollow point (white face,
+    """One point of a curve over its interval (`err`: the lower and upper distances): filled as every population point (`mark`), hollow as C4's hollow point (white face,
     coloured edge)."""
     if filled:
         mark(ax, x, y, marker, colour, yerr=err, capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
@@ -179,3 +187,14 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         fig.savefig(path, dpi=DPI, bbox_inches='tight')
         plt.close(fig)
     return path
+
+
+def offset_experiment(name: str, question: str, features: Tuple[str, ...], kinds: Tuple[Tuple[str, str], ...], claim: str) -> Experiment:
+    """Report only (C6, D3): the rank tables of every drawn row of `features` and one offset figure per (file tag, measure kind) of `kinds`, on the lines of OFFSET_LINES."""
+    def rows(source: str) -> Tuple[str, ...]:
+        return tuple(dict.fromkeys(row_of(f, source, k) for f in features for _, k in kinds))
+    tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL, rows=rows('photo:raw')),
+                                     TableSpec('rank', KNOWN, rows=rows('photo:H') + rows('wsi:raw')))
+    figures: Tuple[FigureSpec, ...] = tuple(FigureSpec(OFFSET, REAL, rows=tuple(row_of(f, s, k) for f in features for _, s in OFFSET_LINES), frame=OFFSET,
+                                                       columns=OFFSET_LINES, tag=tag) for tag, k in kinds)
+    return Experiment(name, question, 'tile256', OFFSET_SOURCES, OFFSET_TURN_SOURCES, features, (REAL, KNOWN), tables, figures, claim=claim)

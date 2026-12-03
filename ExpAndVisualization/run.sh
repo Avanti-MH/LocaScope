@@ -9,7 +9,7 @@
 #   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh rewrites a score file with ONLY this job's sources: every source another experiment wrote into it is lost. Use RUN=resume (it merges per source); never run two jobs that write the same feature's files at once.
-#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signal_direction, D_signal_validation, E_closed_loop, S_phasetiles.
+#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders); S_phasetiles (not in the story).
 #SBATCH --job-name=ExpEvalSet
 #SBATCH --partition=8gpus
 #SBATCH --time=01:00:00
@@ -43,8 +43,8 @@ case "$MODE" in
     python -u -m ExpAndVisualization.core.evalsets.sets "$SET" "$RUN" || rc=$?
     ;;
   analysis)
-    # one analysis file of domaingap_analysis (A_phenomenon, C_signal_direction, D_signal_validation, E_closed_loop, M1_real): its experiments, the score step or the report
-    #   MODE=analysis ANALYSIS=D_signal_validation STEP=score|report NAMES=r100,tol,a|all PART=k/n(score only: every n-th feature from the k-th) RUN=resume
+    # one analysis file of domaingap_analysis (A_phenomenon, C_signals, D_coae, M1_real): its experiments, the score step or the report
+    #   MODE=analysis ANALYSIS=C_signals STEP=score|report NAMES=r100,tol_sim,tol_photo,a|all PART=k/n(score only: every n-th feature from the k-th) RUN=resume
     ANALYSIS="${ANALYSIS:?ANALYSIS=<module of domaingap_analysis>}"
     python -u -m "ExpAndVisualization.domaingap_analysis.$ANALYSIS" "${STEP:-report}" "${NAMES:-all}" "$RUN" ${PART:-} || rc=$?
     ;;

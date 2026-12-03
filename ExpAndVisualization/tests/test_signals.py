@@ -87,7 +87,7 @@ def main() -> int:
     ck.ok(parse_signal('lpe-8').channels == 'even' and parse_signal('mono-8').unit is False, 'lpe is the even channel, mono keeps the amplitude')
     ck.ok(parse_signal('lp-8/p4').pool == 4 and parse_signal('poc-9-16/w').weighted and parse_signal('poc-9-16').band == (9, 16), 'pool and poc suffixes parse')
     ck.ok(make_domain('sim-only-blur').identity() != make_domain('sim-only-noise').identity(), 'the single-factor simulators have their own identities')
-    # the poc of lp's band (poc-<f0>) and the imaging levels (C1 / D1)
+    # the poc of lp's band (poc-<f0>) and the imaging levels (C3)
     ck.ok(parse_signal('poc-8+24').f0s == (8.0, 24.0) and parse_signal('poc-8+24').band == sig.POC_RINGS and parse_signal('poc-4-48').f0s == (), 'poc-<f0>+<f0> parses; poc-<lo>-<hi> is unchanged')
     lg: sig.PocScorer = sig.PocScorer(parse_signal('poc-8+24'), device)
     gf8: torch.Tensor = lg.spectra(grey)

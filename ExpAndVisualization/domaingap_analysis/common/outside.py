@@ -1,6 +1,6 @@
 """The leave-one-family-out `outside` statistic on twins (`TWIN_STATS['outside']`: the `effect` of a twin group, the x of the gap plane), the score -> distance table, and
 the gap plane: the `gap_plane` table (x = `effect` of the feature's twin score file, y = `consumed`, and z of the photo and of wsi:raw, from its pool score file), its rules
-and the `z_plane` figure (x = z of wsi:raw, y = z of the photo) that E (`E_closed_loop`: the CoAE variants) draws; `ink_of` gives a feature its colour in every figure that uses it.
+and the `z_plane` figure (x = z of wsi:raw, y = z of the photo) that D1 (`D_coae`: the CoAE variants) draws; `ink_of` gives a feature its colour in every figure that uses it.
 A representation joins by its `ScoreKind` (`core.features.registry.score_kind`; `DISTANCES` turns its `meaning` into a distance) and its score files; nothing else here knows which representation it is.
 
 Per place and per left-out family k: the cloud = the WSI + the 8 draws of each of the other four families; the targets = the photo, the 8 draws of the left-out family and the geometry
@@ -278,9 +278,9 @@ GAP_NONE: str = 'complete'                            # the `missing` column of 
 #: feature spec (or its prefix up to and including the first colon) -> its dark colour, the same in every figure that draws it. The encoders (uni2, the CoAE variants): one colour each
 GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#000000', 'fm:gigapath-cls_avg': '#6a3d9a', 'coae:': '#b15928', 'sig:grey': '#4d4d4d', 'sig:mono-8+24': '#8c510a',
                            'sig:poc-4-48': '#01665e', 'sig:lp-8+24': '#b2182b',
-                           'sig:bp-8+24': '#1b7837',                                                     # the band-pass image of D2
-                           'sig:poc-8+24': '#d95f02',                                                    # the poc of lp's band (C1 / D1)
-                           'sig:cofig': '#7b3294',                                                       # the P group (common/signals.py P_GROUP): D2, C1 / D1
+                           'sig:bp-8+24': '#1b7837',                                                     # the band-pass image of C4
+                           'sig:poc-8+24': '#d95f02',                                                    # the poc of lp's band (C3)
+                           'sig:cofig': '#7b3294',                                                       # the P group (common/signals.py P_GROUP): C4, C3
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0:cls': '#d50000',      # CoAE xP2, red (the specs of common/arms.py)
                            'coae:large-mix-vref-sims-bench+bench-real-uni2:cls': '#7b1fa2',              # CoAE RP2, purple
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#0d47a1',     # CoAE xV, blue
@@ -594,7 +594,7 @@ def gap_verdict(long: pd.DataFrame, rule: GapRule) -> str:
     return f'{main[1]} [gap plane, {GAP_MAIN}, photo:H]; secondary [{GAP_RAW}, photo:raw]: {raw[1]}' + ('' if main[0] == raw[0] else '; the main and the secondary figure differ')
 
 
-#: the query sources of a z-plane experiment on `GAP_EVALSET` (E1: every one a turn source): `realistic` needs the wrong turns of y (`photo:raw`) AND of x (`wsi:raw`)
+#: the query sources of a z-plane experiment on `GAP_EVALSET` (D1: every one a turn source): `realistic` needs the wrong turns of y (`photo:raw`) AND of x (`wsi:raw`)
 GAP_SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH', 'sim-ad-chroma4:invH', 'photo:H', 'wsi:raw')
 
 
@@ -615,7 +615,7 @@ def gap_row_of(long: pd.DataFrame, recipe: str, feature: str, st: str) -> Option
 
 
 def gap_rule_lower(feature: str, fm: str) -> GapRule:
-    """F (the feature makes the gap smaller against the positions' spacing), against the FM `fm`: consumed(feature) - consumed(fm) and z_loss(feature) - z_loss(fm) both have the upper end
+    """D2's "why" (the feature makes the gap smaller against the positions' spacing), against the FM `fm`: consumed(feature) - consumed(fm) and z_loss(feature) - z_loss(fm) both have the upper end
     of their interval below 0 (only the first = `consumed only`). x is not in the rule."""
     def word(long: pd.DataFrame, recipe: str, st: str) -> Optional[str]:
         r: Optional[pd.Series] = gap_row_of(long, recipe, feature, st)

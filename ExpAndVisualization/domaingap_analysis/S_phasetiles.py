@@ -1,7 +1,7 @@
 """S_phasetiles -- the question: is there a method as accurate as phasetiles and as fast as slidewin? The candidate is CoAE (the P family) + WinViT.
 
-CONTEXT. Observation: the signal D chose, searched directly (phasetiles), finds the photos, but costs more a photo than slidewin. Claim: both can be had at once. Its result (CoAE +
-WinViT does it) is explained by F.
+CONTEXT. Observation: the signal C chose, searched directly (phasetiles), finds the photos, but costs more a photo than slidewin. Claim: both can be had at once. Its result (CoAE +
+WinViT does it) is explained by D2.
 
 1. CLAIM. One method finds as many photos as phasetiles and costs as many seconds a photo as slidewin: CoAE xP2 + WinViT vit1024.
 2. THE TEST THAT CAN FAIL (same stage 1, same stage 3 (cascade), same screening list; the bounds are the constants below).
@@ -15,7 +15,7 @@ WinViT does it) is explained by F.
 4. NOT SHOWN. This cell was chosen after the real results were seen and the hard photos have no held-out part (all 531 are on the screening list); the order quality differs (R@1 86 against
    97); photos outside the region; the level comes from stage 1; one training seed.
 5. IF IT DOES NOT HOLD. Both "only" counts large: "equally many are found but not the same ones: the two are complementary", and the main line is rewritten to combine them. Not fast
-   enough: "the found rate is the same and the time a photo lies between the two". The chain: F is not affected. Replaced now: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
+   enough: "the found rate is the same and the time a photo lies between the two". The chain: D2 is not affected. Replaced now: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
    photo, below FullScan: it is the benchmark for accuracy, not an infeasible method).
 
 Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (not changed) reads them. This file is the table file
@@ -23,7 +23,7 @@ Nothing is scored here: the RealTest caches already hold every number, and `core
 
     python -m ExpAndVisualization.domaingap_analysis.S_phasetiles     -> its folder in common/layout.py: {long.tsv,table.md,paired.tsv,found_vs_cost.png}
 
-Conditions to state with the numbers: phasetiles searches the level stage 1 gives; the times are the cache's `t_s`, taken on different nodes in different jobs. If D's winner is not (8, 24)
+Conditions to state with the numbers: phasetiles searches the level stage 1 gives; the times are the cache's `t_s`, taken on different nodes in different jobs. If C's winner is not (8, 24)
 the extra line comes from one more screening run (-J ExpRealTest, STAGE2=phasetiles:localphase EXTRA="--stage2-freqs <f...>"), a validation, not a choice on real photos.
 """
 from __future__ import annotations

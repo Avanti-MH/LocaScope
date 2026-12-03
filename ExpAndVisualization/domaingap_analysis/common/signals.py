@@ -1,5 +1,5 @@
-"""The shared parts of the signal experiments of C (`C_signal_direction`: which cue to depend on, on the simulations) and D (`D_signal_validation`: does the chosen signal
-hold on the real photos): the recipes, the sources and the row ids they read, the common context of their claims and the verdict helpers. Every experiment of both uses `sig:`
+"""The shared parts of the signal experiments of step C (`C_signals`: which cue to depend on, on the simulations, and does the chosen signal hold on the real photos):
+the recipes, the sources and the row ids they read, the common context of their claims and the verdict helpers. Every experiment of it uses `sig:`
 of `core/features/sig.py` (the fair path) and the "shift searched" measure; the signal is chosen on the SIMULATED columns only, the real photo is never used to set anything.
 The positions are the real photos' (the set `tile256`), taken as they are. The rings of `sig:poc-4-48`, the band 8 + 24, are the half-height rings of the log-Gabor bands
 (sigma / f0 = 0.55): r / f0 = exp(+-|ln 0.55| sqrt(2 ln 2)) = 0.50 .. 2.02, i.e. f0 = 8 -> rings 4-16, 24 -> 12-48, 8 + 24 -> 4-48. Registers nothing."""
@@ -17,6 +17,8 @@ from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED
 
 REAL: str = 'realistic'
 KNOWN: str = 'turn-known'
+R100_CEILING: Tuple[str, str] = (KNOWN, 'photo:H')          # hollow: the photo aligned by H, the turn known (C4, C6, D3)
+R100_REAL: Tuple[str, str] = (REAL, 'photo:raw')            # filled: the photo as it is, the four quarter turns candidates (the conclusion)
 #: the measure name of a matcher's searched-shift row (`SEARCHED`, outside.py); `sig:<arg>` names its measures `<arg>, shift ...`
 FM_MEASURE: Dict[str, str] = {'fm:uni2-cls_avg': 'FM uni2 cls_avg cosine', 'fm:gigapath-cls_avg': 'FM gigapath cls_avg cosine'}
 #: the P group: CoAE xP2's place target's signals as ONE matcher (`sig:cofig`, core/features/sig.py: lp 8 + 24, pc, tw; each channel normalised on its own, the ten
@@ -67,8 +69,8 @@ def turn_of(sources: Sequence[str]) -> Tuple[str, ...]:
 
 
 STRATA: Tuple[str, ...] = ('hard', 'easy')
-CONTEXT: str = ('CONTEXT. Observation: learning the simulated gap did not work (A, B, C). The way out is a signal that is invariant by construction and still tells places apart; D shows which '
-                'one is chosen and why. Its result (the chosen signal) goes to E\'s phasetiles rows. Common to the signal experiments: the fair path of `core/features/sig.py`, the "shift searched" '
+CONTEXT: str = ('CONTEXT. Observation: learning the simulated gap did not work (A, B, C). The way out is a signal that is invariant by construction and still tells places apart; C shows which '
+                'one is chosen and why. Its result (the chosen signal) goes to S_phasetiles\' phasetiles rows. Common to the signal experiments: the fair path of `core/features/sig.py`, the "shift searched" '
                 'measure, R@K_lattice, `realistic`; the choice reads simulated columns only. NOT SHOWN: optimality; that the positions are the real photos\' (they are taken as they are); '
                 'a single 256 px tile (low frequencies are affected by the taper: a lower bound).')
 

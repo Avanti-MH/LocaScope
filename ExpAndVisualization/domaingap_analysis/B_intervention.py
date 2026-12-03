@@ -1,4 +1,4 @@
-"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B1: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (tables, `report`); B3: the card's arms_by_source and gain_by_domain (`card`).
+"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B1: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (tables, `report`); B2: the card's arms_by_source and gain_by_domain (`card`).
 
 The photos are the queries of the evaluation set `fov` (a photo with an H and a scan that covers it whole) that are on the screening list. The real photo's result is
 not run here: it is read from the screening cache `ExpRealTest` (the same stage 1, the same arms, the same list; the stage-1 route only, a real photo has no oracle).
@@ -18,7 +18,7 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
         the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
         and ExpRealTest (no model); and the found rate of each arm on the real photos over the whole screening list (screening.py's estimator, report only); tables only, no figure
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
-        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
+        B2: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
         (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). This figure form was chosen on
         2026-12-03, after B1's numbers had been seen; it is descriptive.
 
@@ -631,7 +631,7 @@ def report(argv: List[str]) -> int:
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# B3: the card's arms grid of the factor table (moved from F_coae_transfer's `arms_by_source`)
+# B2: the card's arms grid of the factor table (moved from the former F_coae_transfer's `arms_by_source`)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 REAL: str = 'realistic'
@@ -639,7 +639,7 @@ X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:inv
 
 
 def card_experiment() -> Experiment:
-    """B3: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked.
+    """B2: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked.
     `gain_by_domain` is A_phenomenon's figure (the same function, measure and y range) with a row of panels a feature, on the sources of `GAIN_SOURCES` this report scores."""
     feats: Tuple[coae_factors.Feature, ...] = tuple(coae_factors.FEATURES.values())
     sw: Tuple[str, ...] = tuple(f.sw for f in feats)
@@ -648,7 +648,7 @@ def card_experiment() -> Experiment:
                                   marked=tuple(f.sw for f in coae_factors.WITH_P) + tuple(f.wv for f in coae_factors.WITH_P))
     gain: FigureSpec = FigureSpec('gain_by_domain', REAL, pairs=coae_factors.GAIN_PAIRS, ylim=GAIN_YLIM)
     tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL),) + gain_tables(REAL, coae_factors.GAIN_PAIRS, coae_factors.SOURCES)    # `paired`: the gain_by_domain figure's data
-    return Experiment('B3_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
+    return Experiment('B2_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
                       coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), tables, (grid, gain),
                       groups=tuple((f.name, (f.sw, f.wv)) for f in feats))
 
@@ -657,7 +657,7 @@ CARD: Experiment = card_experiment()
 
 
 def card(argv: List[str]) -> int:
-    """`card <score|report> [resume|fresh]`: B3 through the one harness (`core.experiment.run`)."""
+    """`card <score|report> [resume|fresh]`: B2 through the one harness (`core.experiment.run`)."""
     mode: str = argv[0] if argv else 'report'
     run_kind: str = argv[1] if len(argv) > 1 else 'resume'
     return run_experiment(CARD, mode, run_kind)
