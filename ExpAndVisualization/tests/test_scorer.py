@@ -2,6 +2,7 @@
 a resume that computes nothing, a leaf added later leaves the others untouched."""
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -13,7 +14,7 @@ import torch
 from ExpAndVisualization.core.card.cells import ScoreCell
 from ExpAndVisualization.core.contract import FeatureProvider
 from ExpAndVisualization.core.evalsets.sets import EvalSet
-from ExpAndVisualization.core.paths import TEST_OUT
+from ExpAndVisualization.core.paths import SCORE_CACHE, TEST_OUT
 from ExpAndVisualization.core.scorecache import Need, ScoreEntry, leaf_entry, leaf_path, leaf_record, leaf_status
 from ExpAndVisualization.core.scoring.scorer import TileScorer
 from ExpAndVisualization.tests.harness import Checks
@@ -80,6 +81,7 @@ def main() -> int:
 def adding(ck: Checks, es: EvalSet, scorer: TileScorer, cell: str) -> None:
     """Scoring other leaves into a cell keeps the leaves already there bit for bit; the wrong turns of a source are added without scoring the source again."""
     made: str = 'TestScorerAdd'
+    shutil.rmtree(SCORE_CACHE / made, ignore_errors=True)          # the test's own root: a leaf left by an earlier run would be a hit and nothing would be added
     scorer.fill(es, [Need(FEATURE, 'scores', 'photo:raw'), Need(FEATURE, 'turns', 'photo:raw'), Need(FEATURE, 'scores', 'wsi:invH')], made, 'fresh')
     e: ScoreEntry = leaf_entry(made, es.root.name, es.set_id, cell, FEATURE, 'scores')
     p: Path = leaf_path(e, Need(FEATURE, 'scores', 'photo:raw').variant)
