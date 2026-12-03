@@ -3,8 +3,9 @@ the whole pipeline's found by search head, and the helpers the analyses read the
 from __future__ import annotations
 
 import textwrap
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Sequence, Set, Tuple
 
 import matplotlib
 
@@ -12,6 +13,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
+from matplotlib.artist import Artist     # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.boot import Boot, Z95                                                         # noqa: E402
@@ -339,12 +341,41 @@ FOUND_SEARCHES: Dict[str, str] = {'slidewin': 'slidewin (untrained)', 'winvit': 
 FOUND_STRATA: Tuple[str, ...] = ('hard', 'easy')
 FOUND_DODGE: float = 0.08           # x distance between the domains at one search head (the heads are 1 apart), so their error bars do not cover one another
 FOUND_NOTE_CHARS: int = 55          # the width the note under a panel is wrapped to
+FOUND_NOTE_DROP_PT: float = 20.0    # the note starts this many points below its axis: just under the tick labels
+FOUND_PANEL_IN: Tuple[float, float] = (3.6, 3.2)      # width and height of a panel's share of the figure, inches
+FOUND_LEGEND_IN: float = 1.4        # the width the figure has for the legend, inches
+FOUND_LEGEND_GAP: float = 0.03      # between the last column and the legend, in panel widths
+#: the main line of the figure (the real photo; the other domains are simulations): black, thicker, a larger marker, above them
+FOUND_MAIN_DOMAIN: str = 'photo'
+FOUND_MAIN_COLOUR: str = '#000000'
+FOUND_MAIN_LINE_PX: float = 3.5
+FOUND_MAIN_MARKER_PX: float = 18.0
+FOUND_MAIN_LIFT: float = 3.0        # added to the zorder of every artist of the main line: above all of a simulation's (`mark` draws at 2 and 3)
+
+
+@dataclass(frozen=True)
+class FoundStyle:
+    """How found_by_search draws one domain (sizes in output px)."""
+    colour: str
+    line_px: float
+    line_alpha: float
+    marker_px: float
+    lift: float          # added to the zorder of the domain's artists
+
+
+def found_style(domain: str) -> FoundStyle:
+    """The one place a domain's style comes from: the main line (`FOUND_MAIN_...`), else a simulation (the dark step of the domain's hue)."""
+    if domain == FOUND_MAIN_DOMAIN:
+        return FoundStyle(FOUND_MAIN_COLOUR, FOUND_MAIN_LINE_PX, 1.0, FOUND_MAIN_MARKER_PX, FOUND_MAIN_LIFT)
+    return FoundStyle(ramp(HUES.of(family_of(domain)))[0], ERROR_PX, ERROR_ALPHA, CURVE_MARKER_PX, 0.0)
 
 
 def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], domains: Sequence[str], out: Path) -> Path:
     """The whole pipeline's found rate, stage-1 route, before and after training: a column a feature, a row a stratum, x = the search head (`FOUND_SEARCHES`), y = found
     with its interval, a line a domain, one y range. `arms` is (label, feature, search) per arm; `rank` is A's rank table (`row` = `label|route|domain`, `col` = stratum),
-    read as it is, nothing is computed here. An (arm, domain) with no row is not drawn and is named under its panel."""
+    read as it is, nothing is computed here. An (arm, domain) with no row is not drawn and is named under its panel. The real photo is the main line (black, thicker,
+    larger markers, on top), each simulation in its family's colour (`found_style`); the layout is constrained (the rows are only as far apart as the tick labels and notes
+    need), the legend sits right of the last column, level with the upper panels."""
     label_of: Dict[Tuple[str, str], str] = {}
     label: str | None
     feature: str
@@ -356,11 +387,11 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
             raise ValueError(f'found_by_search: arms {label_of[(feature, search)]} and {label} are both ({feature}, {search})')
         label_of[(feature, search)] = label
     features: List[str] = list(dict.fromkeys(f for _, f, _ in arms))
-    colours: Dict[str, str] = {d: ramp(HUES.of(family_of(d)))[0] for d in domains}          # the dark step of the domain's hue
+    styles: Dict[str, FoundStyle] = {d: found_style(d) for d in domains}
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(len(FOUND_STRATA), len(features), figsize=(3.6 * len(features), 3.2 * len(FOUND_STRATA)), squeeze=False, sharey=True)
-    fig.subplots_adjust(hspace=0.55)          # room for the tick labels and the note under the upper panels
+    fig, axes = plt.subplots(len(FOUND_STRATA), len(features), figsize=(FOUND_PANEL_IN[0] * len(features) + FOUND_LEGEND_IN, FOUND_PANEL_IN[1] * len(FOUND_STRATA)),
+                             squeeze=False, sharey=True, layout='constrained')
     i: int
     stratum: str
     for i, stratum in enumerate(FOUND_STRATA):
@@ -389,10 +420,16 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
                     lo.append(float(hit['found_lo'].iloc[0]))
                     hi.append(float(hit['found_hi'].iloc[0]))
                     counts.append(int(hit['n'].iloc[0]))
-                ax.plot(xs, ys, color=colours[domain], lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+                style: FoundStyle = styles[domain]
+                before: Set[Artist] = set(ax.get_children())
+                ax.plot(xs, ys, color=style.colour, lw=style.line_px * PX, alpha=style.line_alpha, zorder=1)
                 p: int
                 for p in range(len(xs)):
-                    mark(ax, xs[p], ys[p], 'o', colours[domain], None, (ys[p] - lo[p], hi[p] - ys[p]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+                    mark(ax, xs[p], ys[p], 'o', style.colour, None, (ys[p] - lo[p], hi[p] - ys[p]), capsize=1.5, size=style.marker_px, ring=CURVE_RING_PX)
+                artist: Artist
+                for artist in ax.get_children():
+                    if artist not in before:
+                        artist.set_zorder(artist.get_zorder() + style.lift)
             # the photos of the panel's points: one number, or the range where the (arm, domain) rows do not have the same photos
             n_text: str = '0' if not counts else str(min(counts)) if min(counts) == max(counts) else f'{min(counts)}-{max(counts)}'
             ax.set_xlim(-0.5, len(FOUND_SEARCHES) - 0.5)
@@ -404,11 +441,13 @@ def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], do
                 ax.set_ylabel('found')
             style_axes(ax)
             if missing:
-                ax.text(0.0, -0.13, textwrap.fill('no rows: ' + ', '.join(missing), FOUND_NOTE_CHARS, break_long_words=False, break_on_hyphens=False), transform=ax.transAxes,
-                        ha='left', va='top', fontsize=6, color=INK_SOFT)
-    wrapped_suptitle(fig, 'Whole pipeline, stage 1 route: found rate on each query domain (colour), slidewin (untrained) against WinViT (trained) of each feature; 95 % interval over slides', 10)
-    handles: List[Line2D] = [Line2D([], [], marker='o', color=colours[d], ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=domain_label(d)) for d in domains]
-    fig.legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left')
+                ax.annotate(textwrap.fill('no rows: ' + ', '.join(missing), FOUND_NOTE_CHARS, break_long_words=False, break_on_hyphens=False), xy=(0.0, 0.0),
+                            xycoords='axes fraction', xytext=(0.0, -FOUND_NOTE_DROP_PT), textcoords='offset points', ha='left', va='top', fontsize=6, color=INK_SOFT)
+    wrapped_suptitle(fig, 'Whole pipeline, stage 1 route: found rate by query domain, slidewin vs WinViT; 95 % interval over slides', 10)
+    handles: List[Line2D] = [Line2D([], [], marker='o', color=styles[d].colour, ls='', markersize=styles[d].marker_px * PX, markeredgecolor='white', label=domain_label(d))
+                             for d in domains]
+    axes[0][-1].legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=(1.0 + FOUND_LEGEND_GAP, 1.0),
+                       loc='upper left', borderaxespad=0.0)
     path: Path = out / 'found_by_search.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)

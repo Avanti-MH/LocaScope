@@ -15,8 +15,8 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
     python -m ExpAndVisualization.domaingap_analysis.B_intervention run --slide-index 3 \\
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention report [--cache-job ExpGapDemo]
-        the paired found / R@K tables of the arms of `tables/B_intervention.tsv`, read from the cache and ExpRealTest (no model), and found_by_search.png (the stage-1
-        route's found of each feature, slidewin against WinViT, a line a domain)
+        the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
+        and ExpRealTest (no model), and found_by_search.png (the stage-1 route's found of each feature, slidewin against WinViT, a line a domain)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
         B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit512 on each query domain (results/domaingap_analysis/B3_arms_by_source/)
 
@@ -434,6 +434,30 @@ def rank_table(pp: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def paired_line(sub: pd.DataFrame, w: np.ndarray, a_rid: str, b_rid: str, label: str, a_name: str, b_name: str, stratum: str) -> Optional[Dict[str, Any]]:
+    """One line of a paired table: row `a_rid` against row `b_rid` on the photos both have, for found and "found within `NEAR_PX`": both / only A (`_only_<a_name>`) /
+    only B (`_only_<b_name>`) / neither, McNemar's p, and the difference of the found rates (A - B) with its interval over slides. None where a row has no photo in `sub`."""
+    if not ((sub['row'] == a_rid).any() and (sub['row'] == b_rid).any()):
+        return None
+    fa: pd.DataFrame
+    fb: pd.DataFrame
+    ww: np.ndarray
+    fa, fb, ww = aligned(sub, a_rid, b_rid, w)
+    boot: Boot = Boot(fa['slide'].to_numpy())
+    row: Dict[str, Any] = {'row': label, 'col': stratum, 'n': float(len(fa)), 'slides': float(len(boot.names))}
+    col: str
+    for col in ('found', 'found256'):
+        sa: np.ndarray = fa[col].to_numpy() > 0
+        sb: np.ndarray = fb[col].to_numpy() > 0
+        only_a: int = int((sa & ~sb).sum())
+        only_b: int = int((sb & ~sa).sum())
+        d: np.ndarray = sa.astype(np.float64) - sb.astype(np.float64)
+        row.update({f'{col}_both': float((sa & sb).sum()), f'{col}_only_{a_name}': float(only_a), f'{col}_only_{b_name}': float(only_b),
+                    f'{col}_neither': float((~sa & ~sb).sum()), f'{col}_p': mcnemar(only_a, only_b), f'{col}_d': wmean(d, ww)})
+        row[f'{col}_d_lo'], row[f'{col}_d_hi'] = boot.interval(d, ww)
+    return row
+
+
 def paired_table(pp: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """The real photo against each simulation, on the photos both have: both found / only the simulation / only the photo / neither, McNemar's p, and the difference
     of the found rates (simulation - photo) with its interval; the same for "found within `NEAR_PX`". One line per (arm, route, simulated domain) and stratum."""
@@ -449,26 +473,35 @@ def paired_table(pp: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
             base: str = f'{arm}|{route}|photo'
             dom: str
             for dom in sorted({str(d) for d in pp['domain']} - {'photo'}):
-                other: str = f'{arm}|{route}|{dom}'
-                if not ((sub['row'] == base).any() and (sub['row'] == other).any()):
-                    continue
-                fa: pd.DataFrame
-                fb: pd.DataFrame
-                ww: np.ndarray
-                fa, fb, ww = aligned(sub, other, base, w)
-                boot: Boot = Boot(fa['slide'].to_numpy())
-                row: Dict[str, Any] = {'row': f'{arm}|{route}: {dom} - photo', 'col': st, 'n': float(len(fa)), 'slides': float(len(boot.names))}
-                col: str
-                for col in ('found', 'found256'):
-                    sa: np.ndarray = fa[col].to_numpy() > 0
-                    sb: np.ndarray = fb[col].to_numpy() > 0
-                    only_sim: int = int((sa & ~sb).sum())
-                    only_photo: int = int((sb & ~sa).sum())
-                    d: np.ndarray = sa.astype(np.float64) - sb.astype(np.float64)
-                    row.update({f'{col}_both': float((sa & sb).sum()), f'{col}_only_sim': float(only_sim), f'{col}_only_photo': float(only_photo),
-                                f'{col}_neither': float((~sa & ~sb).sum()), f'{col}_p': mcnemar(only_sim, only_photo), f'{col}_d': wmean(d, ww)})
-                    row[f'{col}_d_lo'], row[f'{col}_d_hi'] = boot.interval(d, ww)
-                out.append(row)
+                line: Optional[Dict[str, Any]] = paired_line(sub, w, f'{arm}|{route}|{dom}', base, f'{arm}|{route}: {dom} - photo', 'sim', 'photo', st)
+                if line is not None:
+                    out.append(line)
+    return pd.DataFrame(out)
+
+
+def paired_search_table(pp: pd.DataFrame, spec: TableSpec, arms: List[Arm]) -> pd.DataFrame:
+    """WinViT against slidewin of the same feature, the whole pipeline on the photos both have (`paired_line`: A = winvit, B = slidewin). One line per (feature, route,
+    domain, `photo` first) and stratum, where both arms have rows; a feature without both arms has none."""
+    out: List[Dict[str, Any]] = []
+    label_of: Dict[Tuple[str, str], str] = {(a.feature, a.search): a.label for a in arms}
+    routes: List[str] = sorted({str(r) for r in pp['route']})
+    domains: List[str] = ['photo'] + sorted({str(d) for d in pp['domain']} - {'photo'})
+    st: str
+    sub: pd.DataFrame
+    w: np.ndarray
+    for st, (sub, w) in strata(pp, spec).items():
+        feature: str
+        for feature in dict.fromkeys(a.feature for a in arms):
+            if (feature, 'winvit') not in label_of or (feature, 'slidewin') not in label_of:
+                continue
+            route: str
+            for route in routes:
+                dom: str
+                for dom in domains:
+                    line: Optional[Dict[str, Any]] = paired_line(sub, w, f'{label_of[(feature, "winvit")]}|{route}|{dom}', f'{label_of[(feature, "slidewin")]}|{route}|{dom}',
+                                                                 f'{feature}|{route}|{dom}: winvit - slidewin', 'winvit', 'slidewin', st)
+                    if line is not None:
+                        out.append(line)
     return pd.DataFrame(out)
 
 
@@ -487,7 +520,8 @@ def report(argv: List[str]) -> int:
     pp.to_csv(out / 'per_photo.tsv', sep='\t', index=False)
     spec: TableSpec = TableSpec('rank', 'pipeline', group_weights=group_weights(es))
     rank: pd.DataFrame = rank_table(pp, spec)
-    frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank), ('paired: simulation - photo [pipeline]', paired_table(pp, spec))]
+    frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank), ('paired: simulation - photo [pipeline]', paired_table(pp, spec)),
+                                              ('paired: WinViT - slidewin [pipeline]', paired_search_table(pp, spec, arms))]
     write_tables(frames, out)
     print((out / 'table.md').read_text(), flush=True)
     figure_path: Path = found_by_search(rank, [(a.label, a.feature, a.search) for a in arms], ('photo',) + SIM_DOMAINS, out)
