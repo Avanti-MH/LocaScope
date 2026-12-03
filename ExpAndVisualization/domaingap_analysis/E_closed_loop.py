@@ -1,6 +1,7 @@
 """E_closed_loop -- do the CoAE features get invariance from P and discrimination from contrast? Two experiments.
 `E_coae_transfer` (the former F): what P and V of a CoAE feature do for slidewin (not trained) and WinViT (trained on simulations) on `fov`: the card against the pipeline (F1),
-the pipeline's contrasts (L1), the card's transfer contrasts (L2), the verdict; E2 the shift curves (`shift_hit30_realistic.png`).
+the pipeline's contrasts (L1), the card's transfer contrasts (L2), the verdict; E2 the shift curves (`shift_hit30_realistic.png`). Its features: uni2, xV, xP2
+(`coae_factors.FEATURES`), each under slidewin and WinViT vit1024.
 `E_coae_zplane` (E1): the z plane of the variants (uni2, xP2, xV, RP2, RV2, RPV2: `coae_factors.VARIANTS`) on `tile256`, x = z of wsi:raw, y = z of the photo.
 
     python -m ExpAndVisualization.domaingap_analysis.E_closed_loop <score|report> [transfer|zplane|all] [resume|fresh] [k/n]
@@ -21,7 +22,7 @@ from ExpAndVisualization.core.experiment import Experiment                      
 from ExpAndVisualization.core.figures import FigureSpec                                                    # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                        # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.coae_factors import (APPENDED, EVALSET, FEATURES, P_ONLY, SOURCES, UNSEEN, VARIANTS, WITH_P, WITH_V, WITHOUT_P,   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.coae_factors import (EVALSET, FEATURES, P_ONLY, SOURCES, UNSEEN, VARIANTS, WITH_P, WITH_V, WITHOUT_P,   # noqa: E402
                                                                         Feature)
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                 # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import GAP_MAIN, GAP_RAW, gap_rule_lower, gap_verdict   # noqa: E402
@@ -29,19 +30,19 @@ from ExpAndVisualization.domaingap_analysis.common.pipeline_ranks import LIST_LE
 
 TRANSFER_CLAIM: str = """E_coae_transfer -- what P and V of a CoAE feature do for the searches that sit on it: slidewin (not trained) and WinViT (trained on simulations).
 
-CONTEXT. Observation (story02): the CoAE features with only P are the worst under slidewin (xP2 70.4, RP2 63.6 %) and the best under WinViT (98.9, 98.7 %); the ones with V are good
-under slidewin (RPV2 98.3, RV2 97.5, xV2.weightV1 94.5 %) and lower under WinViT (95.3, 90.1, 86.2 %); uni2 itself: 97.2 under slidewin, 90.2 under WinViT. Step 0 of the chain:
+CONTEXT. Observation (story02, whose WinViT is not the one of this experiment): the P-only CoAE feature xP2 is low under slidewin (70.4 %) and high under that WinViT (98.9 %); the
+V-only xV (xV2.weightV1) is good under slidewin (94.5 %) and lower under that WinViT (86.2 %); uni2 itself: 97.2 under slidewin, 90.2 under that WinViT. Step 0 of the chain:
 a WinViT trained on simulations loses on real photos. F is the join of the side branch (the invariance has to come from the signal) and the main line (CoAE): its result is the
 explanation of main line M4, and a check that the card counts what the pipeline counts.
 
-1. CLAIM. (a) For a scorer that is not trained (slidewin), a CoAE feature needs a discriminating term (V; or N) to be good: P alone is not enough. (b) P lets a scorer trained
+1. CLAIM. (a) For a scorer that is not trained (slidewin), a V-only CoAE feature (a discriminating term, no P) is better than a P-only one. (b) P lets a scorer trained
    contrastively on simulations (WinViT, InfoNCE) keep its effect across the real domain gap: on a feature with P it falls little from the simulated to the real photos, on a
    feature without P it falls.
-   FEATURES (below) is the factor table: uni2 (neither), xP2 (P only), RPV2 (P and V) (user 2026-12-01: RPV2 only; RP2, RV2, xV2.weightV1 not scored, so there is no
-   V-only cell: V's effect is read as RPV2 against xP2, P's as xP2 / RPV2 against uni2). N (RN3) is not tested:
+   FEATURES (below) is the factor table: uni2 (neither), xV (V only), xP2 (P only), each under slidewin and under WinViT vit1024 (user 2026-12-03: B1's features and WinViT;
+   no feature has both P and V). (a) is a V-only feature against a P-only feature under slidewin; (b) is the P-only feature against each of the two without P. N (RN3) is not tested:
    the cache has no `Uni2CoAE+RN3:SlidingWindow::cls-edge1024+mean` entry (only latent-map-move96, a different usage) and no WinViT of it.
-2. THE TESTS THAT CAN FAIL (rules fixed before the numbers of RPV2; the measures are hit100_lattice and hit300_lattice of `realistic`, both must be above 0 with an
-   interval above 0; hard and easy apart, both must pass for `holds`).
+2. THE TESTS THAT CAN FAIL (these rules were REWRITTEN 2026-12-03, AFTER B1's whole-pipeline numbers of all three features had been seen: they are not blind tests; the measures
+   are hit100_lattice and hit300_lattice of `realistic`, both must be above 0 with an interval above 0; hard and easy apart, both must pass for `holds`).
    F1  (first) the card against the pipeline, on the same photos and the same K (30, 100, 300): the pipeline's stage 2 rank of the truth comes from the cached lists of ExpRealTest
        (`pipeline_ranks.py`: the first candidate within 256 px of the photo's place, any turn). Table `card_vs_pipeline`, `f1_pairs`, `f1_rules`:
        rule 1  per arm the pipeline's hit@300 interval meets [the card's lattice interval's lower end, the card's `near` interval's upper end];
@@ -50,21 +51,21 @@ explanation of main line M4, and a check that the card counts what the pipeline 
        all three: `card matches pipeline`; only rule 1 fails: `card ranks arms as the pipeline does, levels differ` (the card's differences are read, its levels are not); rule 2 or 3
        fails: `card does not match`: L2 is `undetermined` and the conclusion uses L1 alone ("across the gap" is then not shown).
    L1  the pipeline, real photos (ExpRealTest, 6 arms; paired by photo, intervals resampled by slide; the difference of `found` must have a lower end above 0):
-       (a) each V feature against each P-only feature under slidewin (RPV2 - xP2: 1 pair); (b) each P feature against each feature without P under WinViT vit512
-       (xP2 - uni2, RPV2 - uni2: 2 pairs); the pairs follow from FEATURES' P / V flags. L1 says the level on real photos; it cannot say "across the gap" (no simulated side).
+       (a) each V feature against each P-only feature under slidewin (xV - xP2: 1 pair); (b) each P feature against each feature without P under WinViT vit1024
+       (xP2 - uni2, xP2 - xV: 2 pairs); the pairs follow from FEATURES' P / V flags. L1 says the level on real photos; it cannot say "across the gap" (no simulated side).
    L2  the card (the same places as real photo and as three simulations): T_s(f) = y_s(f, photo:raw) - mean over the three unseen simulations of y_s(f, sim:invH), per photo;
        (b-L2) T_WV(P) - T_WV(not P), 2 pairs; (a-L2) y_SW(V, photo:raw) - y_SW(P only, photo:raw), 1 pair. The WinViT level on the simulations is listed beside T (a variant
        whose WinViT is low on simulations has a small T for that reason). Read only when F1 is at least `levels differ`.
    The verdict line states each claim per stratum from L1 and L2.
 3. CONTROLS. The three unseen simulations and `wsi:invH`; T does not go through slidewin (the first version's DiD used a slidewin baseline that collapses on `sim-ood-soft`); the same
-   WinViT setting (vit512) for all three features, the vit1024 of uni2 and xP2 appended; (a) also at `wsi:invH` and the simulations (is the weakness there without a gap?);
+   WinViT setting (vit1024, B1's) for all three features; (a) also at `wsi:invH` and the simulations (is the weakness there without a gap?);
    mechanism, not tested: the `margin` and `shift` tables. Every source is a turn source (the quarter turns of a window are candidates, as in the pipeline).
-4. NOT SHOWN. Why P does it (CoAE is trained on the same simulations); N; one or two variants per factor cell, one training seed each; V and WinViT (RPV2 + WinViT 95.3 is below
-   P-only 98.7-98.9: a number, not a claim); whether CoAE's and WinViT's training slides overlap the evaluation slides (not checked); one microscope; photos inside the tissue.
-   The T of uni2 and xP2 was seen before these rules; RPV2 is the test.
-5. IF IT DOES NOT HOLD. F1 fails: the card says nothing for the pipeline, the conclusion is L1 alone and A extended to these variants' simulated photos is the open cost. (b) holds on
-   the P-only variants only: the claim narrows to "P alone (no V)" and V against WinViT is an observation. (a) fails for one P-only variant: "P alone is enough or not depending on the
-   variant", (a) is a description; (b) and the main line stand. E's result (CoAE P + WinViT: found rate and speed) stays in every case; A, B, C, D are not affected."""
+4. NOT SHOWN. Why P does it (CoAE is trained on the same simulations); N; one variant per factor cell, no cell with both P and V, one training seed each; V's effect alone ((a)'s two
+   features differ in P as well as in V); V and WinViT (no test of its own); whether CoAE's and WinViT's training slides overlap the evaluation slides (not checked); one microscope;
+   photos inside the tissue. The rules are not blind (item 2).
+5. IF IT DOES NOT HOLD. F1 fails: the card says nothing for the pipeline, the conclusion is L1 alone and A extended to these variants' simulated photos is the open cost. (b) passes
+   in one of its two pairs only: (b) does not hold, the pair that passed is an observation. (a) fails: (a) is a description; (b) and the main line stand. E's result (CoAE P + WinViT:
+   found rate and speed) stays in every case; A, B, C, D are not affected."""
 
 ZPLANE_CLAIM: str = """6. THE GAP PLANE (F's "why"; `outside.py`, spec_fixes 14). CoAE xP2 is still outside the simulations on `effect` (the distance of the photo is divided by an unseen simulation's, and CoAE is
    trained to be invariant to simulations, so both shrink and the ratio stays); `consumed` is in the unit of the distance to the other places. Tables `gap_plane [turn-known]` (photo:H: a ceiling) and `gap_plane [realistic]` (photo:raw), read from the `tile256` score files, now for every variant of `coae_factors.VARIANTS` with uni2 cls_avg as the echo; figures `z_plane_H`, `z_plane_raw` (x = z of wsi:raw, y = z of the photo).
@@ -355,14 +356,14 @@ def pipeline_contrast_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 def scorers_of(names: Sequence[str]) -> Tuple[str, ...]:
-    """The scorer specs of the named features (slidewin and WinViT vit512 each; the first version's vit1024 of uni2 and xP2 beside them)."""
+    """The scorer specs of the named features (slidewin and WinViT vit1024 each)."""
     unknown: List[str] = [n for n in names if n not in FEATURES]
     if unknown:
         raise ValueError(f'E_coae_transfer: {unknown} are not features; the features are {tuple(FEATURES)}')
     out: List[str] = []
     n: str
     for n in names:
-        out += [FEATURES[n].sw, FEATURES[n].wv] + ([APPENDED[n]] if n in APPENDED else [])
+        out += [FEATURES[n].sw, FEATURES[n].wv]
     return tuple(out)
 
 
@@ -385,7 +386,7 @@ def gap_tables(features: Tuple[str, ...]) -> Tuple[TableSpec, ...]:
 
 def transfer_experiment(names: Sequence[str] = tuple(FEATURES)) -> Experiment:
     scorers: Tuple[str, ...] = scorers_of(names)
-    shift_rows: Tuple[str, ...] = tuple(row(s, src) for s in (FEATURES['uni2'].sw, FEATURES['uni2'].wv, FEATURES['xP2'].sw, FEATURES['xP2'].wv) for src in ('photo:raw', 'wsi:invH'))
+    shift_rows: Tuple[str, ...] = tuple(row(s, src) for f in FEATURES.values() for s in (f.sw, f.wv) for src in ('photo:raw', 'wsi:invH'))
     tables: List[TableSpec] = ([TableSpec('rank', REAL), TableSpec('margin', REAL), TableSpec('card_vs_pipeline', REAL), TableSpec('f1_pairs', REAL), TableSpec('f1_rules', REAL),
                                 TableSpec('pipeline_contrast', REAL)] + contrast_tables()
                                + [TableSpec('shift', REAL, rows=shift_rows, stat='hit30'), TableSpec('shift', REAL, rows=shift_rows, stat='z'), TableSpec('rank', KNOWN)]

@@ -18,7 +18,7 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
         the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
         and ExpRealTest (no model), and found_by_search.png (the stage-1 route's found of each feature, slidewin against WinViT, a line a domain)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
-        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit512 on each query domain (results/domaingap_analysis/B3_arms_by_source/)
+        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain (results/domaingap_analysis/B3_arms_by_source/)
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """
@@ -540,7 +540,7 @@ X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:inv
 
 
 def card_experiment() -> Experiment:
-    """B3: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit512 (second row) on each query domain; the features with P are marked."""
+    """B3: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked."""
     feats: Tuple[coae_factors.Feature, ...] = tuple(coae_factors.FEATURES.values())
     sw: Tuple[str, ...] = tuple(f.sw for f in feats)
     wv: Tuple[str, ...] = tuple(f.wv for f in feats)

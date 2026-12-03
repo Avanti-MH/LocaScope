@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, Tuple
 
-from ExpAndVisualization.domaingap_analysis.common.arms import COAE_RP2, COAE_RPV2, COAE_RV2, COAE_XP2, COAE_XV, LABELS, WV_UNI2, WV_XP2
+from ExpAndVisualization.domaingap_analysis.common.arms import COAE_RP2, COAE_RPV2, COAE_RV2, COAE_XP2, COAE_XV, LABELS, WINVIT_NAME
 
 EVALSET: str = 'fov'
 UNSEEN: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')
@@ -36,8 +36,8 @@ class Feature:
 
     @property
     def wv(self) -> str:
-        """The WinViT (vit512) scorer spec."""
-        return f'winembed:{self.encoder}:WinEmbed::{self.pooling}-edge1024+vit512-RankInfoNCE+SubJitter'
+        """The WinViT (vit1024) scorer spec."""
+        return f'winembed:{self.encoder}:WinEmbed::{self.pooling}-edge1024+vit1024-RankInfoNCE+SubJitter'
 
     @property
     def sw_entry(self) -> str:
@@ -46,7 +46,7 @@ class Feature:
 
     @property
     def wv_entry(self) -> str:
-        return f'winembed-{slug(self.encoder)}-{slug(self.pooling)}-edge1024-vit512-RankInfoNCE-SubJitter-'
+        return f'winembed-{slug(self.encoder)}-{slug(self.pooling)}-edge1024-vit1024-RankInfoNCE-SubJitter-'
 
 
 #: the factor table; the arm names are those of story/tables/story02_coae_variants.tsv (cache prefixes `Uni2CoAE-<variant>`; the weights of a variant are found by its name)
@@ -58,10 +58,9 @@ VARIANTS: Dict[str, Feature] = {f.name: f for f in (
     Feature('RP2', 'Uni2CoAE+RP2', 'cls', True, False, COAE_RP2),
     Feature('RV2', 'Uni2CoAE+RV2', 'cls', False, True, COAE_RV2),
     Feature('RPV2', 'Uni2CoAE+RPV2', 'cls', True, True, COAE_RPV2))}
-#: the variants of the whole-photo (`fov`) factor table: user 2026-12-01, RPV2 only (RP2, RV2, xV2.weightV1 not scored on fov); E's L1 / L2 pairs and B3's grid follow from it
-FOV_FEATURES: Tuple[str, ...] = ('uni2', 'xP2', 'RPV2')
+#: the variants of the whole-photo (`fov`) factor table, in B1's order: user 2026-12-03, B1's features; RPV2 out; E's L1 / L2 pairs and B3's grid follow from it
+FOV_FEATURES: Tuple[str, ...] = ('uni2', 'xV', 'xP2')
 FEATURES: Dict[str, Feature] = {n: VARIANTS[n] for n in FOV_FEATURES}
-APPENDED: Dict[str, str] = {'uni2': WV_UNI2, 'xP2': WV_XP2}      # the first version's vit1024 scorers, kept beside the vit512 ones (E's point is a vit1024)
 WITH_P: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.p)
 WITHOUT_P: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if not f.p)
 WITH_V: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.v)
@@ -70,4 +69,4 @@ P_ONLY: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.p and not 
 _f: Feature
 for _f in FEATURES.values():      # the legend names of the new scorers (`common/arms.py: LABELS`, which the report hands to every figure)
     LABELS.setdefault(_f.sw, f'{_f.name} + slidewin')
-    LABELS.setdefault(_f.wv, f'{_f.name} + WinViT vit512')
+    LABELS.setdefault(_f.wv, f'{_f.name} + {WINVIT_NAME}')
