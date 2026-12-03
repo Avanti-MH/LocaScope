@@ -31,7 +31,10 @@ OFFSET_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H', 'wsi:raw')
 OFFSET_TURN_SOURCES: Tuple[str, ...] = ('photo:raw',)      # NOT turn_of(OFFSET_SOURCES): the sig files have no wrong turns of wsi:raw, uni2's do; asking for them would drop every sig (scan_cells)
 OFFSET_SAME: Tuple[str, str] = (KNOWN, 'wsi:raw')          # the same domain: the scan tile itself (no wrong-turn scores in the sig files: turn-known for every signal)
 OFFSET_LINES: Tuple[Tuple[str, str], ...] = (OFFSET_SAME, R100_CEILING, R100_REAL)
-Z_LINTHRESH: float = 3.0                 # the z axis is linear within +-this, logarithmic beyond (wsi:raw at offset 0 is the tile against itself: z far above the photos')
+Z_TICKS: Tuple[float, ...] = (-2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 5.0, 10.0, 20.0, 50.0, 100.0)     # the labelled z ticks (those inside the drawn range)
+SUM_TEXT_Y: float = -0.30                # the Σp·R@K lines below a share panel (axes fraction, under the x label), one a line of the figure
+SUM_TEXT_STEP: float = 0.10
+Z_LINTHRESH: float = 3.0                # the z axis is linear within +-this, logarithmic beyond (wsi:raw at offset 0 is the tile against itself: z far above the photos')
 BAND_ALPHA: float = 0.12
 SPAN_ALPHA: float = 0.6                  # the searched span's shade (GRID colour)
 BAR_ALPHA: float = 0.45                  # a lattice-weight bar
@@ -154,8 +157,9 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 top.axhline(float(g['t'].iloc[0]), color=colour, ls='--', lw=1.0, zorder=1)
                 curve(top, x, g, 'z', colour, marker, filled)
                 curve(bot, x, g, 'share', colour, marker, filled)
-                bot.text(0.98, 0.97 - 0.09 * li, f'Σp·R@{OFFSET_K} = {float(g["lattice_sum"].iloc[0]):.3f}  n = {int(g["n_queries"].iloc[0])}', transform=bot.transAxes,
-                         ha='right', va='top', fontsize=6.5, color=colour)
+                # below the panel, under the x label: inside it the numbers lay over the curves (2026-12-04)
+                bot.text(0.0, SUM_TEXT_Y - SUM_TEXT_STEP * li, f'Σp·R@{OFFSET_K} = {float(g["lattice_sum"].iloc[0]):.3f}  n = {int(g["n_queries"].iloc[0])}',
+                         transform=bot.transAxes, ha='left', va='top', fontsize=7, color=colour)
                 if not p_drawn:                    # the lattice weights of the feature (one set: lattice_by_feature checked they agree)
                     ax2: plt.Axes = bot.twinx()
                     ax2.bar(g['offset'], g['p'], width=P_BAR_PX, color=BAR_COLOUR, alpha=BAR_ALPHA, zorder=0)
@@ -181,6 +185,14 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             style_axes(bot)
             for ax in (top, bot):            # every panel its own x and y tick labels (shared axes hide the inner ones; user 2026-12-04)
                 ax.tick_params(labelleft=True, labelbottom=True, labelsize=7)
+        top_ax: plt.Axes
+        for top_ax in axes[0]:              # labelled z ticks within the drawn range (symlog's own leave the upper decade unlabelled when it is short)
+            lo: float
+            hi: float
+            lo, hi = top_ax.get_ylim()
+            top_ax.set_yticks([t for t in Z_TICKS if lo <= t <= hi])
+            top_ax.set_yticklabels([f'{t:g}' for t in Z_TICKS if lo <= t <= hi])
+            top_ax.set_ylim(lo, hi)
         axes[0][0].set_ylabel('z = (s - mu_q) / sd_q\n(mean over queries)', fontsize=7)
         axes[1][0].set_ylabel(f'R@{OFFSET_K} at this offset\n(share in the top {OFFSET_K})', fontsize=7)
         row: str
