@@ -32,7 +32,8 @@ from ExpAndVisualization.core.card.tables import TableSpec, counts_columns, look
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
 from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MISSING_INK, PX, REFERENCE, FigureSpec, feature_label,   # noqa: E402
                                                figure, flush_headers, mark, marker_style, style_axes)
-from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORES, score_path, twins_path                              # noqa: E402
+from ExpAndVisualization.core.paths import EVALSET_ROOT                              # noqa: E402
+from ExpAndVisualization.core.scorecache import MADE_BY                                                              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import interval_of, long_rows                            # noqa: E402
 
 SIM_FAMILIES: Tuple[str, ...] = ('bench', 'bench-real', 'ad-chroma4', 'ood-heavy', 'ood-soft')
@@ -324,30 +325,24 @@ def gap_measure(feature: str, measures: Sequence[str]) -> str:
     return keep[0]
 
 
-def read_gap_files(es: Any, features: Sequence[str], recipe: str) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, str]]:
-    """The per-query frame (pool score files, `recipe`) and the per-twin frame (twin score files) of `features` in the evaluation set `es`, read now (nothing is scored), and per feature
-    which axis has no complete set of files (`x` twins, `y` pool; '' = both). A file of another set (its `set_id`) or a feature whose two files do not hold the same queries is an error."""
+def read_gap_files(es: Any, features: Sequence[str], recipe: str, sources: Sequence[str]) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, str]]:
+    """The per-query frame (pool leaves of `sources`, `recipe`) and the per-twin frame (twin leaves) of `features` in the evaluation set `es`, read now (nothing is scored), and per feature
+    which axis has no complete set of leaves (`x` twins, `y` pool; '' = both). A feature whose two kinds of leaves do not hold the same queries is an error."""
     cells: List[str] = list(es.cells())
     pool: List[ScoreCell] = []
     twins: List[TwinCell] = []
     absent: Dict[str, str] = {}
     f: str
-    c: str
-    p: Path
     for f in features:
-        y_paths: List[Path] = [score_path(SCORES, GAP_EVALSET, f, c) for c in cells]
-        x_paths: List[Path] = [twins_path(SCORES, GAP_EVALSET, f, c) for c in cells]
-        has_y: bool = all(p.is_file() for p in y_paths)
-        has_x: bool = all(p.is_file() for p in x_paths)
+        ys: List[Optional[ScoreCell]] = [ScoreCell.fetch(MADE_BY, es.root.name, es.set_id, c, f, sources, sources) for c in cells]
+        xs: List[Optional[TwinCell]] = [TwinCell.fetch(MADE_BY, es.root.name, es.set_id, c, f, None) for c in cells]
+        has_y: bool = all(y is not None for y in ys)
+        has_x: bool = all(x is not None for x in xs)
         absent[f] = ('' if has_x else 'x') + ('' if has_y else 'y')
         if has_y:
-            for c, p in zip(cells, y_paths):
-                sc: ScoreCell = ScoreCell.load(p, f, c, es.set_id)
-                pool.append(sc)
+            pool += [y for y in ys if y is not None]
         if has_x:
-            for c, p in zip(cells, x_paths):
-                tc: TwinCell = TwinCell.load(p, f, c, es.set_id)
-                twins.append(tc)
+            twins += [x for x in xs if x is not None]
     pq: pd.DataFrame = per_query(pool, recipe, es.queries) if pool else pd.DataFrame()
     pt: pd.DataFrame = per_twin(twins, es.queries) if twins else pd.DataFrame()
     for f in features:
@@ -528,8 +523,8 @@ def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
 def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """The gap plane, one row a feature and stratum (hard, easy): x (`effect` of the twin group of `spec.y_source`'s geometry, its interval, the null band, `d0`), y (`consumed`,
     `z_loss`, `spread` of `spec.y_source` under `spec.recipe`), the simulation's y, the WSI back-and-forth's y and the geometry controls' x, and the paired differences to each of
-    `spec.against` (`dx`, `dy`, `dz`; each where both rows have its axis, `gap_pair`). Read from the score files of `spec.features` + `spec.echo` in `GAP_EVALSET`, not from the frame the report hands over (an experiment need not have
-    twins of its own); both files of a feature must be of the same set and hold the same queries (`read_gap_files`). A feature missing a file is a row with `missing` x / y / xy."""
+    `spec.against` (`dx`, `dy`, `dz`; each where both rows have its axis, `gap_pair`). Read from the leaves of `spec.features` + `spec.echo` in `GAP_EVALSET`, not from the frame the report hands over (an experiment need not have
+    twins of its own); both kinds of leaves of a feature must hold the same queries (`read_gap_files`). A feature missing a leaf is a row with `missing` x / y / xy."""
     from ExpAndVisualization.core.evalsets.sets import EvalSet                      # noqa: PLC0415  (datasets needs locascope; the card and its tests do not)
     group: Tuple[str, ...] = next(g for g, photo in PHOTO.items() if photo == spec.y_source)
     roles: Roles = roles_of(group)
@@ -545,7 +540,7 @@ def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     pq: pd.DataFrame
     pt: pd.DataFrame
     absent: Dict[str, str]
-    pq, pt, absent = read_gap_files(es, feats, spec.recipe)
+    pq, pt, absent = read_gap_files(es, feats, spec.recipe, tuple(dict.fromkeys(sources.values())))
     rows: List[Dict[str, Any]] = []
     frames: Dict[Tuple[str, str], pd.DataFrame] = {}
     gaps: Dict[str, pd.DataFrame] = {f: gap_frame(pq, pt, es.queries, f, sources, roles) for f in feats}

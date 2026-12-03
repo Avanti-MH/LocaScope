@@ -409,7 +409,7 @@ class RankedAndSeeded:
 
 
 FAMILY_DRAWS: int = 2                                          # photos drawn a stratum of the one-finds-the-other examples
-FAMILY_SEED: int = 20261204
+FAMILY_SEED: int = 20261205                                     # redrawn 2026-12-04 at the user's request after the first draw (seed 20261204) was seen
 FAMILY_GROUPS: Tuple[str, ...] = ('hard',)
 
 

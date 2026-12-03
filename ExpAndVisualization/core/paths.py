@@ -1,4 +1,4 @@
-"""Where things are: the one results root and everything derived from it, the program root, the pipeline's own roots, the score space of an experiment (`score_root`) and the address of a score file. Imports no torch;
+"""Where things are: the one results root and everything derived from it, the program root, the pipeline's own roots, the root of the score cache (`SCORE_CACHE`) and the tag of a name in it (`feature_tag`). Imports no torch;
 `python -m ExpAndVisualization.core.paths RESULTS` prints a root for the shell scripts."""
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ ROOT: Path = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  
 RESULTS: Path = Path(os.environ.get('EXPVIS_RESULTS') or ROOT / 'results')
 
 EVALSET_ROOT: Path = RESULTS / 'evalset'       # the evaluation sets (was datasets.RESULTS)
-SCORES: Path = RESULTS / 'scores'              # the score files (was scorer.SCORES)
+SCORES: Path = RESULTS / 'scores'              # the score files of before the score cache: read by migrate_scores.py only
+SCORE_CACHE: Path = RESULTS / 'cache'          # the score cache (core/scorecache.py): <SCORE_CACHE>/<made_by>/evalset=.../cell=.../feature=.../
 TEST_OUT: Path = RESULTS / 'tests'             # the tests' output (was tests/harness.TEST_OUT)
 INPUTS: Path = RESULTS / 'inputs'              # files a run reads that a report run must not clear (B_intervention's photo set)
 
@@ -30,23 +31,8 @@ CHECKLISTS: Path = Path(DATASETS_DIR) / 'Ki67_with_photo' / 'checklists'        
 
 
 def feature_tag(feature: str) -> str:
-    """The feature spec as one file name: every character a name does not hold becomes '.' (`fm:gigapath-cls` -> `fm.gigapath-cls`)."""
+    """A feature spec or a source name as one path component: every character a name does not hold becomes '.' (`fm:gigapath-cls` -> `fm.gigapath-cls`)."""
     return re.sub(r'[^A-Za-z0-9._,-]', '.', feature)
-
-
-def score_path(root: Path, set_key: str, feature: str, cell: str) -> Path:
-    return root / set_key / feature_tag(feature) / f'{cell}.npz'
-
-
-def twins_path(root: Path, set_key: str, feature: str, cell: str) -> Path:
-    """The twin score file of a (feature, cell): the scores of the sources of one place against each other (`TileScorer.score_twins`)."""
-    return root / set_key / feature_tag(feature) / f'{cell}.twins.npz'
-
-
-def score_root(space: str) -> Path:
-    """The root the score files of an experiment are under: `SCORES` (the shared files of each set), or `SCORES/spaces/<space>` for an experiment with a space of its own
-    (its sources are never merged into the shared files). The set key and the cell follow as in `score_path`."""
-    return SCORES / 'spaces' / space if space else SCORES
 
 
 def main() -> int:

@@ -50,15 +50,21 @@ def part_of(exp: Experiment, part: str) -> Experiment:
 
 def run_named(named: Dict[str, Experiment], everyday: Tuple[str, ...], aliases: Dict[str, str], argv: List[str]) -> int:
     """The command line of a file with several experiments: `<score|report> [names|all] [resume|fresh] [k/n]`. `all` (or no name) = `everyday`; a name is an
-    experiment name of `named` or a key of `aliases`; `k/n` (score only) takes every n-th feature from the k-th (`part_of`)."""
+    experiment name of `named` or a key of `aliases`; `k/n` (score only) takes every n-th feature from the k-th (`part_of`). Score mode fills all the names at once."""
     mode: str = argv[1]
     names: List[str] = list(everyday) if len(argv) < 3 or argv[2] == 'all' else [aliases.get(n, n) for n in argv[2].split(',')]
     run_kind: str = argv[3] if len(argv) > 3 else 'resume'
     part: str = argv[4] if len(argv) > 4 else ''
+    if mode == 'score':
+        exps: List[Experiment] = [part_of(named[n], part) for n in names]
+        e: Experiment
+        for e in exps:
+            print(f'{e.name}: {len(e.features)} features, {len(e.sources)} sources, mode {mode} {part}', flush=True)
+        return experiment.run_score(exps, run_kind)
     rc: int = 0
     n: str
     for n in names:
-        exp: Experiment = part_of(named[n], part) if mode == 'score' else named[n]
+        exp: Experiment = named[n]
         print(f'{n}: {len(exp.features)} features, {len(exp.sources)} sources, mode {mode} {part}', flush=True)
         rc = worst_rc(rc, run(exp, mode, run_kind))
     return rc

@@ -1,21 +1,24 @@
-"""Test 4: the scorer on the set of test 2 (`results/tests/datasets/a`): one encode of a cell's candidates a feature, wsi:raw against itself, the overlap rule,
-an atomic write, a resume that computes nothing."""
+"""Test 4: the scorer on the set of test 2 (`results/tests/datasets/a`): one encode of a cell's candidates a feature, wsi:raw against itself, the overlap rule, a write that fails leaves no leaf,
+a resume that computes nothing, a leaf added later leaves the others untouched."""
 from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import torch
 
 
+from ExpAndVisualization.core.card.cells import ScoreCell
 from ExpAndVisualization.core.contract import FeatureProvider
 from ExpAndVisualization.core.evalsets.sets import EvalSet
-from ExpAndVisualization.core.paths import TEST_OUT, score_path
-from ExpAndVisualization.core.scoring.scorer import ScoreFile, TileScorer
+from ExpAndVisualization.core.paths import TEST_OUT
+from ExpAndVisualization.core.scorecache import Need, ScoreEntry, leaf_entry, leaf_path, leaf_record, leaf_status
+from ExpAndVisualization.core.scoring.scorer import TileScorer
 from ExpAndVisualization.tests.harness import Checks
 
+MADE_BY: str = 'TestScorer'
 FEATURE: str = 'fm:uni2-cls_avg'
 SOURCES: List[str] = ['photo:raw', 'wsi:raw']
 
@@ -23,7 +26,6 @@ SOURCES: List[str] = ['photo:raw', 'wsi:raw']
 def main() -> int:
     ck: Checks = Checks('scorer')
     es: EvalSet = EvalSet.load(TEST_OUT / 'datasets' / 'a')
-    root: Path = TEST_OUT / 'scores'
     scorer: TileScorer = TileScorer(torch.device('cuda' if torch.cuda.is_available() else 'cpu'))
     provider: FeatureProvider = scorer.provider(FEATURE)
     calls: Dict[str, int] = {'n': 0}
@@ -35,51 +37,62 @@ def main() -> int:
 
     provider.cand.fn = counting              # type: ignore[attr-defined]
     cell: str = es.cells()[0]
-    written: List[Path] = scorer.score_cell(es, cell, SOURCES, ['photo:raw'], [FEATURE], root, 'fresh')
-    ck.ok(len(written) == 1 and written[0].is_file(), 'one score file written')
-    ck.ok(calls['n'] == 1, f'the cell\'s candidates were encoded once ({calls["n"]})')
-    f: ScoreFile = ScoreFile.load(score_path(root, es.root.name, FEATURE, cell))
-    s_pos: np.ndarray = f.arrays['s_pos']
+    needs: List[Need] = [Need(FEATURE, 'scores', s) for s in SOURCES] + [Need(FEATURE, 'turns', 'photo:raw')]
+    n_cells: int = len(es.cells())
+    written: int = scorer.fill(es, needs, MADE_BY, 'fresh')
+    ck.ok(written == 3 * n_cells, f'three leaves a cell written ({written} of {3 * n_cells})')
+    ck.ok(calls['n'] == n_cells, f'each cell\'s candidates were encoded once ({calls["n"]} for {n_cells} cells)')
+    c: Optional[ScoreCell] = ScoreCell.fetch(MADE_BY, es.root.name, es.set_id, cell, FEATURE, SOURCES, ['photo:raw'])
+    ck.ok(c is not None, 'the leaves of the cell are read back as one cell')
+    if c is None:
+        return ck.finish()
+    s_pos: np.ndarray = c.arrays['s_pos']                      # [1, Q, 2, 4]
     ident: np.ndarray = s_pos[0, :, SOURCES.index('wsi:raw'), 0]
     ck.ok(bool(np.all(ident >= 0.999)), f'wsi:raw against its own positive: cosine >= 0.999 (min {float(np.nanmin(ident)):.5f})')
     ck.ok(bool(np.all(np.isnan(s_pos[0, :, SOURCES.index('wsi:raw'), 1:]))), 'a source that is not a turn source has no wrong turns')
-    other: np.ndarray = f.arrays['other_valid']
+    ck.ok([str(s) for s in c.arrays['turn_sources']] == ['photo:raw'], 'the turn sources are the ones with a turns leaf')
+    other: np.ndarray = c.arrays['other_valid']
     ck.ok(not bool(other.diagonal().any()), 'other_valid excludes the query itself')
     q: Any = es.queries[es.queries['cell'] == cell]
     cheb: np.ndarray = np.abs(q[['cy', 'cx']].to_numpy()[:, None, :] - q[['cy', 'cx']].to_numpy()[None, :, :]).max(axis=2)
     off: np.ndarray = ~np.eye(len(q), dtype=bool)
     ck.ok(bool(np.array_equal(other[off], (cheb >= float(es.config['exclude']) * 256)[off])), 'other_valid drops exactly the overlapping queries')
-    again: List[Path] = scorer.score_cell(es, cell, SOURCES, ['photo:raw'], [FEATURE], root, 'resume')
-    ck.ok(again == [] and calls['n'] == 1, 'resume computes nothing')
-    target: Path = root / 'atomic' / 'x.npz'
-    broken: ScoreFile = ScoreFile({'a': np.zeros(2)}, {'bad': object()})          # a meta that cannot be written
+    again: int = scorer.fill(es, needs, MADE_BY, 'resume')
+    ck.ok(again == 0 and calls['n'] == n_cells, 'resume computes nothing')
+    # a write that fails leaves no leaf
+    e: ScoreEntry = leaf_entry(MADE_BY, es.root.name, es.set_id, cell, FEATURE, 'scores')
+    n: Need = Need(FEATURE, 'scores', 'never:written')
     try:
-        broken.save(target)
-    except TypeError:
+        with e.writing(n.variant, leaf_record(es.set_id, n, '', {})) as put:
+            put('scores', '.npz').write_bytes(b'x')
+            raise RuntimeError('killed')
+    except RuntimeError:
         pass
-    ck.ok(not target.exists(), 'a write that fails leaves no readable score file')
-    merging(ck, es, scorer, cell)
+    ck.ok(e.stored(n.variant) is None and not leaf_path(e, n.variant).exists(), 'a write that fails leaves no leaf')
+    # stale: another identity
+    own: Need = Need(FEATURE, 'scores', 'wsi:raw')
+    st: str = leaf_status(e, own, leaf_record(es.set_id, own, 'another content', {}))[0]
+    ck.ok(st == 'stale', 'a leaf of another feature identity is stale')
+    adding(ck, es, scorer, cell)
     return ck.finish()
 
 
-def merging(ck: Checks, es: EvalSet, scorer: TileScorer, cell: str) -> None:
-    """Scoring other sources into a file keeps the sources already there bit for bit; a source asked as a turn source later is scored again with its wrong turns."""
-    root: Path = TEST_OUT / 'scores_merge'
-    path: Path = score_path(root, es.root.name, FEATURE, cell)
-    scorer.score_cell(es, cell, ['photo:raw', 'wsi:invH'], ['photo:raw'], [FEATURE], root, 'fresh')
-    first: ScoreFile = ScoreFile.load(path)
-    scorer.score_cell(es, cell, ['wsi:invH', 'wsi:raw'], ['wsi:raw'], [FEATURE], root, 'resume')
-    second: ScoreFile = ScoreFile.load(path)
-    sources: List[str] = [str(s) for s in second.arrays['sources']]
-    ck.ok(sorted(sources) == ['photo:raw', 'wsi:invH', 'wsi:raw'], f'merge: the file has the sources of both jobs ({sources})')
-    i: int = sources.index('photo:raw')
-    same: bool = all(np.array_equal(first.arrays[k][:, :, 0], second.arrays[k][:, :, i], equal_nan=True) for k in ('s_pos', 's_soft', 's_pool', 's_other_pos'))
-    ck.ok(same, 'merge: photo:raw is bit for bit what the first job wrote')
-    ck.ok([str(s) for s in second.arrays['turn_sources']] == ['photo:raw', 'wsi:raw'], 'merge: the turn sources are the kept ones, then the new ones')
-    scorer.score_cell(es, cell, ['wsi:invH'], ['wsi:invH'], [FEATURE], root, 'resume')
-    third: ScoreFile = ScoreFile.load(path)
-    ck.ok('wsi:invH' in [str(s) for s in third.arrays['turn_sources']] and third.arrays['s_pool_wrong'].shape[2] == 3, 'merge: a source asked as a turn source is scored again with its wrong turns')
-    ck.ok(len(third.arrays['sources']) == 3 and third.arrays['s_pos'].shape[2] == 3, 'merge: the source axis keeps three sources')
+def adding(ck: Checks, es: EvalSet, scorer: TileScorer, cell: str) -> None:
+    """Scoring other leaves into a cell keeps the leaves already there bit for bit; the wrong turns of a source are added without scoring the source again."""
+    made: str = 'TestScorerAdd'
+    scorer.fill(es, [Need(FEATURE, 'scores', 'photo:raw'), Need(FEATURE, 'turns', 'photo:raw'), Need(FEATURE, 'scores', 'wsi:invH')], made, 'fresh')
+    e: ScoreEntry = leaf_entry(made, es.root.name, es.set_id, cell, FEATURE, 'scores')
+    p: Path = leaf_path(e, Need(FEATURE, 'scores', 'photo:raw').variant)
+    before: bytes = p.read_bytes()
+    mtime: int = p.stat().st_mtime_ns
+    w2: int = scorer.fill(es, [Need(FEATURE, 'scores', 'wsi:invH'), Need(FEATURE, 'scores', 'wsi:raw'), Need(FEATURE, 'turns', 'wsi:raw')], made, 'resume')
+    ck.ok(w2 == 2 * len(es.cells()), 'only the missing leaves are scored (wsi:invH is a hit)')
+    ck.ok(p.read_bytes() == before and p.stat().st_mtime_ns == mtime, 'the leaf of photo:raw is untouched')
+    w3: int = scorer.fill(es, [Need(FEATURE, 'turns', 'wsi:invH')], made, 'resume')
+    ck.ok(w3 == len(es.cells()), 'the wrong turns of a source are added without scoring the source again')
+    c: Optional[ScoreCell] = ScoreCell.fetch(made, es.root.name, es.set_id, cell, FEATURE, None, None)
+    ck.ok(c is not None and c.sources == ['photo:raw', 'wsi:invH', 'wsi:raw'] and c.arrays['s_pos'].shape[2] == 3 and c.arrays['s_pool_wrong'].shape[2] == 3,
+          'every source and its wrong turns are read back')
 
 
 if __name__ == '__main__':

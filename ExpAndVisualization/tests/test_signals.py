@@ -52,8 +52,8 @@ def main() -> int:
     sig.TAPER_PX = 16
     poc: Dict[str, torch.Tensor] = SigProvider('poc-1-8/w', device).score_many(cand, cand[:2])
     t18: Dict[str, torch.Tensor] = PHASES['T18'](device).score_many(cand, cand[:2])
-    d0: float = float((poc['poc-1-8/w, shift 0'].cpu() - t18['T weighted 1-8, shift 0'].cpu()).abs().max())
-    d1: float = float((poc['poc-1-8/w, shift searched'].cpu() - t18['T weighted 1-8, shift searched'].cpu()).abs().max())
+    d0: float = float((poc['poc-1-8/w, shift 0'].cpu() - t18['T18, shift 0'].cpu()).abs().max())
+    d1: float = float((poc['poc-1-8/w, shift searched'].cpu() - t18['T18, shift searched'].cpu()).abs().max())
     ck.ok(d0 <= 1e-3 and d1 <= 0.02, f'sig:poc-1-8/w equals phase:T18 under the same taper (shift 0 {d0:.2e} <= 1e-3, searched {d1:.2e} <= 0.02: the peak is on the oversampled grid)')
     sig.TAPER_PX = 32
     # the cropped correlation surface against the full 256 x 256 one (`PhaseSignals.correlate_amp`), every pair of the tiles, each band of BANDS and the top band 1-127.

@@ -41,7 +41,7 @@ def measure_of(feature: str, kind: str = SEARCHED) -> str:
         dirname, epoch, usage = parse_coae(feature[len('coae:'):])
         return f'CoAE {run_key(dirname, epoch)} {usage} cosine'
     if feature.startswith('phase:'):
-        return phase_measure(feature[len('phase:'):], kind)      # the phase registry's label (core/features/phase.py PHASE_LABELS)
+        return phase_measure(feature[len('phase:'):], kind)      # the phase registry's measure key (core/features/phase.py phase_measure)
     return f'{feature[len("sig:"):]}, {kind}'
 
 

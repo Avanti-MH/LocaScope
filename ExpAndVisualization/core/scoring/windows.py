@@ -6,17 +6,15 @@ a library here: the arm text is parsed by `stage2_retrieval.recipe`, the encoder
     WindowScorer.prepare(grids [n, a, b, D]) -> the query-free part of n windows (WinEmbed: their unit vectors; sliding window: their normalised grids)
     WindowScorer.score(q_grid [a, b, D], prepared) -> float32 [n]       (the interface of the spec, split so a window is embedded ONCE for every query)
 
-`FovScorer` (`scorer.SCORERS['fov']`) writes the same score files as the tile scorer (the card reads them unchanged); a cell's tile features (the pool's windows' tiles, the positives'
+`FovScorer` (`scorer.SCORERS['fov']`) writes the same leaves as the tile scorer (`core/scorecache.py`); a cell's tile features (the pool's windows' tiles, the positives'
 and the soft positives' windows' tiles) are encoded once per encoder, in memory only, and shared by every window scorer that uses that encoder. A tile that does not read gives a window
 with no score (NaN).
 """
 from __future__ import annotations
 
-import os
 import time
-from collections import Counter
-from dataclasses import replace
-from typing import Any, Callable, ClassVar, Dict, List, Optional, Protocol, Tuple, Type
+from dataclasses import dataclass, replace
+from typing import Any, Callable, ClassVar, Dict, List, Optional, Protocol, Set, Tuple, Type
 
 import numpy as np
 import pandas as pd
@@ -38,7 +36,7 @@ from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, loa
 from ExpAndVisualization.core.evalsets.queries import fov_queries
 from ExpAndVisualization.core.slides.reading import open_slide
 from ExpAndVisualization.core.registry import register
-from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, ScoreFile, identity_json
+from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, Leaves, Row, Wanted
 
 ENCODE_BATCH: int = 512            # tiles an encoder step (not identity)
 EMBED_CHUNK: int = 2048            # windows a WinEmbed / WinViT step
@@ -200,6 +198,31 @@ def overlaps(box: np.ndarray, others: np.ndarray, pad: float) -> np.ndarray:
     return ((box[0] - pad < others[:, 2]) & (others[:, 0] < box[2] + pad) & (box[1] - pad < others[:, 3]) & (others[:, 1] < box[3] + pad))
 
 
+@dataclass
+class FovCell:
+    """One cell opened by the whole-photo scorer: every tile of every window read and encoded once per encoder, the query grids made once."""
+    es: EvalSet
+    cell: str
+    qs: pd.DataFrame
+    pool: Pool
+    n_q: int
+    n_pool: int
+    n_r: int
+    n_d: int
+    tile: int
+    centre: np.ndarray                                              # float64 [Q, 2]
+    raw_shape: List[Tuple[int, int]]
+    pool_tops: np.ndarray
+    enc_of: Dict[str, str]                                          # feature -> its encoder's key
+    qgrid: Dict[str, Dict[Tuple[int, str, int], torch.Tensor]]      # encoder -> (query, source, turn) -> grid [a, b, D]
+    shape_of: Dict[Tuple[int, str, int], Tuple[int, int]]           # (query, source, turn) -> the window shape of that item
+    shapes: List[Tuple[int, int]]
+    keys_by_shape: Dict[Tuple[int, int], np.ndarray]
+    unique: np.ndarray
+    feats: Dict[str, torch.Tensor]                                  # encoder -> the features of `unique`
+    tile_ok: np.ndarray
+
+
 @register(SCORERS, 'fov')
 class FovScorer(CellScorer):
     """The whole-photo scorer: one window scorer per feature spec (built on first use, kept for the job); an encoder is shared by every window scorer that names it."""
@@ -220,7 +243,8 @@ class FovScorer(CellScorer):
     def identity_of(self, feature: str) -> FeatureIdentity:
         return window_identity(feature)
 
-    def self_score(self, feature: str) -> Optional[float]:
+    @staticmethod
+    def self_score(feature: str) -> Optional[float]:
         return WINDOW_SCORERS[feature.partition(':')[0]].SELF_SCORE
 
     @staticmethod
@@ -228,7 +252,17 @@ class FovScorer(CellScorer):
         return True
 
     # ------------------------------------------------------------------------------------------------------------------------------
-    def score(self, es: EvalSet, cell: str, sources: List[str], turn_sources: List[str], features: List[str]) -> Dict[str, ScoreFile]:
+    def info(self, feature: str) -> Dict[str, Any]:
+        sc: Any = self.scorer(feature)
+        return {'move_px': int(getattr(sc.cfg, 'move_px', 0)) if hasattr(sc, 'cfg') else 0,
+                'lattice': {'step': int(sc.cfg.tile_size), 'offset': bool(sc.cfg.overlap)}}      # the candidate windows: the retriever's tile grid and its half-tile offset grid
+
+    def open(self, es: EvalSet, cell: str, wanted: Wanted) -> FovCell:
+        if wanted.twins:
+            raise NotImplementedError('the whole-photo scorer has no twin scores')
+        features: List[str] = wanted.features()
+        sources: List[str] = wanted.sources()
+        turn_sources: List[str] = wanted.turn_sources()
         rows: np.ndarray = es.rows_of(cell)
         qs: pd.DataFrame = es.queries.iloc[rows].reset_index(drop=True)
         soft: np.ndarray = es.soft[rows].astype(np.float64)
@@ -251,32 +285,33 @@ class FovScorer(CellScorer):
             scorers[f].bind(level)
         # 1. the query items and their tile features (per encoder): (query, source, turn) -> grid [a, b, D]
         image_sources: List[str] = [s for s in sources if s != ID_SOURCE]
-        qgrid: Dict[str, Dict[Tuple[int, int, int], torch.Tensor]] = {e: {} for e in encoders}
-        shape_of: Dict[Tuple[int, int, int], Tuple[int, int]] = {}
+        qgrid: Dict[str, Dict[Tuple[int, str, int], torch.Tensor]] = {e: {} for e in encoders}
+        shape_of: Dict[Tuple[int, str, int], Tuple[int, int]] = {}
         missing: Dict[str, int] = {s: 0 for s in sources}
         i: int
         for i in range(n_q):
             ctx: QueryContext = QueryContext(qs.iloc[i], reader, load_geometry(qs.iloc[i], reader))
             imgs: Dict[str, Optional[np.ndarray]] = fov_queries(ctx, image_sources)
-            si: int
             s: str
-            for si, s in enumerate(sources):
+            for s in sources:
                 if s == ID_SOURCE:
-                    shape_of[(i, si, 0)] = raw_shape[i]
+                    shape_of[(i, s, 0)] = raw_shape[i]
                     continue
                 img: Optional[np.ndarray] = imgs[s]
                 if img is None:
                     missing[s] += 1
                     continue
+                turn: int
                 for turn in ((0, 1, 2, 3) if s in turn_sources else (0,)):
                     tiles: np.ndarray
                     shape: Tuple[int, int]
                     tiles, shape = cut_tiles(np.ascontiguousarray(np.rot90(img, turn)), tile)
-                    shape_of[(i, si, turn)] = shape
+                    shape_of[(i, s, turn)] = shape
                     e: str
+                    enc: Any
                     for e, enc in encoders.items():
                         d: torch.Tensor = enc.features(torch.from_numpy(tiles)).half()
-                        qgrid[e][(i, si, turn)] = d.reshape(shape[0], shape[1], -1)
+                        qgrid[e][(i, s, turn)] = d.reshape(shape[0], shape[1], -1)
         print(f'cell {cell}: {len(shape_of)} query grids of {n_q} queries x {len(sources)} sources; missing {missing}', flush=True)
         # 2. the windows: per shape, the pool's, every place's own positive (centred), every place's soft positives; the tiles they are made of
         shapes: List[Tuple[int, int]] = sorted(set(shape_of.values()))
@@ -303,60 +338,66 @@ class FovScorer(CellScorer):
                     feats[e] = torch.zeros(len(unique), d.shape[1], dtype=torch.float16, device=d.device)
                 feats[e][start:start + len(d)] = d
         print(f'cell {cell}: {len(unique)} tiles read and encoded by {len(encoders)} encoders in {time.time() - t0:.0f} s', flush=True)
-        # 3. scores
-        out: Dict[str, Dict[str, np.ndarray]] = {}
-        for f in features:
-            out[f] = {'s_pos': np.full((1, n_q, len(sources), 4), np.nan, np.float32), 's_soft': np.full((1, n_q, len(sources), n_r, n_d), np.nan, np.float16),
-                      's_pool': np.full((1, n_q, len(sources), n_pool), np.nan, np.float16),
-                      's_pool_wrong': np.full((1, n_q, len(turn_sources), 3, n_pool), np.nan, np.float16),
-                      's_other_pos': np.full((1, n_q, len(sources), n_q), np.nan, np.float16),
-                      's_other_soft': np.full((1, n_q, len(sources), n_q, n_r * n_d), np.nan, np.float16)}
-        turn_index: Dict[int, int] = {sources.index(s): k for k, s in enumerate(turn_sources)}
+        return FovCell(es, cell, qs, pool, n_q, n_pool, n_r, n_d, tile, centre, raw_shape, pool_tops, enc_of, qgrid, shape_of, shapes, keys_by_shape, unique, feats, tile_ok)
+
+    def frame(self, ctx: FovCell) -> Dict[str, np.ndarray]:
+        # the negatives that do not overlap the query: window boxes (y0, x0, y1, x1), the query's grown by (exclude - 1) tiles
+        pad: float = (float(ctx.es.config['exclude']) - 1.0) * ctx.tile
+        q_box: np.ndarray = np.stack([ctx.centre[:, 0] - np.array([r for r, _ in ctx.raw_shape]) * ctx.tile / 2.0, ctx.centre[:, 1] - np.array([c for _, c in ctx.raw_shape]) * ctx.tile / 2.0,
+                                      ctx.centre[:, 0] + np.array([r for r, _ in ctx.raw_shape]) * ctx.tile / 2.0, ctx.centre[:, 1] + np.array([c for _, c in ctx.raw_shape]) * ctx.tile / 2.0], axis=1)
+        pool_box: np.ndarray = np.concatenate([ctx.pool_tops, ctx.pool_tops + np.array([ctx.pool.shape[0] * ctx.tile, ctx.pool.shape[1] * ctx.tile])], axis=1)
+        valid: np.ndarray = np.stack([~overlaps(q_box[i], pool_box, pad) for i in range(ctx.n_q)]) if ctx.n_pool else np.zeros((ctx.n_q, 0), dtype=bool)
+        other_valid: np.ndarray = np.stack([~overlaps(q_box[i], q_box, pad) for i in range(ctx.n_q)]) & ~np.eye(ctx.n_q, dtype=bool)
+        return {'qid': ctx.qs['qid'].to_numpy().astype(str), 'valid': valid, 'other_valid': other_valid, 'weight': np.array(ctx.pool.weight),
+                'n_population': np.array(ctx.pool.n_population), 'n_drawn': np.array(ctx.pool.n_drawn)}
+
+    def score(self, ctx: FovCell, feature: str, rows: List[Row]) -> Tuple[List[str], Leaves]:
+        sc_f: WindowScorer = self.scorer(feature)
+        e: str = ctx.enc_of[feature]
+        n_q: int = ctx.n_q
+        n_pool: int = ctx.n_pool
+        n_r: int = ctx.n_r
+        n_d: int = ctx.n_d
+        leaves: Leaves = {}
+        source: str
+        kind: str
+        for source, kind in rows:
+            if kind == 'scores':
+                leaves[(source, kind)] = {'s_pos': np.full((1, n_q), np.nan, np.float32),
+                                          's_soft': np.full((1, n_q, n_r, n_d), np.nan, np.float16),
+                                          's_pool': np.full((1, n_q, n_pool), np.nan, np.float16),
+                                          's_other_pos': np.full((1, n_q, n_q), np.nan, np.float16),
+                                          's_other_soft': np.full((1, n_q, n_q, n_r * n_d), np.nan, np.float16)}
+            else:   # 'turns'
+                leaves[(source, kind)] = {'s_pos_wrong': np.full((1, n_q, 3), np.nan, np.float32),
+                                          's_pool_wrong': np.full((1, n_q, 3, n_pool), np.nan, np.float16)}
+        want: Set[Tuple[str, int]] = {(s, turn) for s, k in rows for turn in ((0,) if k == 'scores' else (1, 2, 3))}
         sh: Tuple[int, int]
-        for sh in shapes:
-            idx: np.ndarray = np.searchsorted(unique, keys_by_shape[sh])
-            win_ok: torch.Tensor = torch.from_numpy(tile_ok[idx].all(axis=(1, 2)))
-            items: List[Tuple[int, int, int]] = [k for k, v in shape_of.items() if v == sh]
-            for e in encoders:
-                grids: torch.Tensor = feats[e][torch.from_numpy(idx).to(feats[e].device)]
-                for f in [x for x in features if enc_of[x] == e]:
-                    prepared: Any = scorers[f].prepare(grids)
-                    for qi, si, turn in items:
-                        q_grid: torch.Tensor = grids[n_pool + qi] if sources[si] == ID_SOURCE else qgrid[e][(qi, si, turn)]
-                        sc: np.ndarray = scorers[f].score(q_grid, prepared).float().cpu().numpy()
-                        sc[~win_ok.numpy()] = np.nan
-                        a: Dict[str, np.ndarray] = out[f]
-                        a['s_pos'][0, qi, si, turn] = sc[n_pool + qi]
-                        if turn == 0:
-                            a['s_soft'][0, qi, si] = sc[n_pool + n_q:].reshape(n_q, n_r, n_d)[qi]
-                            a['s_pool'][0, qi, si] = sc[:n_pool]
-                            a['s_other_pos'][0, qi, si] = sc[n_pool:n_pool + n_q]
-                            a['s_other_soft'][0, qi, si] = sc[n_pool + n_q:].reshape(n_q, n_r * n_d)
-                        else:
-                            a['s_pool_wrong'][0, qi, turn_index[si], turn - 1] = sc[:n_pool]
-                    del prepared
-                del grids
-        # 4. the negatives that do not overlap the query: window boxes (y0, x0, y1, x1), the query's grown by (exclude - 1) tiles
-        pad: float = (float(es.config['exclude']) - 1.0) * tile
-        q_box: np.ndarray = np.stack([centre[:, 0] - np.array([r for r, _ in raw_shape]) * tile / 2.0, centre[:, 1] - np.array([c for _, c in raw_shape]) * tile / 2.0,
-                                      centre[:, 0] + np.array([r for r, _ in raw_shape]) * tile / 2.0, centre[:, 1] + np.array([c for _, c in raw_shape]) * tile / 2.0], axis=1)
-        pool_box: np.ndarray = np.concatenate([pool_tops, pool_tops + np.array([pool.shape[0] * tile, pool.shape[1] * tile])], axis=1)
-        valid: np.ndarray = np.stack([~overlaps(q_box[i], pool_box, pad) for i in range(n_q)]) if n_pool else np.zeros((n_q, 0), dtype=bool)
-        other_valid: np.ndarray = np.stack([~overlaps(q_box[i], q_box, pad) for i in range(n_q)]) & ~np.eye(n_q, dtype=bool)
-        result: Dict[str, ScoreFile] = {}
-        for f in features:
-            own: Optional[float] = self.self_score(f)
-            s_self: np.ndarray = np.full((1, n_q), own if own is not None else np.nan, np.float32)
-            if own is None and ID_SOURCE in sources:        # without it the self score stays NaN: `score_cell` / `merge` take it from the file's wsi:raw
-                s_self = out[f]['s_pos'][:, :, sources.index(ID_SOURCE), 0]
-            meta: Dict[str, Any] = {'set_id': es.set_id, 'feature': f, 'identity': identity_json(window_identity(f)), 'sources': sources, 'turn_sources': turn_sources,
-                                    'measures': [MEASURE], 'radii': es.config['radii'], 'dirs': es.config['dirs'], 'stride': es.config['pool']['stride'],
-                                    'tile_px': es.config['tile_px'], 'scope': es.config['pool']['scope'], 'exclude': es.config['exclude'], 'mode': es.config['mode'],
-                                    'job': os.environ.get('SLURM_JOB_ID', ''), 'seconds': 0.0, 'shapes': [list(x) for x in shapes],
-                                    'move_px': int(getattr(scorers[f].cfg, 'move_px', 0)) if hasattr(scorers[f], 'cfg') else 0,
-                                    'lattice': {'step': int(scorers[f].cfg.tile_size), 'offset': bool(scorers[f].cfg.overlap)}}      # the candidate windows: the retriever's tile grid and its half-tile offset grid
-            arrays: Dict[str, np.ndarray] = {'qid': qs['qid'].to_numpy().astype(str), 'sources': np.array(sources), 'turn_sources': np.array(turn_sources, dtype=str),
-                                             'measures': np.array([MEASURE]), **out[f], 'valid': valid, 'other_valid': other_valid, 'weight': np.array(pool.weight),
-                                             'n_population': np.array(pool.n_population), 'n_drawn': np.array(pool.n_drawn), 's_self': s_self}
-            result[f] = ScoreFile(arrays, meta)
-        return result
+        for sh in ctx.shapes:
+            items: List[Tuple[int, str, int]] = [key for key, v in ctx.shape_of.items() if v == sh and (key[1], key[2]) in want]
+            if not items:
+                continue
+            idx: np.ndarray = np.searchsorted(ctx.unique, ctx.keys_by_shape[sh])
+            win_ok: np.ndarray = ctx.tile_ok[idx].all(axis=(1, 2))                               # numpy bool [n windows]
+            grids: torch.Tensor = ctx.feats[e][torch.from_numpy(idx).to(ctx.feats[e].device)]
+            prepared: Any = sc_f.prepare(grids)
+            qi: int
+            s: str
+            turn: int
+            for qi, s, turn in items:
+                q_grid: torch.Tensor = grids[n_pool + qi] if s == ID_SOURCE else ctx.qgrid[e][(qi, s, turn)]
+                sc: np.ndarray = sc_f.score(q_grid, prepared).float().cpu().numpy()
+                sc[~win_ok] = np.nan
+                if turn == 0:
+                    a: Dict[str, np.ndarray] = leaves[(s, 'scores')]
+                    a['s_pos'][0, qi] = sc[n_pool + qi]
+                    a['s_soft'][0, qi] = sc[n_pool + n_q:].reshape(n_q, n_r, n_d)[qi]
+                    a['s_pool'][0, qi] = sc[:n_pool]
+                    a['s_other_pos'][0, qi] = sc[n_pool:n_pool + n_q]
+                    a['s_other_soft'][0, qi] = sc[n_pool + n_q:].reshape(n_q, n_r * n_d)
+                else:
+                    b: Dict[str, np.ndarray] = leaves[(s, 'turns')]
+                    b['s_pos_wrong'][0, qi, turn - 1] = sc[n_pool + qi]
+                    b['s_pool_wrong'][0, qi, turn - 1] = sc[:n_pool]
+            del prepared, grids
+        return [MEASURE], leaves

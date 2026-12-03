@@ -267,9 +267,9 @@ CLAIMS['confusion'] = (
     'different places: per query the z of the true place under A and under B against the medians of the queries\' own rank-100 lines (four quadrants, dots marked by whether the '
     'P group finds the place), and, over the query\'s own weighted negatives, the weighted correlation of A\'s and B\'s negative scores (neg_corr) and the share of the '
     'confusers above the rank-100 line that both signals share, by weight (top_overlap); real photos: it describes, it does not select the signals. '
-    'A second examples figure (`confusers_families`, added 2026-12-04, written before its photos were seen) shows the two families of the xP2 target, the phase family '
+    'A second examples figure (`confusers_families`, added 2026-12-04, the rule written before its photos were seen; the photos redrawn once with a new seed after the first draw had been seen, at the user\'s request) shows the two families of the xP2 target, the phase family '
     '`sig:lp-8+24` and the intensity family `phase:cofig-tw1-8` (bp1-8-wimg), on photo:raw, realistic: only the strata where one finds the place (centre-aligned rank <= 100) and '
-    'the other does not, group hard, 2 photos each by a seeded draw (seed 20261204) among those that qualify, the count that qualifies printed in the title, the top 3 distinct '
+    'the other does not, group hard, 2 photos each by a seeded draw (seed 20261205; the first draw, seed 20261204, was seen and replaced) among those that qualify, the count that qualifies printed in the title, the top 3 distinct '
     'confusers of each signal as above. '
     'Descriptive: no verdict. Report only, from the existing score files.')
 

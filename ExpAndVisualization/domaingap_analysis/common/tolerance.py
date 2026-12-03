@@ -1,7 +1,6 @@
 """The tolerance curves of C2 (C2 sim on the simulations, C2 photo on the real photos): how fast each signal of one band (8 + 24) and uni2 lose the place as an error is added to the aligned
 query. One module for both: the error axes (`AXES`), the panels, the query sources, the tables, the verdicts and the figure `tolerance` (registered here); the two experiments differ
-only in their panels. The verdict rules were written 2026-12-03, before any C2 number, after the numbers of C3 and of the scratch run ExpPhaseSeparation. Their score files are in
-a score space of their own (`SPACE`, `paths.score_root`): these sources never go into the shared files of the set."""
+only in their panels. The verdict rules were written 2026-12-03, before any C2 number, after the numbers of C3 and of the scratch run ExpPhaseSeparation."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,7 +29,6 @@ from ExpAndVisualization.domaingap_analysis.common.figures import long_rows     
 from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, ink_of, red_lines     # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.signals import KNOWN, P_GROUP, PHASE_SIGNALS, REAL, STRATA, row_of          # noqa: E402
 
-SPACE: str = 'tolerance'                      # the score space (paths.score_root): these sources never go into the shared tile256 files
 EVALSET: str = 'tile256'
 LP: str = 'sig:lp-8+24'
 SIGNALS: Tuple[str, ...] = ('sig:grey', 'sig:bp-8+24', 'sig:mono-8+24', 'sig:poc-8+24', LP, 'fm:uni2-cls_avg')   # drawn in this order, one colour each (ink_of)
@@ -283,10 +281,10 @@ PHOTO_CLAIM: str = ('C2_tolerance_photo -- CONTEXT. C2 sim chooses the signal on
 
 
 def tolerance_experiment(name: str, question: str, panels: Tuple[str, ...], claim: str, verdict: Callable[[pd.DataFrame], str]) -> Experiment:
-    """One experiment of the tolerance curves: every source is a turn source, the score files are in `SPACE`."""
+    """One experiment of the tolerance curves: every source is a turn source."""
     sources: Tuple[str, ...] = experiment_sources(panels)
     return Experiment(name, question, EVALSET, sources, sources, LINES, (REAL, KNOWN), tolerance_tables(panels),
-                      (FigureSpec('tolerance', REAL, frame='common', panels=panels),), claim=claim, verdict=verdict, scores=SPACE)
+                      (FigureSpec('tolerance', REAL, frame='common', panels=panels),), claim=claim, verdict=verdict)
 
 
 def sim_experiment() -> Experiment:

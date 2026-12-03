@@ -2,13 +2,13 @@
 # ExpAndVisualization: the evaluation set, the one scorer, the card, the tests (core/; spec_evalset, milestone 1).
 #   MODE=dataset SET=tile256 RUN=fresh|resume sbatch -J ExpEvalSetDataset ExpAndVisualization/run.sh      -> results/evalset/<SET>/   (SET: a key of core.evalsets.sets.EVALSETS)
 #   MODE=analysis ANALYSIS=<module of domaingap_analysis> STEP=score|report NAMES=a,b|all PART=k/n(score only) RUN=resume sbatch -J ExpEvalSetCard ExpAndVisualization/run.sh
-#                                                                                         -> results/scores/<set>/<feature tag>/<cell>.npz (STEP=score; RUN=resume skips the files that are current, a time-out loses one cell)
+#                                                                                         -> results/cache/scores/evalset=<set>-<set_id>/cell=<cell>/feature=<tag>/{scores,turns,twins}/ (STEP=score; RUN=resume fills the leaves that are not hits, a time-out loses one feature of one cell)
 #                                                                                         -> results/domaingap_analysis/<folder of EXP in domaingap_analysis/common/layout.py>/{per_query.tsv,long.tsv,table.md,*.png,run.json} (STEP=report)
 #   M1Real: MODE=analysis ANALYSIS=M1_real STEP=score|report RUN=resume
 #   MODE=test TESTS=card,outside,datasets,queries,scorer,layout sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
 #   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
-#   RUN=fresh rewrites a score file with ONLY this job's sources: every source another experiment wrote into it is lost. Use RUN=resume (it merges per source); never run two jobs that write the same feature's files at once.
+#   RUN=fresh scores the leaves this job asks for again; every other leaf stays. Two jobs may run at once when they score different features.
 #   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders); S_phasetiles (not in the story).
 #SBATCH --job-name=ExpEvalSet
 #SBATCH --partition=8gpus
