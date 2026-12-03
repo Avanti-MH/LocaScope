@@ -17,7 +17,7 @@ import torch
 from ExpAndVisualization.core.availability import (MIN_GROUPS, PARTIAL_RC, Availability, Groups, Lack, availability_of, enough, log_lines, narrow_figure, narrow_table,
                                                    note_lines, partial_head, resolve_groups, table_needs)
 from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell, row_parts
-from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, confusers, score_dist
+from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, confusers, pair_frame, score_dist
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
 from ExpAndVisualization.core.card.stats import per_query, per_twin
@@ -298,7 +298,29 @@ def confusers_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins:
     return out
 
 
+def pair_rows(fs: FigureSpec) -> Tuple[List[Tuple[str, str]], str]:
+    """The rows of a `pairs` figure: the pairs of signals as consecutive (A, B) row ids, then ONE last row id, the row whose hit marks the dots (the P group). An even count is a ValueError."""
+    if len(fs.rows) % 2 != 1:
+        raise ValueError(f'{fs.figure}: rows = (A1, B1, ..., An, Bn, the row that marks the dots), an odd count; got {len(fs.rows)}')
+    return [(fs.rows[i], fs.rows[i + 1]) for i in range(0, len(fs.rows) - 1, 2)], fs.rows[-1]
+
+
+def pairs_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The per-query pair statistics of the `pairs` figures (`card.confusion.pair_frame`), each figure under its own recipe."""
+    places: Dict[str, CellPlaces] = places_of(es, cells)
+    parts: List[pd.DataFrame] = []
+    fs: FigureSpec
+    for fs in exp.figures:
+        if fs.frame == 'pairs':
+            pairs: List[Tuple[str, str]]
+            found_by: str
+            pairs, found_by = pair_rows(fs)
+            parts.append(pair_frame(cells, places, fs.recipe, pairs, found_by, GROUPS))
+    return pd.concat(parts, ignore_index=True)
+
+
 register(FRAME_SOURCES, 'score_dist')(FrameSource(wants_frame('score_dist'), score_dist_frame, 'score_dist.tsv'))
+register(FRAME_SOURCES, 'pairs')(FrameSource(wants_frame('pairs'), pairs_frame, 'pairs.tsv'))
 register(FRAME_SOURCES, 'confusers')(FrameSource(wants_frame('confusers'), confusers_frame, 'confusers.tsv'))
 
 

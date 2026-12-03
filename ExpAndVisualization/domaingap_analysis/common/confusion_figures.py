@@ -1,5 +1,5 @@
-"""The two figures of the confusers (registered into `core.figures.FIGURES`): `score_dist` (the scores of the true place against those of the confusers, per signal) and
-`confusers` (the drawn photos with their true place and their top confusers). They draw the frames of `core.card.confusion` (and read `long.tsv` and the tiles); they compute
+"""The three figures of the confusers (registered into `core.figures.FIGURES`): `score_dist` (the scores of the true place against those of the confusers, per signal),
+`confusers` (the drawn photos with their true place and their top confusers) and `pairs` (are two signals fooled by the same places). They draw the frames of `core.card.confusion` (and read `long.tsv` and the tiles); they compute
 no statistic."""
 from __future__ import annotations
 
@@ -13,17 +13,24 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
+from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.cells import row_parts                                                                    # noqa: E402
 from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, DRAW_SEED, DRAWS, HIT_K, RANKED_STRATA, TOP, chosen_label, outcome_label,   # noqa: E402
                                                      strata_order)
-from ExpAndVisualization.core.figures import DPI, INK, INK_SOFT, REFERENCE, FigureSpec, feature_label, figure, style_axes, wrapped_suptitle   # noqa: E402
+from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, REFERENCE, FigureSpec, feature_label, figure, style_axes,   # noqa: E402
+                                              wrapped_suptitle)
 from ExpAndVisualization.core.screening import GROUPS                                                                        # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import ink_of, red_lines                                          # noqa: E402
 
 SCORE_DIST: str = 'score_dist'
 CONFUSERS: str = 'confusers'
+PAIRS: str = 'pairs'
+PAIR_FOUND: float = 0.5                         # a dot of the pairs figure is filled when the marking row's hit<DIST_K>_lattice is at least this
+PAIRS_IN: Tuple[float, float] = (8.2, 2.5)      # width of one stratum's three panels and height of a pair's row, inches
+PAIRS_DOT: float = 9.0                          # area of a dot of the pairs figure
+PAIRS_BINS: int = 20                            # bins of the neg_corr and top_overlap histograms
 Y_FLOOR: float = 1e-6
 X_PAD: float = 0.5
 CONFUSER_INK: str = '#8c8c8c'
@@ -115,6 +122,95 @@ def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         path = out / f'score_dist_{stratum}.png'
         fig.savefig(path, dpi=DPI, bbox_inches='tight')
         plt.close(fig)
+    return path
+
+
+@figure(PAIRS)
+def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
+    """`pairs_<recipe>.png`: a row of panels per pair of signals (A, B; the pairs of `frame`, in its order), per stratum (`GROUPS`) three panels: (scatter) x = z of A, y = z of B,
+    one dot a query, dashed lines at the medians of the queries' own rank-DIST_K lines (the four quadrants; in each corner the count, in the lower left, 'neither', how many of
+    them the marking row finds), a dot filled dark when the marking row (hit<DIST_K>_lattice >= PAIR_FOUND) finds the place, hollow grey when not; (histograms) neg_corr and
+    top_overlap of the queries, the median printed. Draws the frame of `core.card.confusion.pair_frame`; computes no statistic but the counts and medians printed. Returns the path
+    (`out` when the frame has no row of the recipe)."""
+    labels: Dict[str, str] = dict(spec.labels)
+    data: pd.DataFrame = frame[frame['recipe'] == spec.recipe]
+    if not len(data):
+        print(f'{PAIRS} [{spec.recipe}]: no pair rows; no figure', flush=True)
+        return out
+    pairs: List[Tuple[str, str]] = list(dict.fromkeys(zip(data['a_row'], data['b_row'])))
+    n_cols: int = 3 * len(GROUPS)
+    fig: plt.Figure
+    axes: np.ndarray
+    fig, axes = plt.subplots(len(pairs), n_cols, figsize=(PAIRS_IN[0] * len(GROUPS), PAIRS_IN[1] * len(pairs)), squeeze=False,
+                             gridspec_kw={'width_ratios': [2.2, 1.0, 1.0] * len(GROUPS)})
+    fig.subplots_adjust(left=0.05, right=0.99, top=0.95, bottom=0.07, wspace=0.32, hspace=0.45)
+    pi: int
+    a_row: str
+    b_row: str
+    for pi, (a_row, b_row) in enumerate(pairs):
+        fa: str = row_parts(a_row)[0]
+        fb: str = row_parts(b_row)[0]
+        gi: int
+        group: str
+        for gi, group in enumerate(GROUPS):
+            sub: pd.DataFrame = data[(data['a_row'] == a_row) & (data['b_row'] == b_row) & (data['group'] == group)]
+            ax: plt.Axes = axes[pi][3 * gi]
+            style_axes(ax)
+            title: str = f'{feature_label(fa, labels)} (x) and {feature_label(fb, labels)} (y), {group}'
+            ax.set_title(title, fontsize=8, loc='left')
+            ax.set_xlabel(f'z of {feature_label(fa, labels)}', fontsize=7)
+            ax.set_ylabel(f'z of {feature_label(fb, labels)}', fontsize=7)
+            if not len(sub):
+                ax.text(0.5, 0.5, 'no queries', transform=ax.transAxes, ha='center', va='center', fontsize=8, color=INK)
+                continue
+            x: np.ndarray = sub['z_a'].to_numpy(np.float64)
+            y: np.ndarray = sub['z_b'].to_numpy(np.float64)
+            tx: float = float(sub['t100_a'].median())
+            ty: float = float(sub['t100_b'].median())
+            found: np.ndarray = sub['hit_p'].to_numpy(np.float64) >= PAIR_FOUND
+            ax.scatter(x[~found], y[~found], s=PAIRS_DOT, facecolors='none', edgecolors=CONFUSER_INK, linewidths=0.6, zorder=2)
+            ax.scatter(x[found], y[found], s=PAIRS_DOT, color=INK, linewidths=0.0, zorder=3)
+            ax.axvline(tx, color=REFERENCE, ls='--', lw=1.0, zorder=1)
+            ax.axhline(ty, color=REFERENCE, ls='--', lw=1.0, zorder=1)
+            a_ok: np.ndarray = x >= tx
+            b_ok: np.ndarray = y >= ty
+            neither: np.ndarray = ~a_ok & ~b_ok
+            corners: List[Tuple[float, float, str, str, str]] = [
+                (0.98, 0.98, 'right', 'top', f'both: {int((a_ok & b_ok).sum())}'),
+                (0.02, 0.98, 'left', 'top', f'{feature_label(fb, labels)} only: {int((~a_ok & b_ok).sum())}'),
+                (0.98, 0.02, 'right', 'bottom', f'{feature_label(fa, labels)} only: {int((a_ok & ~b_ok).sum())}'),
+                (0.02, 0.02, 'left', 'bottom', f'neither: {int(neither.sum())}, found by the P group: {int((neither & found).sum())}')]
+            cx: float
+            cy: float
+            ha: str
+            va: str
+            text: str
+            for cx, cy, ha, va, text in corners:
+                ax.text(cx, cy, text, transform=ax.transAxes, ha=ha, va=va, fontsize=6.5, color=INK, zorder=5)
+            col: str
+            ci: int
+            for ci, (col, name, colour) in enumerate((('neg_corr', 'neg_corr', ink_of(fa)), ('top_overlap', 'top_overlap', ink_of(fb)))):
+                hx: plt.Axes = axes[pi][3 * gi + 1 + ci]
+                style_axes(hx)
+                vals: np.ndarray = sub[col].to_numpy(np.float64)
+                vals = vals[np.isfinite(vals)]
+                hx.hist(vals, bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=colour, alpha=0.8)
+                hx.set_xlabel(name, fontsize=7)
+                hx.set_title(f'median {float(np.median(vals)):.2f}' if len(vals) else 'no value', fontsize=7, loc='left')
+                if ci == 0:
+                    hx.set_ylabel('queries', fontsize=7)
+    handles: List[Line2D] = [Line2D([], [], marker='o', ls='', markersize=5, markerfacecolor=INK, markeredgecolor=INK, label=f'found by the P group (hit{DIST_K}_lattice >= {PAIR_FOUND:g})'),
+                             Line2D([], [], marker='o', ls='', markersize=5, markerfacecolor='none', markeredgecolor=CONFUSER_INK, label='not found by the P group'),
+                             Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=f'median of the queries\' own rank-{DIST_K} lines')]
+    fig.legend(handles=handles, loc='lower center', ncol=3, fontsize=LEGEND_FONT, frameon=False)
+    wrapped_suptitle(fig, f'Are two signals complementary? [{spec.recipe}] A dot is one query: x = z of A\'s, y = z of B\'s true place against the query\'s own negatives; the dashed '
+                          f'lines are the medians of the queries\' own rank-{DIST_K} lines, so the quadrants are: both signals within rank {DIST_K}, one of them, neither. neg_corr = the '
+                          'weighted Pearson correlation, over the query\'s own negatives, of A\'s and B\'s scores; top_overlap = the share of the confusers above the rank-100 line that both signals share, by weight. '
+                          'Low = A and B are fooled by different places (complementary information); neg_corr near 1 = the same confusers (combining only averages noise). '
+                          'Real photos: describes, does not select the signals.', 10)
+    path: Path = out / f'{PAIRS}_{spec.recipe}.png'
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    plt.close(fig)
     return path
 
 

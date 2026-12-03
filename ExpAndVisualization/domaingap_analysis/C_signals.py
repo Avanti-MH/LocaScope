@@ -33,7 +33,7 @@ from ExpAndVisualization.core.experiment import Experiment                      
 from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, PX, FigureSpec, feature_label, figure, flush_headers, mark,   # noqa: E402
                                               style_axes)
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                          # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.confusion_figures import CONFUSERS, SCORE_DIST            # noqa: E402  (the import registers the two figures)
+from ExpAndVisualization.domaingap_analysis.common.confusion_figures import CONFUSERS, PAIRS, SCORE_DIST     # noqa: E402  (the import registers the three figures)
 from ExpAndVisualization.domaingap_analysis.common.examples import Place, domain_picture, write_examples      # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                           # noqa: E402  (the import registers the figure)
@@ -253,7 +253,15 @@ CLAIMS['confusion'] = (
     'stratum is chosen otherwise (grey misses rank 100, lp is within it; listed first): per group the 4 queries of the largest grey rank (ties by qid). That rule was changed on '
     '2026-12-03 AFTER the counts per stratum had been seen, so those examples are chosen to show the failure and are not a random sample. Of each example the top 3 distinct '
     'confusers of each signal. Why phase: whether a matcher follows the phase or the amplitude is C1 (`C1_phase_or_amplitude`, `swap_examples`). '
+    'The `pairs` figure (added 2026-12-04, report only) asks per pair of signals (lp-bp1-8-wimg, lp-pc, lp-uni2, and bp1-8-wimg-grey as the control) whether they are fooled by '
+    'different places: per query the z of the true place under A and under B against the medians of the queries\' own rank-100 lines (four quadrants, dots marked by whether the '
+    'P group finds the place), and, over the query\'s own weighted negatives, the weighted correlation of A\'s and B\'s negative scores (neg_corr) and the share of the '
+    'confusers above the rank-100 line that both signals share, by weight (top_overlap); real photos: it describes, it does not select the signals. '
     'Descriptive: no verdict. Report only, from the existing score files.')
+
+#: the rows of the C4 `pairs` figure (`photo:raw`): the pairs (A, B) as consecutive row ids, then the row that marks the dots (the P group; `core.experiment.pair_rows`)
+PAIRS_ROWS: Tuple[str, ...] = tuple(row_of(f, 'photo:raw') for f in ('sig:lp-8+24', 'phase:cofig-tw1-8', 'sig:lp-8+24', 'phase:cofig-pc', 'sig:lp-8+24', 'fm:uni2-cls_avg',
+                                                                      'phase:cofig-tw1-8', 'sig:grey', P_GROUP))
 
 
 def exp_confusion() -> Experiment:
@@ -263,7 +271,8 @@ def exp_confusion() -> Experiment:
                       R100_SOURCES, turn_of(R100_SOURCES), R100_ORDER, (REAL, KNOWN),
                       (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN])),
                       (FigureSpec(SCORE_DIST, REAL, rows=CONFUSION_ROWS, frame=SCORE_DIST, columns=(R100_CEILING, R100_REAL)),
-                       FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in EXAMPLE_FEATURES), frame=CONFUSERS)),
+                       FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in EXAMPLE_FEATURES), frame=CONFUSERS),
+                       FigureSpec(PAIRS, REAL, rows=PAIRS_ROWS, frame=PAIRS)),
                       claim=CLAIMS['confusion'])
 
 

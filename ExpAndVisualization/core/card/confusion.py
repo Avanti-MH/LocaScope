@@ -13,7 +13,7 @@ import pandas as pd
 
 from ExpAndVisualization.core.card.cells import ScoreCell, row_parts
 from ExpAndVisualization.core.card.negatives import BLOCK, NEGATIVES, NegativePart, NegativeRecipe, NegTable, neg_table, negative_parts
-from ExpAndVisualization.core.card.stats import lattice_hit_stats, lattice_of, lattice_weights
+from ExpAndVisualization.core.card.stats import STATS, lattice_hit_stats, lattice_of, lattice_weights
 from ExpAndVisualization.core.registry import register
 
 DIST_EDGES: np.ndarray = np.arange(-6.0, 30.0 + 1e-9, 0.25)   # z bins; z outside is clipped into the end bins (the figure says so)
@@ -197,7 +197,111 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
     return pd.DataFrame(rows, columns=list(DIST_COLUMNS))
 
 
-BAND_QS: Tuple[float, float, float] = (0.05, 0.5, 0.95)          # the confusers' band of the offset figure: low, middle, high quantile of z
+# ----------------------------------------------------------------------------------------------------------------------------------
+# are two signals complementary
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+PAIR_COLUMNS: Tuple[str, ...] = ('recipe', 'a_row', 'b_row', 'cell', 'qid', 'group', 'z_a', 'z_b', 't100_a', 't100_b', 'hit_a', 'hit_b', 'hit_p', 'neg_corr', 'top_overlap')
+
+
+@dataclass(frozen=True)
+class RowRead:
+    """What one (score file, row id) gives a pair: the file, its measure and source numbers, the negatives' table and, per query, z_lattice and hit<DIST_K>_lattice."""
+    cell: ScoreCell
+    m: int
+    si: int
+    nt: NegTable
+    z: np.ndarray              # float64 [Q]: z_lattice
+    hit: np.ndarray            # float64 [Q]: hit<DIST_K>_lattice
+
+
+def read_row(c: ScoreCell, rec: NegativeRecipe, rid: str) -> RowRead:
+    """The per-query statistics of row `rid` in score file `c` under `rec`, as `per_query` computes them (`STATS['lattice']`, `lattice_hit_stats`)."""
+    measure: str
+    source: str
+    _, measure, source = row_parts(rid)
+    m: int = c.measures.index(measure)
+    si: int = c.sources.index(source)
+    return RowRead(c, m, si, neg_table(c, rec), STATS['lattice'](c, rec)['z_lattice'][m, :, si], lattice_hit_stats(c, rec)[f'hit{DIST_K}_lattice'][m, :, si])
+
+
+def flat_negatives(parts: Sequence[NegativePart], row_no: int) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The negatives (weight > 0) of query `row_no` of a block: part labels str [K], index within the part [K], raw scores [K], weights float64 [K]."""
+    labels: np.ndarray = np.concatenate([np.full(p[1].shape[1], p[0]) for p in parts])
+    index: np.ndarray = np.concatenate([np.arange(p[1].shape[1]) for p in parts])
+    vals: np.ndarray = np.concatenate([p[1][row_no] for p in parts])
+    ws: np.ndarray = np.concatenate([p[2][row_no] for p in parts]).astype(np.float64)
+    on: np.ndarray = ws > 0
+    return labels[on], index[on], vals[on].astype(np.float64), ws[on]
+
+
+def weighted_corr(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
+    """The weighted Pearson correlation of x and y with weights w; NaN when one of them has no spread."""
+    w = w / w.sum()
+    dx: np.ndarray = x - float((w * x).sum())
+    dy: np.ndarray = y - float((w * y).sum())
+    vx: float = float((w * dx * dx).sum())
+    vy: float = float((w * dy * dy).sum())
+    return float((w * dx * dy).sum() / np.sqrt(vx * vy)) if vx > 0.0 and vy > 0.0 else float('nan')
+
+
+def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, pairs: Sequence[Tuple[str, str]], found_by: str,
+               groups: Sequence[str]) -> pd.DataFrame:
+    """One row per (pair of row ids, query) under `recipe_name`: z_a, z_b (z_lattice), t100_a, t100_b (each query's own rank-DIST_K line in z, as `score_dist`), hit_a, hit_b
+    (hit<DIST_K>_lattice), hit_p (that of row `found_by`), and, over the query's own weighted negatives (the same set for both rows, else a ValueError names the query and the
+    two features): neg_corr = the weighted Pearson correlation of the two rows' negative scores, top_overlap = (weight of the negatives above both rows' own rank-DIST_K lines) / min(the weight above A's line, the weight above B's line), by the recipe weights (a sampled
+    negative stands for `weight` places); NaN when either top set is empty. The queries are those
+    with a finite hit<DIST_K>_lattice and sd in both rows (as `score_dist` keeps them)."""
+    rec: NegativeRecipe = NEGATIVES[recipe_name]
+    by_file: Dict[Tuple[str, str], ScoreCell] = {}                       # (feature, cell) -> its score file
+    c: ScoreCell
+    for c in cells:
+        check_places(c, places[c.cell])
+        by_file[(c.feature, c.cell)] = c
+    out: List[Dict[str, Any]] = []
+    a_row: str
+    b_row: str
+    for a_row, b_row in pairs:
+        fa: str = row_parts(a_row)[0]
+        fb: str = row_parts(b_row)[0]
+        fp: str = row_parts(found_by)[0]
+        cell: str
+        for cell in dict.fromkeys(c.cell for c in cells):
+            if any((f, cell) not in by_file for f in (fa, fb, fp)):
+                continue
+            pl: CellPlaces = places[cell]
+            ra: RowRead = read_row(by_file[(fa, cell)], rec, a_row)
+            rb: RowRead = read_row(by_file[(fb, cell)], rec, b_row)
+            rp: RowRead = read_row(by_file[(fp, cell)], rec, found_by)
+            keep: np.ndarray = np.nonzero(np.isfinite(ra.hit) & np.isfinite(rb.hit) & np.isfinite(ra.nt.sd[ra.m, :, ra.si]) & np.isfinite(rb.nt.sd[rb.m, :, rb.si])
+                                          & np.isin(pl.group.astype(str), list(groups)))[0]
+            b0: int
+            for b0 in range(0, len(keep), BLOCK):
+                block: np.ndarray = keep[b0:b0 + BLOCK]
+                parts_a: List[NegativePart] = negative_parts(ra.cell, rec, ra.m, ra.si, block)
+                parts_b: List[NegativePart] = negative_parts(rb.cell, rec, rb.m, rb.si, block)
+                row_no: int
+                q: int
+                for row_no, q in enumerate(block):
+                    la, ia, va, wa = flat_negatives(parts_a, row_no)
+                    lb, ib, vb, wb = flat_negatives(parts_b, row_no)
+                    if not (np.array_equal(la, lb) and np.array_equal(ia, ib) and np.array_equal(wa, wb)):
+                        raise ValueError(f'{cell}, query {pl.qid[q]}: {fa} and {fb} do not have the same negatives (labels, index, weights)')
+                    top_a: np.ndarray = va > ra.nt.tails[DIST_K][ra.m, q, ra.si]      # the negatives above each row's own rank-DIST_K line (a NaN line: none)
+                    top_b: np.ndarray = vb > rb.nt.tails[DIST_K][rb.m, q, rb.si]      # the two negative sets are identical, so a position is one negative
+                    mass_a: float = float(wa[top_a].sum())
+                    mass_b: float = float(wb[top_b].sum())
+                    overlap: float = float(wa[top_a & top_b].sum()) / min(mass_a, mass_b) if mass_a > 0.0 and mass_b > 0.0 else float('nan')
+                    out.append({'recipe': recipe_name, 'a_row': a_row, 'b_row': b_row, 'cell': cell, 'qid': str(pl.qid[q]), 'group': str(pl.group[q]),
+                                'z_a': float(ra.z[q]), 'z_b': float(rb.z[q]),
+                                't100_a': float((ra.nt.tails[DIST_K][ra.m, q, ra.si] - ra.nt.mu[ra.m, q, ra.si]) / ra.nt.sd[ra.m, q, ra.si]),
+                                't100_b': float((rb.nt.tails[DIST_K][rb.m, q, rb.si] - rb.nt.mu[rb.m, q, rb.si]) / rb.nt.sd[rb.m, q, rb.si]),
+                                'hit_a': float(ra.hit[q]), 'hit_b': float(rb.hit[q]), 'hit_p': float(rp.hit[q]),
+                                'neg_corr': weighted_corr(va, vb, wa), 'top_overlap': overlap})
+    return pd.DataFrame(out, columns=list(PAIR_COLUMNS))
+
+
+BAND_QS: Tuple[float, float, float] = (0.05, 0.5, 0.95)         # the confusers' band of the offset figure: low, middle, high quantile of z
 BAND_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'stratum', 'band_lo', 'band_mid', 'band_hi')
 
 
