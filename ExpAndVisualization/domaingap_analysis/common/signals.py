@@ -13,6 +13,7 @@ from ExpAndVisualization.core.card.cells import row_id
 from ExpAndVisualization.core.card.tables import TableSpec, lookup
 from ExpAndVisualization.core.evalsets.queries import back_source, grid_source
 from ExpAndVisualization.core.features.coae import parse_coae, run_key
+from ExpAndVisualization.core.features.phase import phase_measure
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED
 
 REAL: str = 'realistic'
@@ -27,7 +28,8 @@ P_GROUP: str = 'sig:cofig'
 
 
 def measure_of(feature: str, kind: str = SEARCHED) -> str:
-    """The measure of a feature the tables read: `<arg>, <kind>` of a `sig:` feature (kind SEARCHED = the searched-shift row, SHIFT0 = shift 0), the cosine of an FM or of a
+    """The measure of a feature the tables read: `<arg>, <kind>` of a `sig:` feature (kind SEARCHED = the searched-shift row, SHIFT0 = shift 0), `<label>, <kind>` of a `phase:`
+    feature (its registry's label), the cosine of an FM or of a
     CoAE usage (`coae:`, named as `core/features/coae.py` names it; each has one measure: `kind` is not used)."""
     if feature in FM_MEASURE:
         return FM_MEASURE[feature]
@@ -37,6 +39,8 @@ def measure_of(feature: str, kind: str = SEARCHED) -> str:
         usage: str
         dirname, epoch, usage = parse_coae(feature[len('coae:'):])
         return f'CoAE {run_key(dirname, epoch)} {usage} cosine'
+    if feature.startswith('phase:'):
+        return phase_measure(feature[len('phase:'):], kind)      # the phase registry's label (core/features/phase.py PHASE_LABELS)
     return f'{feature[len("sig:"):]}, {kind}'
 
 

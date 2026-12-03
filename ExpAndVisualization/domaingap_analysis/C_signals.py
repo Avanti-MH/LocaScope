@@ -146,7 +146,8 @@ def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 
 #: the signals of C4 (and of C3 sim / C3 photo) at ONE band, 8 + 24 (poc's rings 4-48: `common/signals.py`), in the order drawn, then the FM
 SIGNAL_ORDER: Tuple[str, ...] = ('sig:grey', 'sig:bp-8+24', 'sig:mono-8+24', 'sig:poc-4-48', 'sig:lp-8+24', 'fm:uni2-cls_avg')
-R100_ORDER: Tuple[str, ...] = SIGNAL_ORDER[:-1] + (P_GROUP,) + SIGNAL_ORDER[-1:]    # C4's x axis: the signals, the P group, uni2 last (SIGNAL_ORDER stays: confusion)
+PHASE_SIGNALS: Tuple[str, ...] = ('phase:cofig-pc', 'phase:cofig-tw1-8')                  # xP2's target channels as single signals: phase congruency, the band-pass image bp1-8-wimg
+R100_ORDER: Tuple[str, ...] = SIGNAL_ORDER[:-1] + PHASE_SIGNALS + (P_GROUP,) + SIGNAL_ORDER[-1:]    # C4's x axis: the signals, pc and bp1-8-wimg, the P group, uni2 last (SIGNAL_ORDER stays: confusion)
 R100_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H')
 R100_DODGE: float = 0.12                                    # x distance between the hollow and the filled point of one signal
 R100_COLUMN: str = 'R@100_lattice'                          # the column the conclusions read (`core.experiment.REPORT_HEADER` (3))

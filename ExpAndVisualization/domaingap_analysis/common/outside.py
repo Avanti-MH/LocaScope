@@ -280,7 +280,9 @@ GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#000000', 'fm:gigapath-cls_avg': 
                            'sig:poc-4-48': '#01665e', 'sig:lp-8+24': '#b2182b',
                            'sig:bp-8+24': '#1b7837',                                                     # the band-pass image of C4
                            'sig:poc-8+24': '#d95f02',                                                    # the poc of lp's band (C3)
-                           'sig:cofig': '#7b3294',                                                       # the P group (common/signals.py P_GROUP): C4, C3
+                           'phase:cofig-pc': '#c51b7d',                                                  # phase congruency, a single signal of xP2's target (C4, C6)
+                           'phase:cofig-tw1-8': '#7a8b00',                                               # bp1-8-wimg, the band-pass image of xP2's target (C4, C6)
+                           'sig:cofig': '#7b3294',                                                      # the P group (common/signals.py P_GROUP): C4, C3
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0:cls': '#d50000',      # CoAE xP2, red (the specs of common/arms.py)
                            'coae:large-mix-vref-sims-bench+bench-real-uni2:cls': '#7b1fa2',              # CoAE RP2, purple
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#0d47a1',     # CoAE xV, blue

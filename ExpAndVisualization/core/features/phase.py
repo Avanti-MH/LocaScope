@@ -81,7 +81,8 @@ def phase_kit(device: torch.device) -> PhaseKit:
 
 
 class PhaseFeature:
-    """The family `phase:<kind>`, the kinds being registered in PHASES. The scores depend on nothing but the code (the kind is in the spec)."""
+    """The family `phase:<kind>`, the kinds being registered in PHASES. The scores depend on nothing but the code and the kind's measure label (`PHASE_LABELS`: a score file stores the
+    measure names, so the label is the identity's content)."""
     VERSION: ClassVar[int] = 1
 
     @staticmethod
@@ -92,7 +93,7 @@ class PhaseFeature:
 
     def identity(self, arg: str) -> FeatureIdentity:
         self.kind(arg)
-        return FeatureIdentity('', versions_of(type(self)))
+        return FeatureIdentity(PHASE_LABELS[arg], versions_of(type(self)))
 
     def score_kind(self, arg: str) -> ScoreKind:
         return ScoreKind(1.0, 'cosine', True)
@@ -177,14 +178,23 @@ class PhaseTPart:
         return score_many_by_one(self, cand, queries, self.kit.device)
 
 
-register(PHASES, 'lp')(partial(PhaseMapPart, 'lp', 'localphase', 'local phase map'))
-register(PHASES, 'pc')(partial(PhaseMapPart, 'pc', 'congruency', 'phase congruency map'))
-register(PHASES, 'T18')(partial(PhaseTPart, 'T18', 'weighted', '1-8'))
-
-#: the Co-figure kinds' labels (the measures read `<label>, shift 0` / `<label>, shift searched`); the kinds are `CofigSignals.COFIG_KINDS`; the band-pass image's label is made from its `t_band`
+#: the Co-figure kinds' labels; the kinds are `CofigSignals.COFIG_KINDS`; the band-pass image's label is made from its `t_band`
 #: (the kind keys `cofig-tw1-8` / `cofig-tw5-48` stay: they are in score-file paths and cache ids)
 COFIG_LABELS: Dict[str, str] = {'cofig-lp': 'local phase map (Co-figure)', 'cofig-pc': 'phase congruency map (Co-figure)',
                                 **{k: f'bp{c.t_band[0]}-{c.t_band[1]}-wimg map (Co-figure)' for k, c in COFIG_KINDS.items() if 't_weighted' in c.signals}}
+#: the ONE owner of a kind's measure stem: the measures of `phase:<kind>` read `<label>, shift 0` / `<label>, shift searched` (the T kind's rows `<label>, shift ...` too); the providers below are
+#: built from it, `PhaseFeature.identity` records it (a score file stores the measure names, so a renamed label must rescore), and the tables read it through `phase_measure`
+PHASE_LABELS: Dict[str, str] = {'lp': 'local phase map', 'pc': 'phase congruency map', 'T18': 'T weighted 1-8', **COFIG_LABELS}
+
+
+def phase_measure(kind: str, shift: str) -> str:
+    """The measure of `phase:<kind>` at `shift` ('shift 0' | 'shift searched'): what its provider names its row."""
+    return f'{PHASE_LABELS[kind]}, {shift}'
+
+
+register(PHASES, 'lp')(partial(PhaseMapPart, 'lp', 'localphase', PHASE_LABELS['lp']))
+register(PHASES, 'pc')(partial(PhaseMapPart, 'pc', 'congruency', PHASE_LABELS['pc']))
+register(PHASES, 'T18')(partial(PhaseTPart, 'T18', 'weighted', '1-8'))
 _kind: str
 for _kind in COFIG_KINDS:
-    register(PHASES, _kind)(partial(PhaseMapPart, _kind, _kind, COFIG_LABELS[_kind], builder='cofig'))
+    register(PHASES, _kind)(partial(PhaseMapPart, _kind, _kind, PHASE_LABELS[_kind], builder='cofig'))
