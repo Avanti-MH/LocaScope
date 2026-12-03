@@ -2,8 +2,9 @@
 helpers B, C and F read their long tables with. They draw per-query frames and the card's tables; the means and intervals come from `core.card`."""
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import matplotlib
 
@@ -16,9 +17,9 @@ from matplotlib.lines import Line2D      # noqa: E402
 from ExpAndVisualization.core.card.boot import Boot, Z95                                                         # noqa: E402
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec, population_arrays, population_side, select_rows     # noqa: E402
-from ExpAndVisualization.core.figures import (CLOUD_ALPHA, CLOUD_PX, CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
-                                              LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, direct_labels, feature_label, feature_of, figure, legends, mark,
-                                              source_colour, source_label, source_of, style_axes, wrapped_suptitle)
+from ExpAndVisualization.core.figures import (CLOUD_ALPHA, CLOUD_PX, CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, HUES, INK, INK_SOFT,   # noqa: E402
+                                              LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, direct_labels, domain_label, family_of, feature_label,
+                                              feature_of, figure, legends, mark, ramp, source_colour, source_label, source_of, style_axes, wrapped_suptitle)
 
 
 E30_K: int = 30          # the K of the e_K figures
@@ -379,6 +380,87 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     wrapped_suptitle(fig, f'ΔR@{GAIN_K} = R@{GAIN_K}_lattice(WinViT) − R@{GAIN_K}_lattice(slidewin) of the same feature, paired per query, mean with the 95 % slide-bootstrap interval; per query domain [{spec.recipe}]',
                      9)
     path: Path = out / f'gain_by_domain_{spec.recipe}.png'
+    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    plt.close(fig)
+    return path
+
+
+#: found_by_search: the search heads left to right (key -> tick label), the strata top to bottom
+FOUND_SEARCHES: Dict[str, str] = {'slidewin': 'slidewin (untrained)', 'winvit': 'WinViT (trained)'}
+FOUND_STRATA: Tuple[str, ...] = ('hard', 'easy')
+FOUND_DODGE: float = 0.08           # x distance between the domains at one search head (the heads are 1 apart), so their error bars do not cover one another
+FOUND_NOTE_CHARS: int = 55          # the width the note under a panel is wrapped to
+
+
+def found_by_search(rank: pd.DataFrame, arms: Sequence[Tuple[str, str, str]], domains: Sequence[str], out: Path) -> Path:
+    """The whole pipeline's found rate, stage-1 route, before and after training: a column a feature, a row a stratum, x = the search head (`FOUND_SEARCHES`), y = found
+    with its interval, a line a domain, one y range. `arms` is (label, feature, search) per arm; `rank` is A's rank table (`row` = `label|route|domain`, `col` = stratum),
+    read as it is, nothing is computed here. An (arm, domain) with no row is not drawn and is named under its panel."""
+    label_of: Dict[Tuple[str, str], str] = {}
+    label: str | None
+    feature: str
+    search: str
+    for label, feature, search in arms:
+        if search not in FOUND_SEARCHES:
+            raise ValueError(f'found_by_search: arm {label} has search {search!r}; the searches are {tuple(FOUND_SEARCHES)}')
+        if (feature, search) in label_of:
+            raise ValueError(f'found_by_search: arms {label_of[(feature, search)]} and {label} are both ({feature}, {search})')
+        label_of[(feature, search)] = label
+    features: List[str] = list(dict.fromkeys(f for _, f, _ in arms))
+    colours: Dict[str, str] = {d: ramp(HUES.of(family_of(d)))[0] for d in domains}          # the dark step of the domain's hue
+    fig: plt.Figure
+    axes: np.ndarray
+    fig, axes = plt.subplots(len(FOUND_STRATA), len(features), figsize=(3.6 * len(features), 3.2 * len(FOUND_STRATA)), squeeze=False, sharey=True)
+    fig.subplots_adjust(hspace=0.55)          # room for the tick labels and the note under the upper panels
+    i: int
+    stratum: str
+    for i, stratum in enumerate(FOUND_STRATA):
+        j: int
+        for j, feature in enumerate(features):
+            ax: plt.Axes = axes[i][j]
+            missing: List[str] = []
+            counts: List[int] = []
+            k: int
+            domain: str
+            for k, domain in enumerate(domains):
+                dodge: float = (k - (len(domains) - 1) / 2.0) * FOUND_DODGE
+                xs: List[float] = []
+                ys: List[float] = []
+                lo: List[float] = []
+                hi: List[float] = []
+                x: int
+                for x, search in enumerate(FOUND_SEARCHES):
+                    label = label_of.get((feature, search))
+                    hit: pd.DataFrame = rank.iloc[0:0] if label is None else rank[(rank['row'] == f'{label}|stage1|{domain}') & (rank['col'] == stratum)]
+                    if not len(hit):
+                        missing.append(f'{search}: {domain}')
+                        continue
+                    xs.append(x + dodge)
+                    ys.append(float(hit['found'].iloc[0]))
+                    lo.append(float(hit['found_lo'].iloc[0]))
+                    hi.append(float(hit['found_hi'].iloc[0]))
+                    counts.append(int(hit['n'].iloc[0]))
+                ax.plot(xs, ys, color=colours[domain], lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+                p: int
+                for p in range(len(xs)):
+                    mark(ax, xs[p], ys[p], 'o', colours[domain], None, (ys[p] - lo[p], hi[p] - ys[p]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+            # the photos of the panel's points: one number, or the range where the (arm, domain) rows do not have the same photos
+            n_text: str = '0' if not counts else str(min(counts)) if min(counts) == max(counts) else f'{min(counts)}-{max(counts)}'
+            ax.set_xlim(-0.5, len(FOUND_SEARCHES) - 0.5)
+            ax.set_ylim(0.0, 1.02)
+            ax.set_xticks(np.arange(len(FOUND_SEARCHES)))
+            ax.set_xticklabels(list(FOUND_SEARCHES.values()), fontsize=8)
+            ax.set_title(f'{feature}, {stratum} (n = {n_text} photos)', fontsize=8)
+            if j == 0:
+                ax.set_ylabel('found')
+            style_axes(ax)
+            if missing:
+                ax.text(0.0, -0.13, textwrap.fill('no rows: ' + ', '.join(missing), FOUND_NOTE_CHARS, break_long_words=False, break_on_hyphens=False), transform=ax.transAxes,
+                        ha='left', va='top', fontsize=6, color=INK_SOFT)
+    wrapped_suptitle(fig, 'Whole pipeline, stage 1 route: found rate on each query domain (colour), slidewin (untrained) against WinViT (trained) of each feature; 95 % interval over slides', 10)
+    handles: List[Line2D] = [Line2D([], [], marker='o', color=colours[d], ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=domain_label(d)) for d in domains]
+    fig.legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left')
+    path: Path = out / 'found_by_search.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')
     plt.close(fig)
     return path

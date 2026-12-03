@@ -15,7 +15,8 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
     python -m ExpAndVisualization.domaingap_analysis.A_problem_demo run --slide-index 3 \\
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
     python -m ExpAndVisualization.domaingap_analysis.A_problem_demo report [--cache-job ExpGapDemo]
-        the paired found / R@K tables of the arms of `tables/A_problem_demo.tsv`, read from the cache and ExpRealTest (no model)
+        the paired found / R@K tables of the arms of `tables/A_problem_demo.tsv`, read from the cache and ExpRealTest (no model), and found_by_search.png (the stage-1
+        route's found of each feature, slidewin against WinViT, a line a domain)
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """
@@ -56,6 +57,7 @@ from ExpAndVisualization.core.screening import DEFAULT_S1, FOUND_NCC, RUN_LIST, 
 from ExpAndVisualization.core.slides.homographies import answer_rows                                      # noqa: E402
 from ExpAndVisualization.core.slides.reading import open_slide                                            # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import OUT                                        # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.figures import found_by_search                         # noqa: E402
 
 NAME: str = 'A_problem_demo'
 OWN: str = 'ExpGapDemo'                                # the cache job of the runs (a smoke run is -J SmokeGapDemo: its own tree)
@@ -259,17 +261,20 @@ def run(argv: List[str]) -> int:
 
 @dataclass(frozen=True)
 class Arm:
-    """A row of `tables/A_problem_demo.tsv`: the label, the `--stage2` / `--stage3` the run used, and the starts of the cache entry names they make."""
+    """A row of `tables/A_problem_demo.tsv`: the label, the `--stage2` / `--stage3` the run used, the starts of the cache entry names they make, and the feature and the
+    search head (`slidewin` | `winvit`) the arm is, as the figure places it."""
     label: str
     stage2: str
     stage3: str
     s2: str
     s3: str
+    feature: str
+    search: str
 
 
 def read_arms(path: Path) -> List[Arm]:
     t: pd.DataFrame = pd.read_csv(path, sep='\t', dtype=str).fillna('')
-    return [Arm(str(r['label']), str(r['stage2']), str(r['stage3']), str(r['s2']), str(r['s3'])) for _, r in t.iterrows()]
+    return [Arm(str(r['label']), str(r['stage2']), str(r['stage3']), str(r['s2']), str(r['s3']), str(r['feature']), str(r['search'])) for _, r in t.iterrows()]
 
 
 def only_child(parent: Cache.Address, kind: str) -> str:
@@ -477,9 +482,12 @@ def report(argv: List[str]) -> int:
     out.mkdir(parents=True, exist_ok=True)
     pp.to_csv(out / 'per_photo.tsv', sep='\t', index=False)
     spec: TableSpec = TableSpec('rank', 'pipeline', group_weights=group_weights(es))
-    frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank_table(pp, spec)), ('paired: simulation - photo [pipeline]', paired_table(pp, spec))]
+    rank: pd.DataFrame = rank_table(pp, spec)
+    frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank), ('paired: simulation - photo [pipeline]', paired_table(pp, spec))]
     write_tables(frames, out)
     print((out / 'table.md').read_text(), flush=True)
+    figure_path: Path = found_by_search(rank, [(a.label, a.feature, a.search) for a in arms], ('photo',) + SIM_DOMAINS, out)
+    print(f'figure: {figure_path}', flush=True)
     print(f'selection bias: only photos with an H and a covering scan are here; the hard photos no method ever found are not.', flush=True)
     print(f'timing: {NAME} report {time.time() - t0:.0f} s', flush=True)
     return 0
