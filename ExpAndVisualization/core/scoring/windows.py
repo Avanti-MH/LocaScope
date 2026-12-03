@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, replace
-from typing import Any, Callable, ClassVar, Dict, List, Optional, Protocol, Set, Tuple, Type
+from time import perf_counter
+from typing import Any, Callable, ClassVar, Dict, Iterator, List, Optional, Protocol, Set, Tuple, Type
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,7 @@ from ExpAndVisualization.core.evalsets.queries import fov_queries
 from ExpAndVisualization.core.slides.reading import open_slide
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, Leaves, Row, Wanted
+from ExpAndVisualization.core.scoring.timing import STAGE_ENCODE, STAGE_QUERY, STAGE_READ, STAGE_SCATTER, STAGE_SCORE, StageClock
 
 ENCODE_BATCH: int = 512            # tiles an encoder step (not identity)
 EMBED_CHUNK: int = 2048            # windows a WinEmbed / WinViT step
@@ -221,6 +223,7 @@ class FovCell:
     unique: np.ndarray
     feats: Dict[str, torch.Tensor]                                  # encoder -> the features of `unique`
     tile_ok: np.ndarray
+    clock: StageClock                                               # the cell's clock (`fill`'s), for the blocks of `score`
 
 
 @register(SCORERS, 'fov')
@@ -257,7 +260,7 @@ class FovScorer(CellScorer):
         return {'move_px': int(getattr(sc.cfg, 'move_px', 0)) if hasattr(sc, 'cfg') else 0,
                 'lattice': {'step': int(sc.cfg.tile_size), 'offset': bool(sc.cfg.overlap)}}      # the candidate windows: the retriever's tile grid and its half-tile offset grid
 
-    def open(self, es: EvalSet, cell: str, wanted: Wanted) -> FovCell:
+    def open(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock) -> FovCell:
         if wanted.twins:
             raise NotImplementedError('the whole-photo scorer has no twin scores')
         features: List[str] = wanted.features()
@@ -290,8 +293,9 @@ class FovScorer(CellScorer):
         missing: Dict[str, int] = {s: 0 for s in sources}
         i: int
         for i in range(n_q):
-            ctx: QueryContext = QueryContext(qs.iloc[i], reader, load_geometry(qs.iloc[i], reader))
-            imgs: Dict[str, Optional[np.ndarray]] = fov_queries(ctx, image_sources)
+            with clock.time(STAGE_QUERY):                       # the query photo of each source
+                ctx: QueryContext = QueryContext(qs.iloc[i], reader, load_geometry(qs.iloc[i], reader))
+                imgs: Dict[str, Optional[np.ndarray]] = fov_queries(ctx, image_sources)
             s: str
             for s in sources:
                 if s == ID_SOURCE:
@@ -305,12 +309,15 @@ class FovScorer(CellScorer):
                 for turn in ((0, 1, 2, 3) if s in turn_sources else (0,)):
                     tiles: np.ndarray
                     shape: Tuple[int, int]
-                    tiles, shape = cut_tiles(np.ascontiguousarray(np.rot90(img, turn)), tile)
+                    with clock.time(STAGE_QUERY):               # the photo turned and cut into tiles
+                        tiles, shape = cut_tiles(np.ascontiguousarray(np.rot90(img, turn)), tile)
+                    clock.add(STAGE_QUERY, '', 0.0, len(tiles))
                     shape_of[(i, s, turn)] = shape
                     e: str
                     enc: Any
                     for e, enc in encoders.items():
-                        d: torch.Tensor = enc.features(torch.from_numpy(tiles)).half()
+                        with clock.time(STAGE_ENCODE, n=len(tiles)):    # the query tiles encoded
+                            d: torch.Tensor = enc.features(torch.from_numpy(tiles)).half()
                         qgrid[e][(i, s, turn)] = d.reshape(shape[0], shape[1], -1)
         print(f'cell {cell}: {len(shape_of)} query grids of {n_q} queries x {len(sources)} sources; missing {missing}', flush=True)
         # 2. the windows: per shape, the pool's, every place's own positive (centred), every place's soft positives; the tiles they are made of
@@ -330,15 +337,24 @@ class FovScorer(CellScorer):
         start: int
         rgb: np.ndarray
         ok: np.ndarray
-        for start, rgb, ok in read_tiles(reader, key_positions(unique), level, ds, tile, chunk=READ_CHUNK):
+        reads: Iterator[Tuple[int, np.ndarray, np.ndarray]] = iter(read_tiles(reader, key_positions(unique), level, ds, tile, chunk=READ_CHUNK))
+        while True:
+            t_read: float = perf_counter()                      # read and encode are interleaved: the generator's step is the read, the encoders' step the encode
+            chunk: Optional[Tuple[int, np.ndarray, np.ndarray]] = next(reads, None)
+            if chunk is None:
+                clock.add(STAGE_READ, '', perf_counter() - t_read)
+                break
+            start, rgb, ok = chunk
+            clock.add(STAGE_READ, '', perf_counter() - t_read, len(ok))
             tile_ok[start:start + len(ok)] = ok
             for e, enc in encoders.items():
-                d = enc.features(torch.from_numpy(rgb)).half()
-                if e not in feats:
-                    feats[e] = torch.zeros(len(unique), d.shape[1], dtype=torch.float16, device=d.device)
-                feats[e][start:start + len(d)] = d
+                with clock.time(STAGE_ENCODE, n=len(rgb)):
+                    d = enc.features(torch.from_numpy(rgb)).half()
+                    if e not in feats:
+                        feats[e] = torch.zeros(len(unique), d.shape[1], dtype=torch.float16, device=d.device)
+                    feats[e][start:start + len(d)] = d
         print(f'cell {cell}: {len(unique)} tiles read and encoded by {len(encoders)} encoders in {time.time() - t0:.0f} s', flush=True)
-        return FovCell(es, cell, qs, pool, n_q, n_pool, n_r, n_d, tile, centre, raw_shape, pool_tops, enc_of, qgrid, shape_of, shapes, keys_by_shape, unique, feats, tile_ok)
+        return FovCell(es, cell, qs, pool, n_q, n_pool, n_r, n_d, tile, centre, raw_shape, pool_tops, enc_of, qgrid, shape_of, shapes, keys_by_shape, unique, feats, tile_ok, clock)
 
     def frame(self, ctx: FovCell) -> Dict[str, np.ndarray]:
         # the negatives that do not overlap the query: window boxes (y0, x0, y1, x1), the query's grown by (exclude - 1) tiles
@@ -380,24 +396,27 @@ class FovScorer(CellScorer):
             idx: np.ndarray = np.searchsorted(ctx.unique, ctx.keys_by_shape[sh])
             win_ok: np.ndarray = ctx.tile_ok[idx].all(axis=(1, 2))                               # numpy bool [n windows]
             grids: torch.Tensor = ctx.feats[e][torch.from_numpy(idx).to(ctx.feats[e].device)]
-            prepared: Any = sc_f.prepare(grids)
+            with ctx.clock.time(STAGE_SCORE, feature):          # the windows' query-free part (embedded / normalised) once for the shape
+                prepared: Any = sc_f.prepare(grids)
             qi: int
             s: str
             turn: int
             for qi, s, turn in items:
                 q_grid: torch.Tensor = grids[n_pool + qi] if s == ID_SOURCE else ctx.qgrid[e][(qi, s, turn)]
-                sc: np.ndarray = sc_f.score(q_grid, prepared).float().cpu().numpy()
-                sc[~win_ok] = np.nan
-                if turn == 0:
-                    a: Dict[str, np.ndarray] = leaves[(s, 'scores')]
-                    a['s_pos'][0, qi] = sc[n_pool + qi]
-                    a['s_soft'][0, qi] = sc[n_pool + n_q:].reshape(n_q, n_r, n_d)[qi]
-                    a['s_pool'][0, qi] = sc[:n_pool]
-                    a['s_other_pos'][0, qi] = sc[n_pool:n_pool + n_q]
-                    a['s_other_soft'][0, qi] = sc[n_pool + n_q:].reshape(n_q, n_r * n_d)
-                else:
-                    b: Dict[str, np.ndarray] = leaves[(s, 'turns')]
-                    b['s_pos_wrong'][0, qi, turn - 1] = sc[n_pool + qi]
-                    b['s_pool_wrong'][0, qi, turn - 1] = sc[:n_pool]
+                with ctx.clock.time(STAGE_SCORE, feature, 1):   # one query against every window, up to the scores on the host (the `.cpu()` synchronises the GPU)
+                    sc: np.ndarray = sc_f.score(q_grid, prepared).float().cpu().numpy()
+                with ctx.clock.time(STAGE_SCATTER, feature):
+                    sc[~win_ok] = np.nan
+                    if turn == 0:
+                        a: Dict[str, np.ndarray] = leaves[(s, 'scores')]
+                        a['s_pos'][0, qi] = sc[n_pool + qi]
+                        a['s_soft'][0, qi] = sc[n_pool + n_q:].reshape(n_q, n_r, n_d)[qi]
+                        a['s_pool'][0, qi] = sc[:n_pool]
+                        a['s_other_pos'][0, qi] = sc[n_pool:n_pool + n_q]
+                        a['s_other_soft'][0, qi] = sc[n_pool + n_q:].reshape(n_q, n_r * n_d)
+                    else:
+                        b: Dict[str, np.ndarray] = leaves[(s, 'turns')]
+                        b['s_pos_wrong'][0, qi, turn - 1] = sc[n_pool + qi]
+                        b['s_pool_wrong'][0, qi, turn - 1] = sc[:n_pool]
             del prepared, grids
         return [MEASURE], leaves
