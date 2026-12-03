@@ -177,7 +177,7 @@ def example_places(pq: pd.DataFrame, recipe: str, features: Tuple[str, ...]) -> 
     feature of `features` on every source `gain_by_domain` draws that has rows (GAIN_SOURCES in the per-query frame `pq`, and EXAMPLE_PHOTO), so the places shown are ones the figure
     uses; the candidates are sorted by qid (as strings) before the draw. A stratum without a candidate is said and left out."""
     sub: pd.DataFrame = pq[(pq['recipe'] == recipe) & (pq['measure'] == MEASURE) & pq['feature'].isin(features)]
-    drawn: List[str] = [s for s in GAIN_SOURCES + (EXAMPLE_PHOTO,) if (sub['source'] == s).any()]
+    drawn: List[str] = [s for s in dict.fromkeys(GAIN_SOURCES + (EXAMPLE_PHOTO,)) if (sub['source'] == s).any()]     # once each: GAIN_SOURCES holds photo:raw too
     wanted: List[str] = [row_id(f, MEASURE, s) for f in features for s in drawn]
     places: List[Place] = []
     st: str
