@@ -398,14 +398,25 @@ def gap_frame(pq: pd.DataFrame, pt: pd.DataFrame, queries: pd.DataFrame, feature
     return g.join(queries.drop_duplicates('qid').set_index('qid')[['slide', 'group']], how='left')
 
 
+def finite_x(frame: pd.DataFrame) -> np.ndarray:
+    """Per query of a gap frame: x (`effect`) is finite."""
+    return np.isfinite(frame['effect'].to_numpy(dtype=np.float64))
+
+
+def finite_y(frame: pd.DataFrame) -> np.ndarray:
+    """Per query of a gap frame: y and z can be read (all the terms of the photo `p` and of wsi:raw `i` are finite)."""
+    return finite_terms(frame, 'p') & finite_terms(frame, 'i')
+
+
 def gap_row(feature: str, st: str, g: pd.DataFrame, spec: TableSpec, roles: Roles, sim_src: Sequence[str]) -> Tuple[Dict[str, Any], pd.DataFrame]:
-    """The table row of a feature in a stratum and the frame of the queries it is computed on (those that have both x and y; a query missing either is in neither). x: `effect` and its
+    """The table row of a feature in a stratum and the frame of the queries it is computed on (those that have every axis the row has: with both x and y, a query missing either is
+    in neither; with one of them, the queries that have it). x: `effect` and its
     interval, the pseudo-photos' band and centre, `d0` = effect - centre, the geometry controls' effect; y: `consumed`, `z_loss`, `spread` with intervals, the simulation's `consumed`,
     the WSI back-and-forth's (`geo_y`, `roles.wsi[-1]`) and its paired difference to the photo's (`d_geo`); `z_photo` / `z_wsi` = population z of the photo and of wsi:raw with
     intervals."""
     sub: pd.DataFrame = g[g['group'] == st]
-    ok_x: np.ndarray = np.isfinite(sub['effect'].to_numpy(dtype=np.float64))
-    ok_y: np.ndarray = finite_terms(sub, 'p') & finite_terms(sub, 'i')
+    ok_x: np.ndarray = finite_x(sub)
+    ok_y: np.ndarray = finite_y(sub)
     has_x: bool = bool(ok_x.any())
     has_y: bool = bool(ok_y.any())
     valid: np.ndarray = ok_x & ok_y if has_x and has_y else ok_x if has_x else ok_y
@@ -467,27 +478,35 @@ def gap_row(feature: str, st: str, g: pd.DataFrame, spec: TableSpec, roles: Role
 
 
 def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
-    """The paired differences feature a minus feature `ref` (b) on the queries both have complete (the same resamples of slides): `dx` = effect, `dy` = consumed, `dz` = z_loss,
-    `dzp` = z of the photo, `dzw` = z of wsi:raw."""
+    """The paired differences feature a minus feature `ref` (b), `a` and `b` being the frames of their rows (`gap_row`), on the queries both rows are computed on (the same resamples
+    of slides): `dx` = effect where both rows have x; `dy` = consumed, `dz` = z_loss, `dzp` = z of the photo, `dzw` = z of wsi:raw where both rows have y; `n@ref` = the number of
+    those queries. A difference an axis of which one row lacks is not in the result; with no axis in common the result is empty."""
+    has_x: bool = bool(finite_x(a).any() and finite_x(b).any())
+    has_y: bool = bool(finite_y(a).any() and finite_y(b).any())
+    if not (has_x or has_y):
+        return {}
     idx: pd.Index = a.index.intersection(b.index)
     fa: pd.DataFrame = a.loc[idx]
     fb: pd.DataFrame = b.loc[idx]
     boot: Boot = Boot(fa['slide'].to_numpy())
     w: np.ndarray = np.ones(len(idx))
-    ok: np.ndarray = np.ones(len(idx), dtype=bool)
-    d: np.ndarray = (fa['effect'] - fb['effect']).to_numpy(dtype=np.float64)
-    out: Dict[str, float] = {f'n@{ref}': float(len(idx)), pair_col('dx', ref): wmean(d, w)}
-    out[pair_col('dx', ref, '_lo')], out[pair_col('dx', ref, '_hi')] = boot.interval(d, w)
-    a_pts: Dict[str, float]
-    a_bts: Dict[str, np.ndarray]
-    b_pts: Dict[str, float]
-    b_bts: Dict[str, np.ndarray]
-    a_pts, a_bts = population_gap(terms_of(fa, 'p'), terms_of(fa, 'i'), w, boot, ok)
-    b_pts, b_bts = population_gap(terms_of(fb, 'p'), terms_of(fb, 'i'), w, boot, ok)
-    stat: str
-    key: str
-    for stat, key in (('dy', 'consumed'), ('dz', 'z_loss'), ('dzp', 'z'), ('dzw', 'z_ident')):
-        out.update(resample_columns(pair_col(stat, ref), a_pts[key] - b_pts[key], a_bts[key] - b_bts[key]))
+    out: Dict[str, float] = {f'n@{ref}': float(len(idx))}
+    if has_x:
+        d: np.ndarray = (fa['effect'] - fb['effect']).to_numpy(dtype=np.float64)
+        out[pair_col('dx', ref)] = wmean(d, w)
+        out[pair_col('dx', ref, '_lo')], out[pair_col('dx', ref, '_hi')] = boot.interval(d, w)
+    if has_y:
+        ok: np.ndarray = np.ones(len(idx), dtype=bool)
+        a_pts: Dict[str, float]
+        a_bts: Dict[str, np.ndarray]
+        b_pts: Dict[str, float]
+        b_bts: Dict[str, np.ndarray]
+        a_pts, a_bts = population_gap(terms_of(fa, 'p'), terms_of(fa, 'i'), w, boot, ok)
+        b_pts, b_bts = population_gap(terms_of(fb, 'p'), terms_of(fb, 'i'), w, boot, ok)
+        stat: str
+        key: str
+        for stat, key in (('dy', 'consumed'), ('dz', 'z_loss'), ('dzp', 'z'), ('dzw', 'z_ident')):
+            out.update(resample_columns(pair_col(stat, ref), a_pts[key] - b_pts[key], a_bts[key] - b_bts[key]))
     return out
 
 
@@ -495,8 +514,9 @@ def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
                           'null_hi = the band of the pseudo-photos, null_mean = its centre, d0 = effect - null_mean. y = consumed = L / H of `y_source` under the table\'s recipe '
                           '(L = mean(s_self - s_pos), H = mean(s_self - mu)); z_loss = 1 - z(y_source) / z(wsi:raw) of the same queries (it does not rise when the vectors move away '
                           'from the negatives together); spread = H / sd. sim_y = consumed of `sim_source` (x of the simulation is null_mean); geo_y = consumed of `geo_source` '
-                          '(the WSI back-and-forth: no gap), d_geo = consumed(photo) - geo_y paired. dx / dy / dz @ <feature> = this feature minus that one on the queries both have '
-                          '(effect, consumed, z_loss; one set of resamples of slides). n_x / n_y = queries with x / y, n = queries with both (the row\'s). cfx_<control> = effect of a '
+                          '(the WSI back-and-forth: no gap), d_geo = consumed(photo) - geo_y paired. dx / dy / dz @ <feature> = this feature minus that one on the queries both rows are '
+                          'computed on (effect, consumed, z_loss; one set of resamples of slides; n@<feature> = their number); dx needs x in both rows, dy / dz need y in both, '
+                          'else empty. n_x / n_y = queries with x / y, n = the row\'s queries (those with both, where it has both axes). cfx_<control> = effect of a '
                           'geometry control (x ticks). z_photo / z_wsi = population z = mean(s_pos - mu) / mean(sd) of y_source / of wsi:raw on the row\'s queries '
                           '(z_loss = 1 - z_photo / z_wsi); dzp / dzw @ <feature> = the paired differences of z_photo / z_wsi. Compare features by z (a common shift of a query\'s scores '
                           'changes neither its rank nor z); consumed and spread carry the query domain\'s common shift and are not comparable across features (see the note of the parts '
@@ -504,7 +524,7 @@ def gap_pair(a: pd.DataFrame, b: pd.DataFrame, ref: str) -> Dict[str, float]:
 def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     """The gap plane, one row a feature and stratum (hard, easy): x (`effect` of the twin group of `spec.y_source`'s geometry, its interval, the null band, `d0`), y (`consumed`,
     `z_loss`, `spread` of `spec.y_source` under `spec.recipe`), the simulation's y, the WSI back-and-forth's y and the geometry controls' x, and the paired differences to each of
-    `spec.against` (`dx`, `dy`, `dz`). Read from the score files of `spec.features` + `spec.echo` in `GAP_EVALSET`, not from the frame the report hands over (an experiment need not have
+    `spec.against` (`dx`, `dy`, `dz`; each where both rows have its axis, `gap_pair`). Read from the score files of `spec.features` + `spec.echo` in `GAP_EVALSET`, not from the frame the report hands over (an experiment need not have
     twins of its own); both files of a feature must be of the same set and hold the same queries (`read_gap_files`). A feature missing a file is a row with `missing` x / y / xy."""
     from ExpAndVisualization.core.evalsets.sets import EvalSet                      # noqa: PLC0415  (datasets needs locascope; the card and its tests do not)
     group: Tuple[str, ...] = next(g for g, photo in PHOTO.items() if photo == spec.y_source)
@@ -533,15 +553,12 @@ def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
         for f in feats:
             r, v = gap_row(f, st, gaps[f], spec, roles, sim_src)
             rows.append(r)
-            if r['missing'] == GAP_NONE:
-                frames[(f, st)] = v
+            frames[(f, st)] = v
     ref: str
     for r in rows:
         for ref in spec.against:
-            a: Optional[pd.DataFrame] = frames.get((r['row'], r['col']))
-            b: Optional[pd.DataFrame] = frames.get((ref, r['col']))
-            if a is not None and b is not None and r['row'] != ref:
-                r.update(gap_pair(a, b, ref))
+            if r['row'] != ref:
+                r.update(gap_pair(frames[(r['row'], r['col'])], frames[(ref, r['col'])], ref))
     for f in feats:
         in_table: str = ', '.join(f'{r["col"]}={r["missing"]} (n_x {int(r["n_x"])}, n_y {int(r["n_y"])})' for r in rows if r['row'] == f)
         print(f'gap_plane [{spec.recipe}, {spec.y_source}] {f}: score files missing for axis {absent[f] or GAP_NONE}; rows {in_table}', flush=True)
