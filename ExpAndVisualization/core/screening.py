@@ -260,8 +260,11 @@ def screen_rates(f: Found, pop: Population, k: Optional[int]) -> Dict[str, float
         if g[0] == 'easy' and key in pop.listed and ok(key):
             easy_found[g[1]] += 1
     miss: Dict[str, float] = {f'easy_miss_d{d}': (pop.n_draw[d] - easy_found[d]) / pop.n_draw[d] for d in DRAWS}
+    hard_lo: float
+    hard_hi: float
+    hard_lo, hard_hi = wilson(hard, pop.n_hard)
     return {'rate1819': (hard + pop.n_easy * easy / pop.listed_easy) / n, 'lo95': (hard + pop.n_easy * lo) / n, 'hi95': (hard + pop.n_easy * hi) / n,
-            'rate2009': float('nan'), 'hard': hard, **miss}
+            'rate2009': float('nan'), 'hard': hard, 'hard_rate': hard / pop.n_hard, 'hard_lo': hard_lo, 'hard_hi': hard_hi, **miss}
 
 
 def full_rates(f: Found, pop: Population, k: Optional[int]) -> Dict[str, float]:
@@ -270,8 +273,12 @@ def full_rates(f: Found, pop: Population, k: Optional[int]) -> Dict[str, float]:
     in_master: int = sum(ok(key) for key in pop.group)
     every: int = sum(ok(key) for key in pop.every)
     r: float = in_master / (pop.n_hard + pop.n_easy)
+    hard: int = sum(ok(key) for key, g in pop.group.items() if g[0] == 'hard')
+    hard_lo: float
+    hard_hi: float
+    hard_lo, hard_hi = wilson(hard, pop.n_hard)
     return {'rate1819': r, 'lo95': r, 'hi95': r, 'rate2009': every / len(pop.every),
-            'hard': sum(ok(key) for key, g in pop.group.items() if g[0] == 'hard'), 'others_found': every - in_master,
+            'hard': hard, 'hard_rate': hard / pop.n_hard, 'hard_lo': hard_lo, 'hard_hi': hard_hi, 'others_found': every - in_master,
             **{f'easy_miss_d{d}': float('nan') for d in DRAWS}}                  # no draws: every easy photo was run
 
 
@@ -382,20 +389,33 @@ def ablation_lines(long: pd.DataFrame, pop: Population) -> List[str]:
 LAYOUTS: Dict[str, Callable[[pd.DataFrame, Population], List[str]]] = {'long': long_lines, 'ablation': ablation_lines}
 
 
-def line_numbers(line: Line, pop: Population) -> Dict[str, object]:
-    """Every number of one table line, as long.tsv holds it."""
+def line_found(line: Line) -> Tuple[str, Found]:
+    """The stage 2 entry name of one table line and what its stage 3 entry found (stops where the line has no stage 3 entry)."""
     entries: Dict[str, List[Tuple[str, Path]]] = entry_names(line.cache, line.s1)
     s2: str = one(line.s2, sorted(entries), f'stage 2 ({line.cache})')
     f: Found = found_of(entries[s2], line.s3)
     if f.slides == 0:
         raise SystemExit(f'{line}: no stage 3 entry starting with {line.s3!r} under {s2}')
+    return s2, f
+
+
+def hard_keys(pop: Population) -> List[Key]:
+    """The master list's hard photos, sorted: the 531 every screening line runs."""
+    return sorted(key for key, g in pop.group.items() if g[0] == 'hard')
+
+
+def line_numbers(line: Line, pop: Population) -> Dict[str, object]:
+    """Every number of one table line, as long.tsv holds it."""
+    s2: str
+    f: Found
+    s2, f = line_found(line)
     sample: str = line.sample
     rates: Dict[str, float] = SAMPLES[sample](f, pop, None)
     r_at: Dict[str, float] = {}
     k: int
     for k in KS:
         rk: Dict[str, float] = SAMPLES[sample](f, pop, k)
-        r_at.update({f'R@{k}': rk['rate1819'], f'R@{k}_lo95': rk['lo95'], f'R@{k}_hi95': rk['hi95']})
+        r_at.update({f'R@{k}': rk['rate1819'], f'R@{k}_lo95': rk['lo95'], f'R@{k}_hi95': rk['hi95'], f'hard_R@{k}': rk['hard_rate']})
     ran: int
     needed: int
     ran, needed = coverage(f, pop, sample)

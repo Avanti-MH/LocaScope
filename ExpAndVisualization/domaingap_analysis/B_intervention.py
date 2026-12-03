@@ -16,7 +16,8 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention report [--cache-job ExpGapDemo]
         the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
-        and ExpRealTest (no model); and the found rate of each arm on the real photos over the whole screening list (screening.py's estimator, report only); tables only, no figure
+        and ExpRealTest (no model); and the screening-list table of each arm on the real photos, compared on the hard photos (screening.py's counts, report only), plus the
+        paired hard table (winvit_xP2 against every arm; WinViT - slidewin of each feature); tables only, no figure
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
         B1: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
         (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). This figure form was chosen on
@@ -31,7 +32,7 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -81,13 +82,21 @@ NEAR_PX: float = 256.0                                 # "found and the answer i
 TRUTH_RANK: str = 'truth_rank_main_in_all'             # stage 2's truth table: the rank of the answer window among every window the first phase scored
 SEARCHES: Tuple[str, ...] = ('slidewin', 'winvit')     # the search heads of an arm (`Arm.search`)
 REAL_LIST: str = 'found on the screening list [real photos]'
-REAL_LIST_NOTE: str = ('Report only. The real photos of the WHOLE screening list, not B2\'s photos with an H: core/screening.py\'s estimator (story02\'s found(1819)). '
-                       'rate1819 = the found share of the 1819 photos in / edge (hard 531 counted, easy 1288 estimated from the 198 listed: sample screen; '
-                       '[lo95, hi95] is that sampling\'s Wilson interval); hard = hard photos found of 531; R@K = found with the answer\'s stage 2 rank <= K. '
-                       'rate2009 only on a full line (a RealTest entry that ran every photo: counted, no interval). ran / needed = photos the entry ran / '
-                       'the photos its sample needs; a line that ran fewer has no rates (a photo not run would count as not found).')
+REAL_LIST_NOTE: str = ('Report only. The arms are compared on the hard photos of the screening list: hard = found of the 531 (counted: every line runs them all), '
+                       'hard_rate with its 95 % Wilson interval [hard_lo, hard_hi], hard_R@K = found with the answer\'s stage 2 rank <= K, of 531. '
+                       'rate1819 is kept for reference only: its easy part is estimated from 198 listed easy photos and almost every arm misses none of them, '
+                       'so it is (hard + 1288)/1819 and crowds near 1. rate2009 only on a full line (a RealTest entry that ran every photo: counted, no interval). '
+                       'The training seed is not in the interval (WinViT xP2 retrained three times: an sd of about 2.5 hard photos, core/screening.py\'s docstring). '
+                       'ran / needed = photos the entry ran / the photos its sample needs; a line that ran fewer has no rates (a photo not run would count as not found).')
 register(TABLE_NOTES, REAL_LIST.partition(' [')[0])(REAL_LIST_NOTE)
-RATE_COLUMNS: Tuple[str, ...] = ('rate1819', 'lo95', 'hi95', 'hard', 'rate2009', 'easy_miss_d1', 'easy_miss_d2', 'easy_miss_d3', 'R@1', 'R@30', 'R@100')
+HARD_PAIRED: str = 'paired on the hard photos [real photos]'
+HARD_PAIRED_NOTE: str = ('Report only. Paired per photo on the 531 hard photos (every screening line runs them all); d = the difference of the found shares (A - B) with its 95 % '
+                         'interval over slides; p = exact McNemar; the training-seed sd (about 2.5 photos) is not in it.')
+register(TABLE_NOTES, HARD_PAIRED.partition(' [')[0])(HARD_PAIRED_NOTE)
+HARD_REF: str = 'winvit_xP2'                           # the main arm: the first pairs of HARD_PAIRED are it against every other arm
+HARD_PAIRED_COLUMNS: Tuple[str, ...] = ('row', 'col', 'n', 'slides', 'both', 'only_A', 'only_B', 'neither', 'p', 'd', 'd_lo', 'd_hi')
+RATE_COLUMNS: Tuple[str, ...] = ('hard', 'hard_rate', 'hard_lo', 'hard_hi', 'hard_R@1', 'hard_R@30', 'hard_R@100', 'rate2009', 'rate1819', 'lo95', 'hi95',
+                                 'easy_miss_d1', 'easy_miss_d2', 'easy_miss_d3')
 REAL_COLUMNS: Tuple[str, ...] = ('row', 'col', 'feature', 'search', 'cache', 'sample', 'ran', 'needed') + RATE_COLUMNS
 
 
@@ -455,6 +464,68 @@ def real_list_table(arms: List[Arm]) -> Tuple[pd.DataFrame, List[str]]:
     return pd.DataFrame(rows, columns=list(REAL_COLUMNS)), lacks
 
 
+def hard_pairs(arms: List[Arm], have: Set[str]) -> List[Tuple[str, str]]:
+    """The (A, B) arm labels HARD_PAIRED pairs, in order, each once: (a) HARD_REF against every other arm, in the order of `arms`; (b) per feature, its winvit arm against its
+    slidewin arm (both must exist). A pair with an arm not in `have` is left out."""
+    label_of: Dict[Tuple[str, str], str] = arm_labels(arms)
+    wanted: List[Tuple[str, str]] = [(HARD_REF, a.label) for a in arms]
+    feature: str
+    for feature in dict.fromkeys(a.feature for a in arms):
+        if (feature, 'winvit') in label_of and (feature, 'slidewin') in label_of:
+            wanted.append((label_of[(feature, 'winvit')], label_of[(feature, 'slidewin')]))
+    out: List[Tuple[str, str]] = []
+    pair: Tuple[str, str]
+    for pair in wanted:
+        if pair[0] == pair[1] or pair in out or (pair[1], pair[0]) in out or pair[0] not in have or pair[1] not in have:
+            continue
+        out.append(pair)
+    return out
+
+
+def hard_paired_table(arms: List[Arm]) -> Tuple[pd.DataFrame, List[str]]:
+    """The arms paired per photo on the hard photos (the 531 every screening line runs), from the REAL_JOB `screen` lines (`hard_pairs`): both found / only A / only B /
+    neither, McNemar's p, and the difference of the found shares (A - B) with its interval over slides. An arm REAL_JOB lacks, or whose line did not run all the hard photos,
+    has no pairs: it is a lack."""
+    pop: screening.Population = screening.population()
+    hard: List[screening.Key] = screening.hard_keys(pop)
+    found: Dict[str, Set[screening.Key]] = {}
+    lacks: List[str] = []
+    arm: Arm
+    for arm in arms:
+        if not screening.holds(REAL_JOB, DEFAULT_S1, arm.s2, arm.s3):
+            lacks.append(f'{HARD_PAIRED}: {arm.label}: {REAL_JOB} has no stage 2 {arm.s2!r} with stage 3 {arm.s3!r}')
+            continue
+        hits: List[str] = [name for name in entry_names(REAL_JOB, DEFAULT_S1) if name.startswith(arm.s2)]
+        if len(hits) > 1:
+            lacks.append(f'{HARD_PAIRED}: {arm.label}: {REAL_JOB} stage 2 prefix {arm.s2!r} matches {len(hits)} entries: {sorted(hits)}')
+            continue
+        line: screening.Line = screening.Line(arm.label, f'{REAL_JOB} (screen)', 'real photos', arm.s2, arm.s3, REAL_JOB, DEFAULT_S1, '', 'screen')
+        f: screening.Found
+        _, f = screening.line_found(line)
+        short: List[screening.Key] = [key for key in hard if key not in f.ran]
+        if short:
+            lacks.append(f'{HARD_PAIRED}: {arm.label}: {REAL_JOB} ran {len(hard) - len(short)} of the {len(hard)} hard photos')
+            continue
+        found[arm.label] = {key for key in hard if key in f.rank}
+    boot: Boot = Boot(np.array([key[0] for key in hard]))
+    ones: np.ndarray = np.ones(len(hard), dtype=np.float64)
+    rows: List[Dict[str, Any]] = []
+    a: str
+    b: str
+    for a, b in hard_pairs(arms, set(found)):
+        sa: np.ndarray = np.array([key in found[a] for key in hard])
+        sb: np.ndarray = np.array([key in found[b] for key in hard])
+        only_a: int = int((sa & ~sb).sum())
+        only_b: int = int((sb & ~sa).sum())
+        d: np.ndarray = sa.astype(np.float64) - sb.astype(np.float64)
+        d_lo: float
+        d_hi: float
+        d_lo, d_hi = boot.interval(d, ones)
+        rows.append({'row': f'{a} - {b}', 'col': 'hard', 'n': len(hard), 'slides': len(boot.names), 'both': int((sa & sb).sum()), 'only_A': only_a, 'only_B': only_b,
+                     'neither': int((~sa & ~sb).sum()), 'p': mcnemar(only_a, only_b), 'd': float(d.sum()) / len(hard), 'd_lo': d_lo, 'd_hi': d_hi})
+    return pd.DataFrame(rows, columns=list(HARD_PAIRED_COLUMNS)), lacks
+
+
 def per_photo(own: str, es: EvalSet, arms: List[Arm]) -> pd.DataFrame:
     """One row per (arm, route, domain, photo): the simulated domains from the cache of `own` (joined to `photos.tsv`), `photo` from `ExpRealTest`; `row` =
     `arm|route|domain`, the columns of a card's per-query frame the tables read."""
@@ -610,6 +681,9 @@ def report(argv: List[str]) -> int:
     real_tab: pd.DataFrame
     real_lacks: List[str]
     real_tab, real_lacks = real_list_table(arms)          # before per_photo: needs no ExpGapDemo entry
+    hard_tab: pd.DataFrame
+    hard_lacks: List[str]
+    hard_tab, hard_lacks = hard_paired_table(arms)
     pp: pd.DataFrame = per_photo(args.cache_job, es, arms)
     out: Path = report_dir(NAME)
     out.mkdir(parents=True, exist_ok=True)
@@ -617,8 +691,9 @@ def report(argv: List[str]) -> int:
     spec: TableSpec = TableSpec('rank', 'pipeline', group_weights=group_weights(es))
     rank: pd.DataFrame = rank_table(pp, spec)
     frames: List[Tuple[str, pd.DataFrame]] = [('found and R@K [pipeline]', rank), ('paired: simulation - photo [pipeline]', paired_table(pp, spec)),
-                                              ('paired: WinViT - slidewin [pipeline]', paired_search_table(pp, spec, arms)), (REAL_LIST, real_tab)]
-    lacks: List[str] = missing_points(rank, arms, ('photo',) + SIM_DOMAINS) + real_lacks
+                                              ('paired: WinViT - slidewin [pipeline]', paired_search_table(pp, spec, arms)), (REAL_LIST, real_tab),
+                                              (HARD_PAIRED, hard_tab)]
+    lacks: List[str] = missing_points(rank, arms, ('photo',) + SIM_DOMAINS) + real_lacks + hard_lacks
     line: str
     for line in lacks:
         print(f'MISSING {NAME}: {line}', flush=True)
