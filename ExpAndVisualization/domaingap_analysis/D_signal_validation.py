@@ -8,7 +8,7 @@ the xP2 target's signals as one matcher) beside them, report only.
 (`common/outside.py`: `gap_tables`, `Z_PLANE_FIGURES`).
 `D_gap_split` (`gapsplit`, report only, not in `all`; never `score` it): for each signal of D2, what the appearance gap costs (`wsi:invH` - `photo:raw`) apart from what the
 geometry costs (`wsi:raw` - `wsi:invH`), under `turn-known`, from the existing score files.
-`D_confusion` (`confusion`, report only, not in `all`; never `score` it): per signal of D2 the scores of the true place against those of the confusers (`score_dist`) and drawn
+`D_confusion` (`confusion`, report only, not in `all`; never `score` it): per signal of D2 the scores of the true place against those of the confusers (`score_dist`) and example
 photos with their top confusers (`confusers`; `common/confusion_figures.py`), from the existing score files.
 `D_offset` (`offset`, report only, not in `all`; never `score` it unless the user asks for the P group's wsi:raw): D's main figure, per signal of D2 the z and R@100 of the true
 place against the offset of its centre, for the same domain (`wsi:raw`), the photo aligned by H and the photo as it is, with the searched-shift and the shift-0 measure
@@ -32,6 +32,7 @@ import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
+from PIL import Image                    # noqa: E402
 
 from ExpAndVisualization.core.card.tables import TableSpec, lookup, table                                    # noqa: E402
 from ExpAndVisualization.core.evalsets.queries import grid_source                                            # noqa: E402
@@ -220,38 +221,37 @@ def select_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
 
 @figure('swap_examples')
 def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The images of the six domains of (a) side by side at two places: what the swap does to a photo."""
+    """The images of the six domains of (a) at two places: what the swap does to a photo. One PNG per example of EXAMPLES in the evaluation set and domain of SIX,
+    `swap_<slide>_<index>_<domain>.png` in `out`: the image at its native pixels, nothing drawn on it. Returns the first path written."""
     from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry             # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.domains import domain_image                                     # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.sets import EvalSet                                             # noqa: PLC0415
     from ExpAndVisualization.core.paths import EVALSET_ROOT                                                # noqa: PLC0415
     from ExpAndVisualization.core.slides.reading import open_slide                                         # noqa: PLC0415
     es: EvalSet = EvalSet.load(EVALSET_ROOT / 'tile256')
-    fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(EXAMPLES), len(SIX), figsize=(3 * len(SIX), 2.6 * len(EXAMPLES)), squeeze=False)
-    r: int
-    for r, (slide, index) in enumerate(EXAMPLES):
+    written: List[Path] = []
+    slide: str
+    index: int
+    for slide, index in EXAMPLES:
         hit: pd.DataFrame = es.queries[es.queries['slide'].str.startswith(slide) & (es.queries['index'] == index)]
-        c: int
-        d: str
         if not len(hit):
-            for c in range(len(SIX)):
-                axes[r][c].axis('off')
+            print(f'swap_examples: {slide} index {index} is not a query of {es.root.name} ({es.set_id}) -- row left out', flush=True)      # no file of this example
             continue
         q: pd.Series = hit.iloc[0]
         reader: Any = open_slide(str(q['slide']), DATASET)
         ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader))
-        for c, d in enumerate(SIX):
-            img: Any = domain_image(ctx, d)
-            axes[r][c].axis('off')
-            if img is not None:
-                axes[r][c].imshow(img)
-                axes[r][c].set_title(d if r == 0 else '', fontsize=8)
-    path: Path = out / 'swap_examples.png'
-    fig.savefig(path, dpi=130, bbox_inches='tight')
-    plt.close(fig)
-    return path
+        d: str
+        for d in SIX:
+            img: Optional[np.ndarray] = domain_image(ctx, d)
+            if img is None:
+                print(f'swap_examples: {slide} index {index} has no image of domain {d} -- no file written', flush=True)
+                continue
+            path: Path = out / f'swap_{slide}_{index}_{d}.png'
+            Image.fromarray(img).save(path)
+            written.append(path)
+    if not written:
+        raise ValueError(f'swap_examples: no example is a query of {es.root.name} ({es.set_id}): ' + ', '.join(f'{slide} index {index}' for slide, index in EXAMPLES))
+    return written[0]
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -439,9 +439,11 @@ CLAIMS['confusion'] = (
     'CONTEXT. D2 gives R@100 of each signal; this shows why: the score of the true place against the scores of everything else, per signal, aligned by H (`photo:H`, '
     '`turn-known`: a ceiling) and as the photo is (`photo:raw`, `realistic`: the conclusion). The more the two distributions overlap above the rank-100 line, the more places are '
     'confused with the true one. x = z against the query\'s own negatives (the recipe\'s weighted mean and sd), y = share (each query mass 1; the true place weighted as '
-    'R@100_lattice weighs it, so the share of its mass at rank <= 100 is D2\'s R@100_lattice, printed in each panel; the drawn rank-100 line is the median of the queries\' own thresholds and only approximates it). The examples are drawn by a rule '
-    'written on 2026-12-03 before any example was seen: strata = group x (grey hit@100, lp hit@100) on photo:raw, realistic (centre-aligned rank), a seeded draw of 2 per stratum; '
-    'the top 3 distinct confusers of each signal. Why phase: whether a matcher follows the phase or the amplitude is D(a) (`D_a_phase_is_structure`, `swap_examples`). '
+    'R@100_lattice weighs it, so the share of its mass at rank <= 100 is D2\'s R@100_lattice, printed in each panel; the drawn rank-100 line is the median of the queries\' own thresholds and only approximates it). The examples: strata = group x '
+    '(grey hit@100, lp hit@100) on photo:raw, realistic (centre-aligned rank), a rule written on 2026-12-03 before any example was seen: a seeded draw of 2 per stratum. One '
+    'stratum is chosen otherwise (grey misses rank 100, lp is within it; listed first): per group the 4 queries of the largest grey rank (ties by qid). That rule was changed on '
+    '2026-12-03 AFTER the counts per stratum had been seen, so those examples are chosen to show the failure and are not a random sample. Of each example the top 3 distinct '
+    'confusers of each signal. Why phase: whether a matcher follows the phase or the amplitude is D(a) (`D_a_phase_is_structure`, `swap_examples`). '
     'Descriptive: no verdict. Report only, from the existing score files.')
 
 

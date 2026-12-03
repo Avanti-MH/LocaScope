@@ -1,4 +1,4 @@
-"""Where the true place and the confusers of a query lie: the score distributions of both in z (`score_dist`) and the drawn examples with their top confusers and the places
+"""Where the true place and the confusers of a query lie: the score distributions of both in z (`score_dist`) and the chosen examples with their top confusers and the places
 of those (`confusers`). The negatives, mu, sd, rank and tails are the card's (`neg_table`, `negative_parts`); the true place is weighted as `R@K_lattice` weighs it
 (`positive_points`). Where a negative lies is registered by its label (`PLACES`: one entry a label of `NEGATIVE_SETS`). Pure numpy and pandas (no torch, no image, no
 evaluation set: `CellPlaces` carries what is needed of it)."""
@@ -22,10 +22,14 @@ HIT_K: int = 100                                               # the outcome of 
 TOP: int = 3                                                   # confusers a (query, row) of the examples
 DRAWS: int = 2                                                 # queries drawn a stratum of the examples
 DRAW_SEED: int = 0
+#: the strata of the examples that are not drawn: outcome (hit of each row, in the rows' order) -> how many queries, those with the LARGEST rank of the first row (ties by qid).
+#: They are listed first. (False, True): the first row (grey) misses, the second (lp) hits; chosen to show the failure, set after the counts per stratum were seen.
+RANKED_STRATA: Dict[Tuple[bool, ...], int] = {(False, True): 4}
+SEEDED: str = 'seeded'                                         # `chosen` of a drawn query; a ranked one: `chosen_label`
 KINDS: Tuple[str, str] = ('positive', 'confuser')
 DIST_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'stratum', 'kind', 'bin_lo', 'bin_hi', 'share', 'n_queries', 't100_p25', 't100_p50', 't100_p75')
-CONFUSER_COLUMNS: Tuple[str, ...] = ('recipe', 'row', 'feature', 'source', 'cell', 'qid', 'group', 'outcome', 'stratum_n', 'draw', 'slot', 'label', 'index', 'turn', 'top',
-                                     'left', 'score', 'z', 'rank', 'weight')
+CONFUSER_COLUMNS: Tuple[str, ...] = ('recipe', 'row', 'feature', 'source', 'cell', 'qid', 'group', 'outcome', 'stratum_n', 'draw', 'chosen', 'slot', 'label', 'index',
+                                     'turn', 'top', 'left', 'score', 'z', 'rank', 'weight')
 
 
 @dataclass(frozen=True)
@@ -235,32 +239,46 @@ def outcome_label(features: Sequence[str], outcome: Sequence[bool]) -> str:
     return ' '.join(f'{f}{"+" if hit else "-"}' for f, hit in zip(features, outcome))
 
 
-def stratum_draws(outcomes: Dict[str, np.ndarray], qids: np.ndarray, group: np.ndarray, groups: Sequence[str], n_rows: int) -> List[Tuple[str, Tuple[bool, ...], int, List[int]]]:
-    """Per (group, outcome) the eligible count and the drawn positions (into the eligible queries `qids`), in draw order. `outcomes`: row id -> bool [n], the hit of each
-    eligible query, in the rows' order. Within a stratum the queries are sorted by qid (as strings), then `min(DRAWS, n)` are drawn without replacement by a generator seeded
-    with (DRAW_SEED, group number, outcome number)."""
+def strata_order(n_rows: int) -> List[Tuple[bool, ...]]:
+    """The strata in the order they are listed: those of RANKED_STRATA first, then the others as `outcomes_of` enumerates them."""
+    return sorted(outcomes_of(n_rows), key=lambda outcome: outcome not in RANKED_STRATA)
+
+
+def chosen_label(features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
+    """How the queries of a stratum are chosen: 'worst <first row's signal> rank' (RANKED_STRATA) or SEEDED."""
+    return f'worst {features[0].rpartition(":")[2]} rank' if outcome in RANKED_STRATA else SEEDED
+
+
+def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids: np.ndarray, group: np.ndarray, groups: Sequence[str],
+                  n_rows: int) -> List[Tuple[str, Tuple[bool, ...], int, List[int]]]:
+    """Per (group, outcome), in `strata_order`, the eligible count and the chosen positions (into the eligible queries `qids`), in their order. `outcomes`: row id -> bool [n],
+    the hit of each eligible query, in the rows' order; `first_rank` [n]: the first row's rank. Within a stratum the queries are sorted by qid (as strings). A stratum of
+    RANKED_STRATA: its count of queries of the largest `first_rank` (ties stay in qid order). Any other: `min(DRAWS, n)` drawn without replacement by a generator seeded with
+    (DRAW_SEED, group number, outcome number in `outcomes_of`)."""
     hit: np.ndarray = np.stack(list(outcomes.values()), axis=1)          # [n, n_rows]
+    numbers: Dict[Tuple[bool, ...], int] = {outcome: i for i, outcome in enumerate(outcomes_of(n_rows))}
     out: List[Tuple[str, Tuple[bool, ...], int, List[int]]] = []
     gi: int
     g: str
     for gi, g in enumerate(groups):
-        oi: int
         outcome: Tuple[bool, ...]
-        for oi, outcome in enumerate(outcomes_of(n_rows)):
+        for outcome in strata_order(n_rows):
             members: np.ndarray = np.nonzero((group == g) & (hit == np.array(outcome)).all(axis=1))[0]
             members = members[np.argsort(qids[members].astype(str), kind='stable')]
             drawn: List[int] = []
-            if len(members):
-                rng: np.random.Generator = np.random.default_rng([DRAW_SEED, gi, oi])
+            if outcome in RANKED_STRATA:
+                drawn = [int(i) for i in members[np.argsort(-first_rank[members], kind='stable')][:RANKED_STRATA[outcome]]]
+            elif len(members):
+                rng: np.random.Generator = np.random.default_rng([DRAW_SEED, gi, numbers[outcome]])
                 drawn = [int(members[i]) for i in rng.choice(len(members), size=min(DRAWS, len(members)), replace=False)]
             out.append((g, outcome, len(members), drawn))
     return out
 
 
 def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, rows: Sequence[str], groups: Sequence[str]) -> pd.DataFrame:
-    """The drawn examples (`stratum_draws` over the queries whose centre-aligned rank is finite in every row of `rows`; outcome = rank <= HIT_K). One row per (drawn query,
+    """The examples (`stratum_draws` over the queries whose centre-aligned rank is finite in every row of `rows`; outcome = rank <= HIT_K). One row per (chosen query,
     row id, slot): slot 0 = the true place (its centre-aligned score, z and rank), slots 1..TOP = its confusers, the negatives from the highest score down, one whose top-left
-    is within `same_place_px` (Chebyshev) of a higher one skipped."""
+    is within `same_place_px` (Chebyshev) of a higher one skipped. `chosen` says how the query was taken (`chosen_label`), `draw` its place in that order."""
     if not rows:
         return pd.DataFrame(columns=list(CONFUSER_COLUMNS))
     rec: NegativeRecipe = NEGATIVES[recipe_name]
@@ -287,12 +305,13 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
     group: np.ndarray = np.array([str(places[cell].group[qi]) for cell, qi in eligible], dtype=str)
     outcomes: Dict[str, np.ndarray] = {r: np.array([by_q[k][r] <= HIT_K for k in eligible], dtype=bool) for r in rows}
     features: List[str] = [row_parts(r)[0] for r in rows]
+    first_rank: np.ndarray = np.array([by_q[k][rows[0]] for k in eligible], dtype=np.float64)
     out: List[Dict[str, Any]] = []
     g: str
     outcome: Tuple[bool, ...]
     n_stratum: int
     drawn: List[int]
-    for g, outcome, n_stratum, drawn in stratum_draws(outcomes, qids, group, groups, len(rows)):
+    for g, outcome, n_stratum, drawn in stratum_draws(outcomes, first_rank, qids, group, groups, len(rows)):
         draw: int
         pos: int
         for draw, pos in enumerate(drawn):
@@ -309,7 +328,7 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
                 mu: float = float(nt.mu[m, qi, si])
                 sd: float = float(nt.sd[m, qi, si])
                 head: Dict[str, Any] = {'recipe': recipe_name, 'row': rid, 'feature': feature, 'source': source, 'cell': cell, 'qid': str(pl.qid[qi]), 'group': g,
-                                        'outcome': outcome_label(features, outcome), 'stratum_n': n_stratum, 'draw': draw}
+                                        'outcome': outcome_label(features, outcome), 'stratum_n': n_stratum, 'draw': draw, 'chosen': chosen_label(features, outcome)}
                 score: float = float(c.arrays['s_pos'][m, qi, si, 0])
                 out.append({**head, 'slot': 0, 'label': 'true', 'index': -1, 'turn': 0, 'top': float(pl.query_tl[qi, 0]), 'left': float(pl.query_tl[qi, 1]), 'score': score,
                             'z': (score - mu) / sd, 'rank': float(nt.rank[m, qi, si]), 'weight': float('nan')})

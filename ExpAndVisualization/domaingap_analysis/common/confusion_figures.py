@@ -15,7 +15,8 @@ import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 
 from ExpAndVisualization.core.card.cells import row_parts                                                                    # noqa: E402
-from ExpAndVisualization.core.card.confusion import DIST_EDGES, DIST_K, DRAW_SEED, DRAWS, HIT_K, TOP, outcome_label, outcomes_of   # noqa: E402
+from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, DRAW_SEED, DRAWS, HIT_K, RANKED_STRATA, TOP, chosen_label, outcome_label,   # noqa: E402
+                                                     strata_order)
 from ExpAndVisualization.core.figures import DPI, INK, INK_SOFT, REFERENCE, FigureSpec, feature_label, figure, style_axes, wrapped_suptitle   # noqa: E402
 from ExpAndVisualization.core.screening import GROUPS                                                                        # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                                  # noqa: E402
@@ -124,8 +125,8 @@ def tile_title(text: str) -> str:
 
 @figure(CONFUSERS)
 def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file a stratum (`GROUPS`), `confusers_<recipe>_<group>.png`: a row per drawn query (the outcomes in their order, then the draws; an empty outcome is a row that
-    says none), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. A candidate scored against the query turned k times is shown
+    """One file a stratum (`GROUPS`), `confusers_<recipe>_<group>.png`: a row per chosen query (the outcomes in `strata_order`, then the draws; an empty outcome is a row that
+    says none; the query's title says how it was chosen), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. A candidate scored against the query turned k times is shown
     turned back (np.rot90(tile, -k)): in the query's direction. Returns the last path (`out` when nothing is drawn)."""
     from ExpAndVisualization.core.contract import TILE                                                     # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry, read_tiles  # noqa: PLC0415  (datasets needs locascope)
@@ -153,7 +154,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         sub: pd.DataFrame = data[data['group'] == group]
         lines: List[Tuple[str, Optional[int]]] = []                 # (outcome, draw); draw None: the outcome has no query
         outcome: Tuple[bool, ...]
-        for outcome in outcomes_of(len(rids)):
+        for outcome in strata_order(len(rids)):
             name: str = outcome_label(features, outcome)
             draws: List[int] = sorted(int(d) for d in sub.loc[sub['outcome'] == name, 'draw'].unique())
             lines += [(name, d) for d in draws] if draws else [(name, None)]
@@ -193,7 +194,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             # the query
             axes[li][0].imshow(blank if made is None else made[0])
             head: str = 'query\n' if li == 0 else ''
-            axes[li][0].set_title(tile_title(f'{head}{str(q["slide"])[:8]} #{int(q["index"])}\n{name}\ndraw {draw + 1} of {int(got["stratum_n"].iloc[0])}'
+            axes[li][0].set_title(tile_title(f'{head}{str(q["slide"])[:8]} #{int(q["index"])}\n{name}\n{got["chosen"].iloc[0]}: {draw + 1} of {int(got["stratum_n"].iloc[0])}'
                                              + ('' if made is not None else '\nno query tile')), fontsize=6, color=INK)
             # the true place: one line of z and rank a row id, in the feature's colour
             if true_key is None:
@@ -229,9 +230,12 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                         ax.text(0.5, 0.5, 'does not read', transform=ax.transAxes, ha='center', va='center', fontsize=7, color=INK)
         wrapped_suptitle(fig, f'Examples of confusers, {group}: the query ({source}), its true place and the top {TOP} confusers of each signal [{spec.recipe}]; a turned candidate is '
                               'shown turned back to the query\'s direction', 10)
-        note: str = (f'Drawn by a rule fixed before any example was seen: strata = group x (hit: centre-aligned rank <= {HIT_K}, per signal), {DRAWS} queries a stratum drawn '
-                     f'without replacement from the qids in order (seed {DRAW_SEED}). Distinct places: a confuser within {float(es.config["same_place"]) * TILE:g} px (Chebyshev) of '
-                     'a higher one is skipped.')
+        ranked: str = ''.join(f'{outcome_label(features, o)} (listed first): the {n} queries of the largest {features[0]} rank, ties by qid ("{chosen_label(features, o)}"); '
+                              'chosen to show the failure, a rule set after the counts per stratum were seen, not a random sample. '
+                              for o, n in RANKED_STRATA.items() if len(o) == len(rids))
+        note: str = (f'Strata = group x (hit: centre-aligned rank <= {HIT_K}, per signal). {ranked}Every other stratum ("seeded"): {DRAWS} queries drawn without replacement '
+                     f'from the qids in order (seed {DRAW_SEED}). Distinct places: a confuser within {float(es.config["same_place"]) * TILE:g} px (Chebyshev) of a higher one is '
+                     'skipped.')
         fig.text(0.01, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=7, color=INK_SOFT)
         path = out / f'{CONFUSERS}_{spec.recipe}_{group}.png'
         fig.savefig(path, dpi=DPI, bbox_inches='tight')
