@@ -20,7 +20,7 @@ from ExpAndVisualization.core.card.offset import OFFSET_K                       
 from ExpAndVisualization.core.card.tables import TableSpec                                                                       # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                                       # noqa: E402
 from ExpAndVisualization.core.features.sig import SEARCH_PX                                                                     # noqa: E402
-from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
+from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
                                               LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec, feature_label, figure, mark, source_colour, style_axes, wrapped_suptitle)
 from ExpAndVisualization.core.screening import GROUPS                                                                           # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED, SHIFT0, red_lines                                   # noqa: E402
@@ -34,10 +34,12 @@ OFFSET_LINES: Tuple[Tuple[str, str], ...] = (OFFSET_SAME, R100_CEILING, R100_REA
 Z_LINTHRESH: float = 3.0                 # the z axis is linear within +-this, logarithmic beyond (wsi:raw at offset 0 is the tile against itself: z far above the photos')
 BAND_ALPHA: float = 0.12
 SPAN_ALPHA: float = 0.6                  # the searched span's shade (GRID colour)
-BAR_ALPHA: float = 0.3                   # a lattice-weight bar
+BAR_ALPHA: float = 0.45                  # a lattice-weight bar
+BAR_COLOUR: str = '#9e9ac8'              # the lattice-weight bars: a light violet, apart from the grey of the negatives' band (user 2026-12-04: the two greys were confused)
 P_BAR_PX: float = 5.0                    # width of a lattice-weight bar, level px
 P_BAR_ROOM: float = 4.0                  # the bars' axis runs to this x the largest p (bars stay in the lower quarter)
-PANEL_IN: Tuple[float, float, float] = (2.5, 2.7, 2.1)      # width, height of the z row, height of the share row (inches)
+PANEL_IN: Tuple[float, float, float] = (3.4, 3.4, 2.8)      # width, height of the z row, height of the share row (inches; 2026-12-04: larger, user)
+OFFSET_DPI: int = 220                    # this figure's resolution (2026-12-04: higher than core.figures.DPI, user)
 X_TICKS: Tuple[int, ...] = (0, 16, 32, 48, 64, 80, 96)
 RANDOM_PX: float = 1.5                   # width of the z = 0 line (output px)
 RANDOM_LABEL: str = 'random place'       # written on the z = 0 line of every z panel
@@ -84,8 +86,9 @@ def curve(ax: plt.Axes, x: np.ndarray, g: pd.DataFrame, y: str, colour: str, mar
         point(ax, float(x[i]), float(v[i]), (float(np.maximum(v[i] - lo[i], 0.0)), float(np.maximum(hi[i] - v[i], 0.0))), colour, marker, filled)
 
 
-def legend_handles(spec: FigureSpec, searched: bool) -> List[object]:
-    """The lines of `spec.columns`, then the confusers' band, the z = 0 line, the rank line, the lattice bars and (`searched`) the searched span."""
+def legend_handles(spec: FigureSpec, searched: bool, row: str) -> List[object]:
+    """The legend of one row (`row` 'z' | 'share'): the lines of `spec.columns`, then for the z row the negatives' band, the z = 0 line and the rank line, for the share
+    row the lattice bars; (`searched`) the searched span in both."""
     handles: List[object] = []
     recipe: str
     source: str
@@ -97,10 +100,12 @@ def legend_handles(spec: FigureSpec, searched: bool) -> List[object]:
         colour: str = source_colour(source)
         handles.append(Line2D([], [], marker=marker, ls='', markersize=MARKER_PX * PX, markerfacecolor=colour if filled else 'white',
                               markeredgecolor='white' if filled else colour, markeredgewidth=CURVE_RING_PX * PX if filled else 1.2, label=text))
-    handles += [Patch(color=REFERENCE, alpha=BAND_ALPHA, lw=0, label='confusers: 5-95 % of z (each query\'s own negatives: mean 0, sd 1 by construction)'),
-                Line2D([], [], color=INK, ls='-', lw=RANDOM_PX * PX, label=f'z = 0: {RANDOM_LABEL} (the mean of the query\'s own negatives)'),
-                Line2D([], [], color=INK_SOFT, ls='--', lw=1.0, label=f'rank-{OFFSET_K} line (mean over queries of t{OFFSET_K}_q), in the line\'s colour'),
-                Patch(color=REFERENCE, alpha=BAR_ALPHA, lw=0, label='lattice weight p_r (bars, right axis)')]
+    if row == 'z':
+        handles += [Patch(color=REFERENCE, alpha=BAND_ALPHA, lw=0, label='the bulk of the negatives: 5-95 % of their z (each query\'s own: mean 0, sd 1 by construction)'),
+                    Line2D([], [], color=INK, ls='-', lw=RANDOM_PX * PX, label=f'z = 0: {RANDOM_LABEL} (the mean of the query\'s own negatives)'),
+                    Line2D([], [], color=INK_SOFT, ls='--', lw=1.0, label=f'rank-{OFFSET_K} line (mean over queries of t{OFFSET_K}_q), in the line\'s colour')]
+    else:
+        handles.append(Patch(color=BAR_COLOUR, alpha=BAR_ALPHA, lw=0, label='lattice weight p_r (bars, right axis): how often the true place lies this far off'))
     if searched:
         handles.append(Patch(color=GRID, alpha=SPAN_ALPHA, lw=0, label=f'{SEARCHED} +-{SEARCH_PX} px: flat inside by construction'))
     return handles
@@ -153,7 +158,7 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                          ha='right', va='top', fontsize=6.5, color=colour)
                 if not p_drawn:                    # the lattice weights of the feature (one set: lattice_by_feature checked they agree)
                     ax2: plt.Axes = bot.twinx()
-                    ax2.bar(g['offset'], g['p'], width=P_BAR_PX, color=REFERENCE, alpha=BAR_ALPHA, zorder=0)
+                    ax2.bar(g['offset'], g['p'], width=P_BAR_PX, color=BAR_COLOUR, alpha=BAR_ALPHA, zorder=0)
                     ax2.set_ylim(0.0, P_BAR_ROOM * float(g['p'].max()))
                     ax2.set_yticks([])
                     ax2.spines['top'].set_visible(False)
@@ -174,17 +179,23 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             bot.set_xlabel('centre offset (level px)', fontsize=7)
             style_axes(top)
             style_axes(bot)
+            for ax in (top, bot):            # every panel its own x and y tick labels (shared axes hide the inner ones; user 2026-12-04)
+                ax.tick_params(labelleft=True, labelbottom=True, labelsize=7)
         axes[0][0].set_ylabel('z = (s - mu_q) / sd_q\n(mean over queries)', fontsize=7)
         axes[1][0].set_ylabel(f'R@{OFFSET_K} at this offset\n(share in the top {OFFSET_K})', fontsize=7)
-        axes[0][-1].legend(handles=legend_handles(spec, searched), bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', fontsize=LEGEND_FONT, borderaxespad=0.0, labelcolor=INK)
+        row: str
+        ri: int
+        for ri, row in enumerate(('z', 'share')):      # one legend a row, beside it
+            axes[ri][-1].legend(handles=legend_handles(spec, searched, row), bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', fontsize=LEGEND_FONT, borderaxespad=0.0,
+                                labelcolor=INK)
         if missing:
             red_lines(fig, ['NOT DRAWN (no rows): ' + ', '.join(missing)])
         wrapped_suptitle(fig, f'The true place offset from the centre, per feature [{stratum}]: top = z against the query\'s own negatives (mean over queries, 95 % interval over '
-                              f'slides), grey = the confusers, solid z = 0 = a {RANDOM_LABEL}, dashed = the rank-{OFFSET_K} line; bottom = the share still within rank {OFFSET_K} (per '
+                              f'slides), grey band = the bulk (5-95 %) of the negatives, solid z = 0 = a {RANDOM_LABEL}, dashed = the rank-{OFFSET_K} line; bottom = the share still within rank {OFFSET_K} (per '
                               f'query: of the 4 directions of a ring). Σ p_r R@{OFFSET_K}(r) = R@{OFFSET_K}_lattice of the rank table; the centre weighs p_0 ~ 0.3 %. '
                               'Hollow = turn-known, filled = realistic (the conclusion).', 9)
         path = out / f'offset{spec.tag}_{stratum}.png'
-        fig.savefig(path, dpi=DPI, bbox_inches='tight')
+        fig.savefig(path, dpi=OFFSET_DPI, bbox_inches='tight')
         plt.close(fig)
     return path
 
