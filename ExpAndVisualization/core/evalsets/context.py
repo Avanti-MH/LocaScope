@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -14,7 +14,8 @@ import pandas as pd
 from locascope.cli.locate_photo import photo_files
 from locascope.core.slides.AccessDatasets import locate
 from locascope.core.slides.ReadGeometry import ReadSpec
-from locascope.core.slides.SlideReader import SlideReader
+from locascope.core.slides.SafeSlide import SafeSlide
+from locascope.core.slides.SlideReader import WORKER_KINDS, SlideReader
 
 from ExpAndVisualization.core.contract import TILE, Condition
 from ExpAndVisualization.core.slides.photos import BOX_MARGIN, PhotoGeometry, photo_geometry
@@ -22,6 +23,7 @@ from ExpAndVisualization.core.slides.reading import tile_at
 
 DATASET: str = 'ki67_with_photo'
 READ_WORKERS: int = 12
+QUERY_WORKERS_MAX: int = 8             # threads that make queries: each holds one photo's geometry (the photo, its box, the photo on the box), so memory bounds them, not the cpus
 WSI_COVER: float = 0.999                   # a wsi / simulated image needs the scan to cover at least this share of the photo
 SEED: int = 0                              # the simulators' draws: `seed_of(SEED, qid, k, j)`; the native FoVs' `photo_rng(SEED, qid, k, j, ...)`
 
@@ -138,3 +140,30 @@ class QueryContext:
             cover: np.ndarray = cv2.warpPerspective(np.ones((g.bh, g.bw), np.uint8), inv, (w_img, h_img), flags=cv2.INTER_NEAREST)
             self.images['wsi'] = None if box is None or float(cover.mean()) < WSI_COVER else cv2.warpPerspective(box, inv, (w_img, h_img), flags=cv2.INTER_LINEAR)
         return self.images['wsi']
+
+
+class QueryJobs:
+    """The queries of one cell as a map-style dataset (what `SlideReader.WORKER_KINDS` reads): item i is `make` of query i's context. A thread works on its own shallow copy
+    (`_by_threads`), which opens its own slide handle on first use: a handle is not shared between threads."""
+
+    def __init__(self, qs: pd.DataFrame, slide: SafeSlide, make: Callable[[QueryContext], Any]) -> None:
+        self.qs: pd.DataFrame = qs
+        self.slide: SafeSlide = slide
+        self.make: Callable[[QueryContext], Any] = make
+        self._reader: Optional[SlideReader] = None
+
+    def __len__(self) -> int:
+        return len(self.qs)
+
+    def __getitem__(self, i: int) -> Any:
+        if self._reader is None:
+            self._reader = SlideReader(self.slide.sibling())
+        q: pd.Series = self.qs.iloc[i]
+        return self.make(QueryContext(q, self._reader, load_geometry(q, self._reader)))      # the context is dropped here: only what `make` returns is kept
+
+
+def each_query(qs: pd.DataFrame, reader: SlideReader, make: Callable[[QueryContext], Any], workers: int) -> Iterator[Any]:
+    """`make(context)` of every query of `qs`, in the order of `qs`, made on min(workers, QUERY_WORKERS_MAX) threads; at most 1 + 2 x threads results wait to be taken.
+    Order and values do not depend on the threads: a query's pixels come from its own row, its draws from its own seed (`domains`), the simulator's noise from the shot's seed
+    under a lock (`locascope.core.query_sim.device`)."""
+    yield from WORKER_KINDS['threads'](QueryJobs(qs, reader.slide, make), max(1, min(int(workers), QUERY_WORKERS_MAX)), None, None)

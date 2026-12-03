@@ -33,11 +33,11 @@ from locascope.core.stage2_retrieval.RetrieverWinEmbed import WindowEmbeddings
 
 from ExpAndVisualization.core.contract import ID_SOURCE, FeatureIdentity
 from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool
-from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry, read_tiles
+from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, each_query, read_tiles
 from ExpAndVisualization.core.evalsets.queries import fov_queries
 from ExpAndVisualization.core.slides.reading import open_slide
 from ExpAndVisualization.core.registry import register
-from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, Leaves, Row, Wanted
+from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, FillOptions, Leaves, Row, Wanted
 from ExpAndVisualization.core.scoring.timing import STAGE_ENCODE, STAGE_QUERY, STAGE_READ, STAGE_SCATTER, STAGE_SCORE, StageClock
 
 ENCODE_BATCH: int = 512            # tiles an encoder step (not identity)
@@ -200,6 +200,15 @@ def overlaps(box: np.ndarray, others: np.ndarray, pad: float) -> np.ndarray:
     return ((box[0] - pad < others[:, 2]) & (others[:, 0] < box[2] + pad) & (box[1] - pad < others[:, 3]) & (others[:, 1] < box[3] + pad))
 
 
+@dataclass(frozen=True)
+class FovJob:
+    """What the whole-photo scorer loads ahead of a cell: nothing. Its query photos are encoded as they are made and its candidate tiles as they are read (neither is held in
+    memory), and both need the encoders, which belong to the scoring thread."""
+    es: EvalSet
+    cell: str
+    options: FillOptions
+
+
 @dataclass
 class FovCell:
     """One cell opened by the whole-photo scorer: every tile of every window read and encoded once per encoder, the query grids made once."""
@@ -260,7 +269,13 @@ class FovScorer(CellScorer):
         return {'move_px': int(getattr(sc.cfg, 'move_px', 0)) if hasattr(sc, 'cfg') else 0,
                 'lattice': {'step': int(sc.cfg.tile_size), 'offset': bool(sc.cfg.overlap)}}      # the candidate windows: the retriever's tile grid and its half-tile offset grid
 
-    def open(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock) -> FovCell:
+    def load(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock, options: FillOptions) -> FovJob:
+        return FovJob(es, cell, options)
+
+    def open(self, loaded: FovJob, wanted: Wanted, clock: StageClock) -> FovCell:
+        es: EvalSet = loaded.es
+        cell: str = loaded.cell
+        options: FillOptions = loaded.options
         if wanted.twins:
             raise NotImplementedError('the whole-photo scorer has no twin scores')
         features: List[str] = wanted.features()
@@ -291,11 +306,15 @@ class FovScorer(CellScorer):
         qgrid: Dict[str, Dict[Tuple[int, str, int], torch.Tensor]] = {e: {} for e in encoders}
         shape_of: Dict[Tuple[int, str, int], Tuple[int, int]] = {}
         missing: Dict[str, int] = {s: 0 for s in sources}
+
+        def make(qctx: QueryContext) -> Dict[str, Optional[np.ndarray]]:
+            return fov_queries(qctx, image_sources)
+
+        made: Iterator[Dict[str, Optional[np.ndarray]]] = iter(each_query(qs, reader, make, options.workers))
         i: int
         for i in range(n_q):
-            with clock.time(STAGE_QUERY):                       # the query photo of each source
-                ctx: QueryContext = QueryContext(qs.iloc[i], reader, load_geometry(qs.iloc[i], reader))
-                imgs: Dict[str, Optional[np.ndarray]] = fov_queries(ctx, image_sources)
+            with clock.time(STAGE_QUERY):                       # the query photo of each source (made ahead on the query threads; this is the wait for the next one)
+                imgs: Dict[str, Optional[np.ndarray]] = next(made)
             s: str
             for s in sources:
                 if s == ID_SOURCE:
@@ -337,7 +356,7 @@ class FovScorer(CellScorer):
         start: int
         rgb: np.ndarray
         ok: np.ndarray
-        reads: Iterator[Tuple[int, np.ndarray, np.ndarray]] = iter(read_tiles(reader, key_positions(unique), level, ds, tile, chunk=READ_CHUNK))
+        reads: Iterator[Tuple[int, np.ndarray, np.ndarray]] = iter(read_tiles(reader, key_positions(unique), level, ds, tile, workers=options.workers, chunk=READ_CHUNK))
         while True:
             t_read: float = perf_counter()                      # read and encode are interleaved: the generator's step is the read, the encoders' step the encode
             chunk: Optional[Tuple[int, np.ndarray, np.ndarray]] = next(reads, None)

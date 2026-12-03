@@ -1,5 +1,6 @@
 """Where the time of the score fill goes: seconds (and items done) per stage and per feature. A scorer measures its blocks with `StageClock.time`; `CellScorer.fill` keeps one clock per cell,
 prints its `line`, merges it into the clock of the call and prints the call's `table`. Timing only: nothing here touches a score, an array or a record.
+With cells loaded ahead (`prefetch`), `read` and `query` run beside the scoring of the cell before: the stages no longer add up to the wall time, which `fill` prints.
 """
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ STAGE_WRITE: str = 'write'          # write_leaf (n = leaves)
 STAGE_TWINS: str = 'twins'          # score_twins as a whole
 STAGE_ENCODE: str = 'encode'        # fov: tiles encoded (n = tiles)
 STAGE_STATUS: str = 'status'        # the leaf_status checks of the cell
-STAGES: Tuple[str, ...] = (STAGE_READ, STAGE_QUERY, STAGE_FRAME, STAGE_BATCH, STAGE_SCORE, STAGE_SCATTER, STAGE_WRITE, STAGE_TWINS, STAGE_ENCODE, STAGE_STATUS)
+STAGE_WAIT: str = 'wait'            # the scoring thread waiting for the next cell to be loaded (0 when the load ahead keeps up)
+STAGES: Tuple[str, ...] = (STAGE_READ, STAGE_QUERY, STAGE_FRAME, STAGE_BATCH, STAGE_SCORE, STAGE_SCATTER, STAGE_WRITE, STAGE_TWINS, STAGE_ENCODE, STAGE_STATUS, STAGE_WAIT)
 
 Key = Tuple[str, str]               # (stage, feature; '' = a stage of the cell, not of a feature)
 

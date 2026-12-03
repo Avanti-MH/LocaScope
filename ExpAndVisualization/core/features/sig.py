@@ -32,7 +32,7 @@ from locascope.training.CoAE.CoFigure import signal_pixels
 from ExpAndVisualization.core.contract import TILE, FeatureIdentity, FeatureProvider, ScoreKind
 from ExpAndVisualization.core.features.cofig_signals import P_TARGET
 from ExpAndVisualization.core.features.registry import FEATURES, Memo
-from ExpAndVisualization.core.features.phase_signals import KIT_CHUNK, map_score, weigh, zero_shift
+from ExpAndVisualization.core.features.phase_signals import KIT_CHUNK, score_maps, weigh, weighed, zero_shift_of
 from ExpAndVisualization.core.slides.reading import grey_np
 from ExpAndVisualization.core.registry import register
 
@@ -40,7 +40,6 @@ TAPER_PX: int = 32                  # the Tukey ramp at each edge of the tile (`
 SEARCH_PX: int = 64                 # the shift searched: +-64 px, as the `phase:` maps (`phase_signals.HALF`)
 DEFAULT_POOL: int = 8               # px (phasetiles' `cell`)
 DEFAULT_SIGMA: float = 0.55         # log-Gabor sigma / f0
-Q_CHUNK: int = 32                   # queries a `map_score` step (its FFT product is [candidates, queries, 2h, 2w])
 POC_RINGS: Tuple[int, int] = (1, 127)
 OVERSAMPLE: int = 4                 # the poc surface grid is this many times finer than the band's Nyquist spacing
 POC_ELEMS: int = 1 << 26           # complex elements of a poc correlation-surface batch ([pairs, M, M])
@@ -325,15 +324,17 @@ class PocScorer:
     def score(self, cand_grey_u8: torch.Tensor, query_grey: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         """`(shift 0, shift searched)`, each float32 [q, n]."""
         qf: torch.Tensor = self.spectra(query_grey)
+        qw: torch.Tensor = weighed(qf, self.keep, self.amp, self.ab)             # made once: a row is one query's
         n: int = len(cand_grey_u8)
         zero: torch.Tensor = torch.zeros(len(qf), n, device=self.device)
         peak: torch.Tensor = torch.zeros(len(qf), n, device=self.device)
         s: int
         for s in range(0, n, KIT_CHUNK):
             cf: torch.Tensor = self.spectra(cand_grey_u8[s:s + KIT_CHUNK].float())
+            cw: torch.Tensor = weighed(cf, self.keep, self.amp, self.ab)         # made once a chunk, not once a query
             i: int
             for i in range(len(qf)):
-                zero[i, s:s + len(cf)] = zero_shift(cf, qf[i:i + 1], self.keep, self.amp, self.ab).float()
+                zero[i, s:s + len(cf)] = zero_shift_of(cw, qw[i:i + 1], self.keep, self.amp, self.ab).float()
             peak[:, s:s + len(cf)] = self.peak(cf, qf).T.float()
         return zero, peak
 
@@ -367,17 +368,7 @@ class SigProvider:
             return {self.measures[0]: zero, self.measures[1]: peak}
         cm: torch.Tensor = self.cand_maps(cand)
         qm: torch.Tensor = self.maps_of_grey(grey_batch(queries, self.device))
-        out: Dict[str, torch.Tensor] = {m: torch.zeros(len(qm), len(cm), device=self.device) for m in self.measures}
-        shifts: Tuple[int, int] = (0, SEARCH_PX // self.spec.pool)
-        s: int
-        t: int
-        m: str
-        shift: int
-        for s in range(0, len(cm), KIT_CHUNK):
-            for t in range(0, len(qm), Q_CHUNK):
-                for m, shift in zip(self.measures, shifts):
-                    out[m][t:t + Q_CHUNK, s:s + KIT_CHUNK] = map_score(cm[s:s + KIT_CHUNK], qm[t:t + Q_CHUNK], shift).T
-        return out
+        return score_maps(cm, qm, SEARCH_PX // self.spec.pool, (self.measures[0], self.measures[1]))
 
 
 class SigFeature:

@@ -11,7 +11,7 @@ a1_phase_localize.py / pca_groups_raw.py that it calls (`window`, `band_filter`)
 """
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -23,6 +23,7 @@ HALF: int = 64                                                              # th
 BANDS: Dict[str, Tuple[int, int]] = {'1-4': (1, 4), '1-8': (1, 8), '5-16': (5, 16), '17-48': (17, 48), '5-48': (5, 48),
                                      '1-16': (1, 16), '1-48': (1, 48)}             # separate bands and mixed ones (the lowest rings with the middle)
 KIT_CHUNK: int = 1024                                                       # candidates a PhaseKit step
+Q_CHUNK: int = 32                                                           # queries a `MapMatcher.score` step (its FFT product is [candidates, queries, 2h, 2w])
 TAPER: float = 0.125                                                        # Tukey alpha: the window tapers alpha * TILE / 2 = 16 px at each edge
 SCAN_RING: np.ndarray = np.array([1, 2, 4, 8, 16, 32, 64, 127], dtype=np.float64)                  # the mean radial amplitude of the raw tiles
 SCAN_AMP: np.ndarray = np.array([132753.3, 101511.7, 70370.5, 33952.7, 11328.8, 3563.9, 895.8, 235.3])
@@ -129,13 +130,21 @@ def correlate_amp(cand_f: torch.Tensor, query_f: torch.Tensor, union: torch.Tens
     return best, at // (2 * HALF + 1) - HALF, at % (2 * HALF + 1) - HALF
 
 
-def zero_shift(cand_f: torch.Tensor, query_f: torch.Tensor, keep: torch.Tensor, amp: str, ab: Dict[str, torch.Tensor]) -> torch.Tensor:
-    """The score of `correlate_amp` at shift 0 only (no shift searched): [c] for one query [1, u]."""
-    c: torch.Tensor = weigh(cand_f, amp, ab)[:, keep]
-    q: torch.Tensor = weigh(query_f, amp, ab)[:, keep]
+def weighed(f: torch.Tensor, keep: torch.Tensor, amp: str, ab: Dict[str, torch.Tensor]) -> torch.Tensor:
+    """`weigh` on the bins kept: [n, k]."""
+    return weigh(f, amp, ab)[:, keep]
+
+
+def zero_shift_of(c: torch.Tensor, q: torch.Tensor, keep: torch.Tensor, amp: str, ab: Dict[str, torch.Tensor]) -> torch.Tensor:
+    """`zero_shift` of spectra already `weighed`: c [n, k], q [1, k] -> [n]."""
     num: torch.Tensor = (c * q.conj()).real.sum(1)
     den: torch.Tensor = (c.abs() * q.abs()).sum(1) if amp == 'weighted' else (ab[amp][keep] ** 2).sum()
     return num / den
+
+
+def zero_shift(cand_f: torch.Tensor, query_f: torch.Tensor, keep: torch.Tensor, amp: str, ab: Dict[str, torch.Tensor]) -> torch.Tensor:
+    """The score of `correlate_amp` at shift 0 only (no shift searched): [c] for one query [1, u]."""
+    return zero_shift_of(weighed(cand_f, keep, amp, ab), weighed(query_f, keep, amp, ab), keep, amp, ab)
 
 
 def _grid(device: torch.device) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -203,15 +212,43 @@ def rep_maps(f: torch.Tensor, union: torch.Tensor) -> Dict[str, torch.Tensor]:
     return out
 
 
+class MapMatcher:
+    """One chunk of candidate maps [c, C, h, w] (unit-norm) against chunks of query maps: the candidates' padded spectrum is made once, on the first searched shift."""
+
+    def __init__(self, cm: torch.Tensor) -> None:
+        self.cm: torch.Tensor = cm
+        self.fc: Optional[torch.Tensor] = None
+
+    def score(self, qm: torch.Tensor, max_shift: int) -> torch.Tensor:
+        """The correlation with query maps [q, C, h, w], the best over shifts within +-max_shift cells (zero-padded, not circular; 0: no shift): [c, q]."""
+        if max_shift == 0:
+            return self.cm.flatten(1).float() @ qm.flatten(1).float().T
+        n: int = 2 * self.cm.shape[-1]
+        if self.fc is None:
+            self.fc = torch.fft.rfft2(self.cm.float(), s=(n, n))
+        fq: torch.Tensor = torch.fft.rfft2(qm.float(), s=(n, n))
+        cross: torch.Tensor = torch.einsum('achw,bchw->abhw', self.fc, fq.conj())
+        r: torch.Tensor = torch.fft.irfft2(cross, s=(n, n))
+        r = torch.roll(r, shifts=(max_shift, max_shift), dims=(2, 3))[:, :, :2 * max_shift + 1, :2 * max_shift + 1]
+        return r.flatten(2).max(2).values
+
+
 def map_score(cm: torch.Tensor, qm: torch.Tensor, max_shift: int) -> torch.Tensor:
-    """The correlation of candidate maps [c, C, 32, 32] with query maps [q, C, 32, 32] (each unit-norm), the best over shifts within
-    +-max_shift cells (zero-padded, not circular; 0: no shift): [c, q]."""
-    if max_shift == 0:
-        return cm.flatten(1).float() @ qm.flatten(1).float().T
-    n: int = 2 * cm.shape[-1]
-    fc: torch.Tensor = torch.fft.rfft2(cm.float(), s=(n, n))
-    fq: torch.Tensor = torch.fft.rfft2(qm.float(), s=(n, n))
-    cross: torch.Tensor = torch.einsum('achw,bchw->abhw', fc, fq.conj())
-    r: torch.Tensor = torch.fft.irfft2(cross, s=(n, n))
-    r = torch.roll(r, shifts=(max_shift, max_shift), dims=(2, 3))[:, :, :2 * max_shift + 1, :2 * max_shift + 1]
-    return r.flatten(2).max(2).values
+    """`MapMatcher(cm).score(qm, max_shift)`: one chunk against one chunk."""
+    return MapMatcher(cm).score(qm, max_shift)
+
+
+def score_maps(cm: torch.Tensor, qm: torch.Tensor, shift: int, measures: Tuple[str, str]) -> Dict[str, torch.Tensor]:
+    """Candidate maps [n, C, h, w] against query maps [q, C, h, w]: `measures[0]` at shift 0, `measures[1]` the best within +-`shift` cells; each float32 [q, n] on the maps'
+    device. KIT_CHUNK candidates and Q_CHUNK queries a step."""
+    out: Dict[str, torch.Tensor] = {m: torch.zeros(len(qm), len(cm), device=cm.device) for m in measures}
+    s: int
+    t: int
+    m: str
+    sh: int
+    for s in range(0, len(cm), KIT_CHUNK):
+        matcher: MapMatcher = MapMatcher(cm[s:s + KIT_CHUNK])
+        for t in range(0, len(qm), Q_CHUNK):
+            for m, sh in zip(measures, (0, shift)):
+                out[m][t:t + Q_CHUNK, s:s + KIT_CHUNK] = matcher.score(qm[t:t + Q_CHUNK], sh).T
+    return out

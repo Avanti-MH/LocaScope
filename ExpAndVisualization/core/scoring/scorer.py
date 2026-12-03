@@ -13,7 +13,8 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Type
+from time import perf_counter
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple, Type
 
 import numpy as np
 import pandas as pd
@@ -23,12 +24,13 @@ from locascope.core.slides.SlideReader import SlideReader
 
 from ExpAndVisualization.core.contract import ID_SOURCE, TILE, FeatureIdentity, FeatureProvider
 from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool, query_topleft
-from ExpAndVisualization.core.features.registry import build_feature, feature_identity, score_kind
-from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry, read_tiles
+from ExpAndVisualization.core.features.registry import build_feature, feature_identity, release_memos, score_kind
+from ExpAndVisualization.core.evalsets.context import DATASET, READ_WORKERS, QueryContext, each_query, read_tiles
 from ExpAndVisualization.core.evalsets.queries import tile_queries
 from ExpAndVisualization.core.registry import register
-from ExpAndVisualization.core.scoring.timing import (STAGE_BATCH, STAGE_FRAME, STAGE_QUERY, STAGE_READ, STAGE_SCATTER, STAGE_SCORE, STAGE_STATUS, STAGE_TWINS, STAGE_WRITE,
-                                                     StageClock)
+from ExpAndVisualization.core.scoring.prefetch import prefetched
+from ExpAndVisualization.core.scoring.timing import (STAGE_BATCH, STAGE_FRAME, STAGE_QUERY, STAGE_READ, STAGE_SCATTER, STAGE_SCORE, STAGE_STATUS, STAGE_TWINS, STAGE_WAIT,
+                                                     STAGE_WRITE, StageClock)
 from ExpAndVisualization.core.scorecache import FRAME_ID, Need, ScoreEntry, frame_entry, frame_record, leaf_entry, leaf_record, leaf_status, write_leaf
 from ExpAndVisualization.core.slides.reading import open_slide
 
@@ -58,6 +60,23 @@ class Wanted:
         return list(dict.fromkeys(s for rs in self.rows.values() for s, kind in rs if kind == 'turns'))
 
 
+@dataclass(frozen=True)
+class FillOptions:
+    """How a fill runs, never what it computes: no field changes a score. Built once by the entry point (`experiment.fill_options`)."""
+    cells: Tuple[str, ...] = ()            # the cells scored; () = every cell of the set
+    workers: int = READ_WORKERS            # threads that read slide tiles and make query tiles
+    ahead: int = 1                         # cells loaded ahead of the one being scored (0 = none)
+
+
+@dataclass
+class CellJob:
+    """One cell that lacks leaves: what `fill` plans before any cell is read."""
+    cell: str
+    missing: List[Need]
+    wanted: Wanted
+    clock: StageClock
+
+
 def set_block(es: EvalSet) -> Dict[str, Any]:
     """The settings of the set a frame record keeps (what `ScoreCell.meta` hands the card)."""
     return {'radii': es.config['radii'], 'dirs': es.config['dirs'], 'stride': es.config['pool']['stride'], 'tile_px': es.config['tile_px'],
@@ -65,7 +84,7 @@ def set_block(es: EvalSet) -> Dict[str, Any]:
 
 
 class CellScorer:
-    """What `Experiment` needs of a scorer: `fill` writes the leaves that are not hits; a subclass opens a cell once and scores one feature at a time."""
+    """What `Experiment` needs of a scorer: `fill` writes the leaves that are not hits; a subclass loads a cell (ahead, off the scoring thread), opens it and scores one feature at a time."""
 
     def identity_of(self, feature: str) -> FeatureIdentity:
         """What the scores of `feature` depend on, without building it."""
@@ -85,8 +104,14 @@ class CellScorer:
         """What a leaf's record says of the feature beside its identity (fov: the lattice)."""
         raise NotImplementedError
 
-    def open(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock) -> Any:
-        """The cell's context: read and made once for every feature of `wanted`; its blocks are timed on `clock`, which the context keeps for `score` / `score_twins`."""
+    def load(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock, options: FillOptions) -> Any:
+        """What the cell needs that no scorer state is part of: the slide reads, the query images. May run on the prefetch thread, a cell ahead of the scoring: it builds and
+        touches no provider, window scorer, encoder or memo. Its blocks are timed on `clock`."""
+        raise NotImplementedError
+
+    def open(self, loaded: Any, wanted: Wanted, clock: StageClock) -> Any:
+        """The cell's context for `score` / `score_twins`, made of `loaded` on the scoring thread: everything that needs the scorer's state (the providers built, the models bound,
+        the tiles encoded). The context keeps `clock`."""
         raise NotImplementedError
 
     def frame(self, ctx: Any) -> Dict[str, np.ndarray]:
@@ -100,31 +125,37 @@ class CellScorer:
     def score_twins(self, ctx: Any, feature: str, groups: List[Tuple[str, ...]]) -> Tuple[List[str], TwinLeaves]:
         raise NotImplementedError
 
-    def fill(self, es: EvalSet, needs: Sequence[Need], made_by: str, run: str) -> int:
-        """Write the leaves of `needs` that are not hits (RUN 'fresh': every one asked), a cell opened once for all of them, a leaf on disk as soon as it is scored.
-        Returns the number of leaves written."""
+    def fill(self, es: EvalSet, needs: Sequence[Need], made_by: str, run: str, options: FillOptions = FillOptions()) -> int:
+        """Write the leaves of `needs` that are not hits (RUN 'fresh': every one asked): what each cell lacks is planned first, the cells are loaded ahead on one thread
+        (`options.ahead`), opened and scored here, a leaf on disk as soon as it is scored, a cell let go when its leaves are written. Returns the number of leaves written."""
         set_key: str = es.root.name
         asked: List[Need] = list(dict.fromkeys(needs))
         identities: Dict[str, FeatureIdentity] = {f: self.identity_of(f) for f in dict.fromkeys(n.feature for n in asked)}      # each feature once
         records: Dict[Need, Dict[str, Any]] = {n: leaf_record(es.set_id, n, identities[n.feature].content, identities[n.feature].versions) for n in asked}
+        unknown: List[str] = [c for c in options.cells if c not in es.cells()]
+        if unknown:
+            raise ValueError(f'no cell {unknown} in {set_key}; the cells are {es.cells()}')
+        cells: List[str] = [c for c in es.cells() if not options.cells or c in options.cells]
+        t_fill: float = time.time()
         written: int = 0
         job_clock: StageClock = StageClock()                # the whole call; each cell has its own clock, merged into it when the cell is done
-        n_cells: int = 0
+
+        def entry_of(cell: str, n: Need) -> ScoreEntry:
+            return leaf_entry(made_by, set_key, es.set_id, cell, n.feature, n.kind)
+
+        # 1. the plan: what each cell lacks (the scoring thread; nothing is read of a slide)
+        plan: List[CellJob] = []
         cell: str
-        for cell in es.cells():
-            t0: float = time.time()
+        n: Need
+        f: str
+        for cell in cells:
             clock: StageClock = StageClock()
-
-            def entry_of(n: Need) -> ScoreEntry:
-                return leaf_entry(made_by, set_key, es.set_id, cell, n.feature, n.kind)
-
             missing: List[Need] = []
-            n: Need
             with clock.time(STAGE_STATUS):
                 for n in asked:
                     status: str
                     why: List[str]
-                    status, why = leaf_status(entry_of(n), n, records[n])
+                    status, why = leaf_status(entry_of(cell, n), n, records[n])
                     if status == 'stale':
                         print(f'cell {cell}: {n.feature} {n.kind} {n.name}: stale: {"; ".join(why)}', flush=True)
                     if run == 'fresh' or status != 'hit':
@@ -132,13 +163,11 @@ class CellScorer:
             if not missing:
                 job_clock.merge(clock)
                 continue
-            n_cells += 1
             # the self score of a feature that measures it is read on ID_SOURCE: that leaf must exist or be asked now
-            f: str
             for f in dict.fromkeys(m.feature for m in missing if m.kind == 'scores'):
                 if self.self_score(f) is None:
                     own: Need = Need(f, 'scores', ID_SOURCE)
-                    if own not in missing and leaf_status(entry_of(own), own, leaf_record(es.set_id, own, identities[f].content, identities[f].versions))[0] != 'hit':
+                    if own not in missing and leaf_status(entry_of(cell, own), own, leaf_record(es.set_id, own, identities[f].content, identities[f].versions))[0] != 'hit':
                         raise ValueError(f'{f}: the self score is measured on {ID_SOURCE}; add that source')
             wanted: Wanted = Wanted({}, {})
             for n in missing:
@@ -146,45 +175,66 @@ class CellScorer:
                     wanted.twins.setdefault(n.feature, []).append(n.group)
                 else:
                     wanted.rows.setdefault(n.feature, []).append((n.source, n.kind))
-            ctx: Any = self.open(es, cell, wanted, clock)
+            plan.append(CellJob(cell, missing, wanted, clock))
+
+        # 2. the cells, loaded ahead on one thread (`options.ahead`), opened and scored here; at most ahead + 1 cells are in memory
+        def load(job: CellJob) -> Any:
+            return self.load(es, job.cell, job.wanted, job.clock, options)
+
+        loads: Iterator[Tuple[CellJob, Any]] = iter(prefetched(plan, load, options.ahead))
+        while True:
+            t_wait: float = perf_counter()
+            step: Optional[Tuple[CellJob, Any]] = next(loads, None)
+            if step is None:
+                break
+            job: CellJob = step[0]
+            loaded: Any = step[1]
+            del step
+            cell, wanted, clock = job.cell, job.wanted, job.clock
+            if options.ahead > 0:
+                clock.add(STAGE_WAIT, '', perf_counter() - t_wait)
+            t0: float = time.time()
+            ctx: Any = self.open(loaded, wanted, clock)
+            del loaded
             fe: ScoreEntry = frame_entry(made_by, set_key, es.set_id, cell)
             frec: Dict[str, Any] = frame_record(es.set_id)
             with clock.time(STAGE_FRAME):
                 if fe.status(FRAME_ID, frec)[0] != 'hit':
                     write_leaf(fe, FRAME_ID, frec, self.frame(ctx), {'set': set_block(es), 'job': JOB})
-            for f in wanted.features():
+            for f in wanted.rows:                                    # every feature's scores first: a twin batch is another candidate array, it would replace what the features of a family share of the cell's
                 t1: float = time.time()
-                n_f: int = 0
                 measures: List[str]
-                if f in wanted.rows:
-                    leaves: Leaves
-                    measures, leaves = self.score(ctx, f, wanted.rows[f])
-                    source: str
-                    kind: str
-                    arrays: Dict[str, np.ndarray]
-                    for (source, kind), arrays in leaves.items():
-                        n = Need(f, kind, source)
-                        with clock.time(STAGE_WRITE, f, 1):
-                            write_leaf(entry_of(n), n.variant, records[n], arrays,
-                                       {'measures': measures, 'self_score': self.self_score(f), 'info': self.info(f), 'job': JOB, 'seconds': time.time() - t1})
-                        n_f += 1
-                if f in wanted.twins:
-                    twin_leaves: TwinLeaves
-                    with clock.time(STAGE_TWINS, f):
-                        measures, twin_leaves = self.score_twins(ctx, f, wanted.twins[f])
-                    group: Tuple[str, ...]
-                    for group, arrays in twin_leaves.items():
-                        n = Need(f, 'twins', group=group)
-                        with clock.time(STAGE_WRITE, f, 1):
-                            write_leaf(entry_of(n), n.variant, records[n], arrays,
-                                       {'measures': measures, 'group': list(group), 'info': {'tile_px': es.config['tile_px']}, 'job': JOB, 'seconds': time.time() - t1})
-                        n_f += 1
-                written += n_f
-                print(f'cell {cell}: {f}: {n_f} leaves written, {time.time() - t1:.0f} s', flush=True)
-            print(f'cell {cell}: {len(missing)} leaves of {len(wanted.features())} features, {time.time() - t0:.0f} s', flush=True)
+                leaves: Leaves
+                measures, leaves = self.score(ctx, f, wanted.rows[f])
+                source: str
+                kind: str
+                arrays: Dict[str, np.ndarray]
+                for (source, kind), arrays in leaves.items():
+                    n = Need(f, kind, source)
+                    with clock.time(STAGE_WRITE, f, 1):
+                        write_leaf(entry_of(cell, n), n.variant, records[n], arrays,
+                                   {'measures': measures, 'self_score': self.self_score(f), 'info': self.info(f), 'job': JOB, 'seconds': time.time() - t1})
+                written += len(leaves)
+                print(f'cell {cell}: {f}: {len(leaves)} leaves written, {time.time() - t1:.0f} s', flush=True)
+            for f in wanted.twins:
+                t1 = time.time()
+                twin_leaves: TwinLeaves
+                with clock.time(STAGE_TWINS, f):
+                    measures, twin_leaves = self.score_twins(ctx, f, wanted.twins[f])
+                group: Tuple[str, ...]
+                for group, arrays in twin_leaves.items():
+                    n = Need(f, 'twins', group=group)
+                    with clock.time(STAGE_WRITE, f, 1):
+                        write_leaf(entry_of(cell, n), n.variant, records[n], arrays,
+                                   {'measures': measures, 'group': list(group), 'info': {'tile_px': es.config['tile_px']}, 'job': JOB, 'seconds': time.time() - t1})
+                written += len(twin_leaves)
+                print(f'cell {cell}: {f}: {len(twin_leaves)} twin leaves written, {time.time() - t1:.0f} s', flush=True)
+            print(f'cell {cell}: {len(job.missing)} leaves of {len(wanted.features())} features, {time.time() - t0:.0f} s', flush=True)
             print(clock.line(f'cell {cell}'), flush=True)
+            del ctx
+            release_memos()          # the cell is done: its candidates and what was made of them are let go
             job_clock.merge(clock)
-        print(f'timing summary ({n_cells} cells, {written} leaves)', flush=True)
+        print(f'timing summary ({len(plan)} cells, {written} leaves, wall {time.time() - t_fill:.0f} s, {options.ahead} cell(s) loaded ahead)', flush=True)
         print(job_clock.table(), flush=True)
         return written
 
@@ -212,7 +262,7 @@ class TileCell:
 
 @register(SCORERS, 'tile')
 class TileScorer(CellScorer):
-    """The tile scorer: one provider per feature spec (built on first use, kept for the job)."""
+    """The tile scorer: one provider per feature spec (built when a cell that needs it is opened, kept for the job)."""
 
     def __init__(self, device: torch.device) -> None:
         self.device: torch.device = device
@@ -237,7 +287,7 @@ class TileScorer(CellScorer):
     def info(self, feature: str) -> Dict[str, Any]:
         return {}
 
-    def open(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock) -> TileCell:
+    def load(self, es: EvalSet, cell: str, wanted: Wanted, clock: StageClock, options: FillOptions) -> TileCell:
         rows: np.ndarray = es.rows_of(cell)
         qs: pd.DataFrame = es.queries.iloc[rows].reset_index(drop=True)
         soft: np.ndarray = es.soft[rows]
@@ -263,7 +313,7 @@ class TileScorer(CellScorer):
             block: np.ndarray
             ok: np.ndarray
             with clock.time(STAGE_READ, n=len(all_tl)):      # the reads (the generator) and their copy into `cand`
-                for start, block, ok in read_tiles(reader, all_tl, level, ds, TILE):
+                for start, block, ok in read_tiles(reader, all_tl, level, ds, TILE, workers=options.workers):
                     cand[start:start + len(block)] = block
                     cand_ok[start:start + len(block)] = ok
             print(f'cell {cell}: {len(all_tl)} candidate tiles read in {time.time() - t0:.0f} s', flush=True)
@@ -271,11 +321,14 @@ class TileScorer(CellScorer):
         sources: List[str] = wanted.sources()
         tiles: Dict[Tuple[int, str], np.ndarray] = {}
         missing: Dict[str, int] = {s: 0 for s in sources}
+
+        def make(qctx: QueryContext) -> Dict[str, Optional[Tuple[np.ndarray, float]]]:
+            return tile_queries(qctx, sources)
+
         i: int
+        got: Dict[str, Optional[Tuple[np.ndarray, float]]]
         with clock.time(STAGE_QUERY):
-            for i in range(n_q):
-                qctx: QueryContext = QueryContext(qs.iloc[i], reader, load_geometry(qs.iloc[i], reader))
-                got: Dict[str, Optional[Tuple[np.ndarray, float]]] = tile_queries(qctx, sources)
+            for i, got in enumerate(each_query(qs, reader, make, options.workers)):
                 s: str
                 for s in sources:
                     cond: Optional[Tuple[np.ndarray, float]] = got[s]
@@ -286,6 +339,12 @@ class TileScorer(CellScorer):
         clock.add(STAGE_QUERY, '', 0.0, len(tiles))          # n = the query tiles made (known after the loop)
         print(f'cell {cell}: {len(tiles)} query tiles of {n_q} queries x {len(sources)} sources; missing {missing}', flush=True)
         return TileCell(es, cell, qs, pool, pos_tl, n_q, n_pool, n_r, n_d, cand, cand_ok, tiles, clock)
+
+    def open(self, loaded: TileCell, wanted: Wanted, clock: StageClock) -> TileCell:
+        f: str
+        for f in wanted.features():      # every provider of the cell exists before the first tile is scored: the providers of one family share what they make of the candidates (a CoAE group's FM)
+            self.provider(f)
+        return loaded
 
     def frame(self, ctx: TileCell) -> Dict[str, np.ndarray]:
         # negatives that do not overlap the query

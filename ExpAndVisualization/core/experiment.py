@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 import torch
 
+from locascope.host.cpu import cpus_available
+
 from ExpAndVisualization.core.availability import (MIN_GROUPS, PARTIAL_RC, Availability, Groups, Lack, availability_of, enough, log_lines, narrow_figure, narrow_table,
                                                    note_lines, partial_head, resolve_groups, table_needs)
 from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell, row_parts
@@ -28,7 +30,7 @@ from ExpAndVisualization.core.figures import FIGURES, FigureSpec, append_note
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORE_CACHE
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scorecache import MADE_BY, Need, cell_address
-from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer
+from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, FillOptions
 from ExpAndVisualization.core.screening import GROUPS, master_counts
 
 
@@ -84,8 +86,19 @@ def needs_of(exp: Experiment) -> List[Need]:
             + [Need(f, 'twins', group=tuple(g)) for f in exp.features for g in exp.twin_groups])
 
 
+def fill_options() -> FillOptions:
+    """The run's options from the environment (the entry point reads it once): EXPVIS_CELLS=a,b (none = every cell), EXPVIS_WORKERS (none = the cpus this process may use),
+    EXPVIS_AHEAD (none = 1)."""
+    cells: Tuple[str, ...] = tuple(c for c in os.environ.get('EXPVIS_CELLS', '').split(',') if c)
+    workers: int = int(os.environ.get('EXPVIS_WORKERS') or cpus_available())
+    ahead: int = int(os.environ.get('EXPVIS_AHEAD') or 1)
+    return FillOptions(cells, max(1, workers), max(0, ahead))
+
+
 def score(exps: Sequence[Experiment], run_kind: str) -> int:
     """The missing leaves of every experiment of `exps`: the experiments of one evaluation set are filled together, a cell opened once for all of them."""
+    options: FillOptions = fill_options()
+    print(f'fill options: {options}', flush=True)
     key: str
     for key in dict.fromkeys(e.evalset for e in exps):
         es: EvalSet = EvalSet.load(EVALSET_ROOT / key)
@@ -95,7 +108,7 @@ def score(exps: Sequence[Experiment], run_kind: str) -> int:
             require_rankable(e, es)
         scorer: CellScorer = SCORERS[str(es.config['mode'])](torch.device('cuda' if torch.cuda.is_available() else 'cpu'))
         needs: List[Need] = [n for e in mine for n in needs_of(e)]
-        written: int = scorer.fill(es, needs, MADE_BY, run_kind)
+        written: int = scorer.fill(es, needs, MADE_BY, run_kind, options)
         print(f'{key}: {len(set(needs))} leaves asked by {[e.name for e in mine]}, {written} written', flush=True)
     return 0
 
