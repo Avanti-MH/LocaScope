@@ -30,7 +30,7 @@ alone), `photo`; `wsi:raw` (the scan window itself) is the baseline of the self 
 bench-real / ad-chroma4.
 `<sim>:raw` (RAW_SIMS) is the simulator's OWN FoV (rotation, scale, stage shift and lens drawn as WinViT's training FoVs are drawn, one draw a query): it is scored beside each simulator's
 `invH` (scorer difference and the `gain_by_domain` figure) and is not pixel-paired with `photo:raw`, so it enters no photo-against-simulation pairing and no verdict.
-EXAMPLES (2026-12-04): the example images of `gain_examples` (one query of stratum hard and one of easy, the images of every source of `gain_by_domain` at that place) are descriptive: they are chosen by a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses, no verdict reads them.
+EXAMPLES (2026-12-04, the rule written before the places it picks were seen): the example images of `gain_examples` (per stratum, hard and easy, two places: one where WinViT finds the place within rank 100 on `photo:raw` and slidewin does not, one the other way; the images of every source of `gain_by_domain` at that place) are descriptive: each is a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses that qualify, no verdict reads them.
 
 THE READING RULES, fixed before any number is seen (the report starts with them and does not change them):
   1. crossing: d = y(WinViT) - y(slidewin) per query, per domain (see 2 above). z is secondary: the two scorers' z have other units.
@@ -77,6 +77,9 @@ STRATA: Tuple[str, ...] = ('hard', 'easy')
 EXAMPLE_EVALSET: str = 'fov'                                                               # the evaluation set the `gain_examples` places are queries of
 EXAMPLE_SEED: int = 20261204                                                               # the seeded draw of the `gain_examples` place of each stratum
 EXAMPLE_PHOTO: str = 'photo:raw'
+EXAMPLE_K: int = 100                                                                       # "finds" = the centre-aligned rank of the true place <= this (the rank-100 line every figure draws)
+#: (label in the file name, the scorer that must find, the scorer that must not) of the `gain_examples` places of a stratum: the finder's rank <= EXAMPLE_K < the other's, on EXAMPLE_PHOTO
+EXAMPLE_GROUPS: Tuple[Tuple[str, str, str], ...] = (('winvit-finds', WINVIT, SLIDEWIN), ('slidewin-finds', SLIDEWIN, WINVIT))
 #: the images of a place, in the order written: the WSI on the photo's grid, each simulator's own FoV (`<sim>:raw`) and its image on the photo's grid (`<sim>:invH`), the photo as it was
 #: taken, the photo turned to its known quarter turn (what the scorer's `photo:raw` is; `wsi:raw`, a window of the scan, has no image-making code: not written)
 EXAMPLE_IMAGES: Tuple[ExampleImage, ...] = (
@@ -173,28 +176,39 @@ def verdict(long: pd.DataFrame) -> str:
 
 
 def example_places(pq: pd.DataFrame, recipe: str, features: Tuple[str, ...]) -> List[Place]:
-    """One place a stratum of STRATA, by a seeded draw (`random.Random(f'{EXAMPLE_SEED}:{stratum}')`) among the queries of the stratum under `recipe` that have a finite `rank` for every
-    feature of `features` on every source `gain_by_domain` draws that has rows (GAIN_SOURCES in the per-query frame `pq`, and EXAMPLE_PHOTO), so the places shown are ones the figure
-    uses; the candidates are sorted by qid (as strings) before the draw. A stratum without a candidate is said and left out."""
+    """Per stratum of STRATA two places, one a label of EXAMPLE_GROUPS: `winvit-finds` (WINVIT's centre-aligned `rank` on EXAMPLE_PHOTO <= EXAMPLE_K, SLIDEWIN's > EXAMPLE_K) and
+    `slidewin-finds` (the other way), each by a seeded draw (`random.Random(f'{EXAMPLE_SEED}:{stratum}:{label}')`) among the qualifying queries of the stratum under `recipe`. The
+    candidates are the queries that have a finite `rank` for every feature of `features` on every source `gain_by_domain` draws that has rows (GAIN_SOURCES in the per-query frame
+    `pq`, and EXAMPLE_PHOTO), so the places shown are ones the figure uses; the qualifying qids are sorted (as strings) before the draw. The number that qualified is printed; a
+    (stratum, label) without a query is said and left out."""
     sub: pd.DataFrame = pq[(pq['recipe'] == recipe) & (pq['measure'] == MEASURE) & pq['feature'].isin(features)]
     drawn: List[str] = [s for s in dict.fromkeys(GAIN_SOURCES + (EXAMPLE_PHOTO,)) if (sub['source'] == s).any()]     # once each: GAIN_SOURCES holds photo:raw too
     wanted: List[str] = [row_id(f, MEASURE, s) for f in features for s in drawn]
+    photo_rows: List[str] = [row_id(f, MEASURE, EXAMPLE_PHOTO) for f in features]
     places: List[Place] = []
     st: str
     for st in STRATA:
         have: pd.DataFrame = sub[(sub['group'] == st) & sub['row'].isin(wanted) & np.isfinite(sub['rank'].astype(np.float64))].drop_duplicates(['qid', 'row'])
         count: pd.Series = have.groupby(have['qid'].astype(str))['row'].nunique()
-        qids: List[str] = sorted(count.index[count == len(wanted)])
-        if not qids:
-            print(f'gain_examples: no query of {st} has a finite rank on every drawn source ({", ".join(drawn)}) [{recipe}] -- no example written', flush=True)
-            continue
-        places.append((f'example_{st}', random.Random(f'{EXAMPLE_SEED}:{st}').choice(qids), f', drawn among {len(qids)} queries with a rank on {len(drawn)} sources'))
+        cands: List[str] = sorted(count.index[count == len(wanted)])
+        photo_rank: pd.DataFrame = have[have['row'].isin(photo_rows)].assign(qid=have['qid'].astype(str)).pivot(index='qid', columns='row', values='rank').reindex(columns=photo_rows).astype(np.float64)
+        label: str
+        finder: str
+        other: str
+        for label, finder, other in EXAMPLE_GROUPS:
+            ok: pd.Series = (photo_rank[row_id(finder, MEASURE, EXAMPLE_PHOTO)] <= float(EXAMPLE_K)) & (photo_rank[row_id(other, MEASURE, EXAMPLE_PHOTO)] > float(EXAMPLE_K))
+            qids: List[str] = sorted(q for q in cands if bool(ok.get(q, False)))
+            print(f'gain_examples: {st} {label}: {len(qids)} of {len(cands)} candidate queries qualify [{recipe}]', flush=True)
+            if not qids:
+                continue
+            places.append((f'example_{st}_{label}', random.Random(f'{EXAMPLE_SEED}:{st}:{label}').choice(qids),
+                           f', {label}: rank {finder} <= {EXAMPLE_K} < rank {other} on {EXAMPLE_PHOTO}, drawn among {len(qids)} queries'))
     return places
 
 
 @figure('gain_examples')
 def gain_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The images behind `gain_by_domain`: at one place of each stratum (`example_places`) the images of EXAMPLE_IMAGES, one PNG each at its native pixels, nothing drawn on it,
+    """The images behind `gain_by_domain`: at the two places of each stratum (`example_places`) the images of EXAMPLE_IMAGES, one PNG each at its native pixels, nothing drawn on it,
     `example_<stratum>_<slide8>_<index>_<source with ':' as '-'>.png` in `out`. Descriptive, no statistic. Returns the first path written."""
     places: List[Place] = example_places(pq, spec.recipe, tuple(f for pair in spec.pairs for f in pair))
     written: List[Path] = write_examples('gain_examples', EXAMPLE_EVALSET, places, EXAMPLE_IMAGES, out)

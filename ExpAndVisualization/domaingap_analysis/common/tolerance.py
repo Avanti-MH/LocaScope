@@ -28,15 +28,15 @@ from ExpAndVisualization.core.slides.photos import SCALES, TURNS                
 from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                                     # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                     # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, ink_of, red_lines     # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.signals import KNOWN, P_GROUP, REAL, STRATA, row_of          # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.signals import KNOWN, P_GROUP, PHASE_SIGNALS, REAL, STRATA, row_of          # noqa: E402
 
 SPACE: str = 'tolerance'                      # the score space (paths.score_root): these sources never go into the shared tile256 files
 EVALSET: str = 'tile256'
 LP: str = 'sig:lp-8+24'
 SIGNALS: Tuple[str, ...] = ('sig:grey', 'sig:bp-8+24', 'sig:mono-8+24', 'sig:poc-8+24', LP, 'fm:uni2-cls_avg')   # drawn in this order, one colour each (ink_of)
 OTHERS: Tuple[str, ...] = tuple(f for f in SIGNALS if f != LP)
-REPORT_ONLY: Tuple[str, ...] = (P_GROUP,)                                   # drawn and tabled, never in a verdict (OTHERS is the verdicts' set)
-LINES: Tuple[str, ...] = SIGNALS[:-1] + REPORT_ONLY + SIGNALS[-1:]          # the lines in drawing order: the signals, the P group, uni2 last
+REPORT_ONLY: Tuple[str, ...] = PHASE_SIGNALS + (P_GROUP,)                   # drawn and tabled, never in a verdict (OTHERS is the verdicts' set)
+LINES: Tuple[str, ...] = SIGNALS[:-1] + REPORT_ONLY + SIGNALS[-1:]          # the lines in drawing order: the signals, pc, bp1-8-wimg, the P group, uni2 last (as C3's R100_ORDER)
 SCALE_VALUES: Tuple[float, ...] = (0.80, 0.89, 0.95, 1.00, 1.05, 1.12, 1.25)
 TURN_VALUES: Tuple[float, ...] = (0.0, 2.0, 5.0, 10.0, 20.0)
 IMAGING_VALUES: Tuple[float, ...] = (0.0,) + tuple(float(k) for k in IMAGING_LEVELS)
@@ -257,7 +257,7 @@ def verdict_photo(long: pd.DataFrame) -> str:
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 SHARED_CLAIM: str = (
-    'THE SIGNALS (one band, 8 + 24): grey, bp, mono, poc, lp, and uni2 cls_avg. `sig:poc-8+24` is the poc of lp\'s band: unit phasors on the rings 1..127 under a fixed amplitude, the '
+    'THE SIGNALS (one band, 8 + 24): grey, bp, mono, poc, lp, and uni2 cls_avg; drawn and tabled only (never in a verdict, added 2026-12-04): phase congruency, bp1-8-wimg and the P group (xP2'"'"'s target). `sig:poc-8+24` is the poc of lp\'s band: unit phasors on the rings 1..127 under a fixed amplitude, the '
     'envelope of lp\'s two log-Gabor filters (f0 = 8, 24, sigma / f0 = 0.55), each band the same total weight; shift searched +-64 px. THE POINTS: every query is the aligned one '
     '(H geometry) with one error added, read under `realistic` (the four quarter turns are candidates), on the queries that have every point. A raw point (triangle) is the query at its '
     'own scale and turn; its x is the median |error| from the real photos\' s and phi (it only places the mark, nothing is chosen by it). An added error on an aligned query is a mechanism '

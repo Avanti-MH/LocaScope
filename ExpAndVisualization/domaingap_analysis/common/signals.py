@@ -25,6 +25,7 @@ FM_MEASURE: Dict[str, str] = {'fm:uni2-cls_avg': 'FM uni2 cls_avg cosine', 'fm:g
 #: the P group: CoAE xP2's place target's signals as ONE matcher (`sig:cofig`, core/features/sig.py: lp 8 + 24, pc, bp1-8-wimg; each channel normalised on its own, the ten
 #: channels weighted equally, as the target's loss weighs its channels, each by its own sd). A stand-in for what the target holds, not the training loss. Report only.
 P_GROUP: str = 'sig:cofig'
+PHASE_SIGNALS: Tuple[str, ...] = ('phase:cofig-pc', 'phase:cofig-tw1-8')                  # xP2's target channels as single signals: phase congruency, the band-pass image bp1-8-wimg
 
 
 def measure_of(feature: str, kind: str = SEARCHED) -> str:

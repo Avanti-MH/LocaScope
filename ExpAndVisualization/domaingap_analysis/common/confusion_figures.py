@@ -28,9 +28,12 @@ SCORE_DIST: str = 'score_dist'
 CONFUSERS: str = 'confusers'
 PAIRS: str = 'pairs'
 PAIR_FOUND: float = 0.5                         # a dot of the pairs figure is filled when the marking row's hit<DIST_K>_lattice is at least this
-PAIRS_IN: Tuple[float, float] = (8.2, 2.5)      # width of one stratum's three panels and height of a pair's row, inches
+PAIRS_IN: Tuple[float, float] = (8.2, 3.2)    # width of one stratum's three panels and height of a pair's row, inches
 PAIRS_DOT: float = 9.0                          # area of a dot of the pairs figure
 PAIRS_BINS: int = 20                            # bins of the neg_corr and top_overlap histograms
+PAIRS_HIST_ALPHA: float = 0.35                  # both histograms in INK at this alpha (neutral: they are not a feature's)
+PAIRS_TEXT_Y: float = -0.32                     # the quadrant counts below a scatter panel (axes fraction, under the x label), one a line
+PAIRS_TEXT_STEP: float = 0.11
 Y_FLOOR: float = 1e-6
 X_PAD: float = 0.5
 CONFUSER_INK: str = '#8c8c8c'
@@ -128,9 +131,9 @@ def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 @figure(PAIRS)
 def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """`pairs_<recipe>.png`: a row of panels per pair of signals (A, B; the pairs of `frame`, in its order), per stratum (`GROUPS`) three panels: (scatter) x = z of A, y = z of B,
-    one dot a query, dashed lines at the medians of the queries' own rank-DIST_K lines (the four quadrants; in each corner the count, in the lower left, 'neither', how many of
-    them the marking row finds), a dot filled dark when the marking row (hit<DIST_K>_lattice >= PAIR_FOUND) finds the place, hollow grey when not; (histograms) neg_corr and
-    top_overlap of the queries, the median printed. Draws the frame of `core.card.confusion.pair_frame`; computes no statistic but the counts and medians printed. Returns the path
+    one dot a query, dashed lines at the medians of the queries' own rank-DIST_K lines (the four quadrants; below the panel, under its x label, the counts and, on a second line,
+    'neither' with how many of them the marking row finds), a dot filled dark when the marking row (hit<DIST_K>_lattice >= PAIR_FOUND) finds the place, hollow grey when not; (histograms) neg_corr and
+    top_overlap of the queries in one neutral grey, the median printed. Draws the frame of `core.card.confusion.pair_frame`; computes no statistic but the counts and medians printed. Returns the path
     (`out` when the frame has no row of the recipe)."""
     labels: Dict[str, str] = dict(spec.labels)
     data: pd.DataFrame = frame[frame['recipe'] == spec.recipe]
@@ -143,7 +146,7 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     axes: np.ndarray
     fig, axes = plt.subplots(len(pairs), n_cols, figsize=(PAIRS_IN[0] * len(GROUPS), PAIRS_IN[1] * len(pairs)), squeeze=False,
                              gridspec_kw={'width_ratios': [2.2, 1.0, 1.0] * len(GROUPS)})
-    fig.subplots_adjust(left=0.05, right=0.99, top=0.95, bottom=0.07, wspace=0.32, hspace=0.45)
+    fig.subplots_adjust(left=0.05, right=0.99, top=0.95, bottom=0.07, wspace=0.32, hspace=0.95)
     pi: int
     a_row: str
     b_row: str
@@ -175,26 +178,22 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             a_ok: np.ndarray = x >= tx
             b_ok: np.ndarray = y >= ty
             neither: np.ndarray = ~a_ok & ~b_ok
-            corners: List[Tuple[float, float, str, str, str]] = [
-                (0.98, 0.98, 'right', 'top', f'both: {int((a_ok & b_ok).sum())}'),
-                (0.02, 0.98, 'left', 'top', f'{feature_label(fb, labels)} only: {int((~a_ok & b_ok).sum())}'),
-                (0.98, 0.02, 'right', 'bottom', f'{feature_label(fa, labels)} only: {int((a_ok & ~b_ok).sum())}'),
-                (0.02, 0.02, 'left', 'bottom', f'neither: {int(neither.sum())}, found by the P group: {int((neither & found).sum())}')]
-            cx: float
-            cy: float
-            ha: str
-            va: str
-            text: str
-            for cx, cy, ha, va, text in corners:
-                ax.text(cx, cy, text, transform=ax.transAxes, ha=ha, va=va, fontsize=6.5, color=INK, zorder=5)
+            # below the panel, under the x label: the counts of the four quadrants, then the neither line (inside the panel they lay over the dots)
+            counts: List[str] = [f'both: {int((a_ok & b_ok).sum())}', f'{feature_label(fa, labels)} only: {int((a_ok & ~b_ok).sum())}',
+                                 f'{feature_label(fb, labels)} only: {int((~a_ok & b_ok).sum())}']
+            below: List[str] = ['   '.join(counts), f'neither: {int(neither.sum())}, found by the P group: {int((neither & found).sum())}']
+            li: int
+            line: str
+            for li, line in enumerate(below):
+                ax.text(0.0, PAIRS_TEXT_Y - PAIRS_TEXT_STEP * li, line, transform=ax.transAxes, ha='left', va='top', fontsize=6.5, color=INK)
             col: str
             ci: int
-            for ci, (col, name, colour) in enumerate((('neg_corr', 'neg_corr', ink_of(fa)), ('top_overlap', 'top_overlap', ink_of(fb)))):
+            for ci, (col, name) in enumerate((('neg_corr', 'neg_corr'), ('top_overlap', 'top_overlap'))):
                 hx: plt.Axes = axes[pi][3 * gi + 1 + ci]
                 style_axes(hx)
                 vals: np.ndarray = sub[col].to_numpy(np.float64)
                 vals = vals[np.isfinite(vals)]
-                hx.hist(vals, bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=colour, alpha=0.8)
+                hx.hist(vals, bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=INK, alpha=PAIRS_HIST_ALPHA)
                 hx.set_xlabel(name, fontsize=7)
                 hx.set_title(f'median {float(np.median(vals)):.2f}' if len(vals) else 'no value', fontsize=7, loc='left')
                 if ci == 0:
@@ -207,6 +206,7 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                           f'lines are the medians of the queries\' own rank-{DIST_K} lines, so the quadrants are: both signals within rank {DIST_K}, one of them, neither. neg_corr = the '
                           'weighted Pearson correlation, over the query\'s own negatives, of A\'s and B\'s scores; top_overlap = the share of the confusers above the rank-100 line that both signals share, by weight. '
                           'Low = A and B are fooled by different places (complementary information); neg_corr near 1 = the same confusers (combining only averages noise). '
+                          'The counts use each query\'s own rank-100 line; the dashed lines are only their medians, so dots near a line may sit in another quadrant than they are counted in. '
                           'Real photos: describes, does not select the signals.', 10)
     path: Path = out / f'{PAIRS}_{spec.recipe}.png'
     fig.savefig(path, dpi=DPI, bbox_inches='tight')

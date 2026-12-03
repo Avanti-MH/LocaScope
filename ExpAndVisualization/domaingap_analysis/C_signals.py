@@ -16,6 +16,7 @@ place against the offset of its centre, for the same domain (`wsi:raw`), the pho
 """
 from __future__ import annotations
 
+import random
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -38,8 +39,8 @@ from ExpAndVisualization.domaingap_analysis.common.examples import Place, domain
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                           # noqa: E402  (the import registers the figure)
 from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, SEARCHED, SHIFT0, ink_of, red_lines   # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.signals import (CONTEXT, KNOWN, P_GROUP, R100_CEILING, R100_REAL, REAL, STRATA, back_srcs, combine, grid_srcs,   # noqa: E402
-                                                                   interval_of, paired, row_of, turn_of)
+from ExpAndVisualization.domaingap_analysis.common.signals import (CONTEXT, KNOWN, P_GROUP, PHASE_SIGNALS, R100_CEILING, R100_REAL, REAL, STRATA, back_srcs,   # noqa: E402
+                                                                   combine, grid_srcs, interval_of, paired, row_of, turn_of)
 from ExpAndVisualization.domaingap_analysis.common.tolerance import photo_experiment, sim_experiment          # noqa: E402
 
 SIX: Tuple[str, ...] = ('photo', 'swap-PaWp', 'swap-WaPp', 'sim-ad-chroma4', 'swap-SaWp', 'swap-WaSp')
@@ -48,8 +49,10 @@ EXAMPLE_FEATURES: Tuple[str, ...] = ('sig:grey', 'sig:lp-8+24')
 EXAMPLE_EVALSET: str = 'tile256'                                    # the evaluation set the `swap_examples` places are queries of
 EXAMPLE_STRATUM: str = 'hard'                                     # the stratum the `swap_examples` photos are taken from
 EXAMPLE_SOURCE: str = 'photo:raw'                                   # the query source whose ranks choose them (recipe: the spec's, `realistic`)
-#: (label in the file name, sign) of the `swap_examples` groups: sign * (grey rank - lp rank) > 0, the largest first: grey's rank worse than lp's | better than lp's
-EXAMPLE_GROUPS: Tuple[Tuple[str, int], ...] = (('grey-loses', 1), ('grey-wins', -1))
+EXAMPLE_K: int = 100                                                # "finds" = the centre-aligned rank of the true place <= this (the rank-100 line every figure draws)
+EXAMPLE_SEED: int = 20261204                                        # the seeded draw of the `swap_examples` place of each group
+#: (label in the file name, index into EXAMPLE_FEATURES of the feature that must find) of the `swap_examples` groups: that feature's rank <= EXAMPLE_K and the other's > EXAMPLE_K
+EXAMPLE_GROUPS: Tuple[Tuple[str, int], ...] = (('lp-finds', 1), ('grey-finds', 0))
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -79,9 +82,9 @@ CLAIMS: Dict[str, str] = {
     'a': CONTEXT + '\n\n(a) CLAIM. The identity of a place is in the phase, not in the amplitude. TEST. On amplitude-phase swaps a matcher follows the phase: z(X amplitude + WSI phase) - z(WSI) has an '
          'interval that contains 0 and z(WSI amplitude + X phase) - z(X) has an interval that contains 0, X = the simulation (pixel-aligned: the main read; the photo pair carries H\'s error). '
          'Does not hold = the matcher follows the amplitude. CONTROLS. The simulator pair is the reference; the real pair is listed (a ceiling: `H` geometry). EXAMPLES. The two photos of '
-         '`swap_examples` are chosen by a rule, written on 2026-12-03 after the earlier examples (two photos named by hand) had been seen: stratum hard, `photo:raw`, `realistic`, the '
-         'centre-aligned rank of the true place under `sig:grey` and `sig:lp-8+24`; one photo where grey\'s rank is worse than lp\'s (the largest difference), one where it is better '
-         '(the largest difference), ties by qid; descriptive, no verdict. IF IT DOES NOT HOLD. "The identity '
+         '`swap_examples` are chosen by a rule, written on 2026-12-04 before the photos it picks were seen: of the hard photos (`photo:raw`, `realistic`, the centre-aligned rank '
+         'of the true place under `sig:grey` and `sig:lp-8+24`), one where lp finds the place within rank 100 and grey does not, one the other way, each a seeded draw among those '
+         'that qualify; descriptive, no verdict reads them. IF IT DOES NOT HOLD. "The identity '
          'is carried by phase and amplitude together; phase alone still finds the place (S_phasetiles)": phase stays the choice, justified by contrast invariance being given by construction.'}
 
 
@@ -103,26 +106,31 @@ def verdict_a(long: pd.DataFrame) -> str:
 
 def choose_examples(pq: pd.DataFrame, recipe: str) -> Dict[str, Optional[Tuple[str, float, float]]]:
     """Per label of EXAMPLE_GROUPS the chosen query of the per-query frame `pq` (the centre-aligned `rank` of the true place, as the C4 examples read it): of the queries of
-    EXAMPLE_STRATUM under `recipe` with a finite rank in the EXAMPLE_SOURCE rows of both EXAMPLE_FEATURES, the one with the largest sign * (first rank - second rank) > 0, ties by
-    qid (as strings). Value (qid, first feature's rank, second feature's rank); None when the group is empty."""
+    EXAMPLE_STRATUM under `recipe` with a finite rank in the EXAMPLE_SOURCE rows of both EXAMPLE_FEATURES, those where the group's finder (its index into EXAMPLE_FEATURES) has
+    rank <= EXAMPLE_K and the other feature has rank > EXAMPLE_K; one of them by the seeded draw `random.Random(f'{EXAMPLE_SEED}:{label}')` over the sorted qids (as strings).
+    The number that qualified is printed per group. Value (qid, first feature's rank, second feature's rank); None when the group is empty."""
     rows: Tuple[str, ...] = tuple(row_of(f, EXAMPLE_SOURCE) for f in EXAMPLE_FEATURES)
     sub: pd.DataFrame = pq[(pq['recipe'] == recipe) & (pq['group'] == EXAMPLE_STRATUM)]
     ranks: List[pd.Series] = [sub[sub['row'] == r].drop_duplicates('qid').set_index('qid')['rank'].astype(np.float64) for r in rows]
     both: pd.DataFrame = pd.concat(ranks, axis=1, keys=['first', 'second'], join='inner').dropna()
-    diff: pd.Series = both['first'] - both['second']
+    found: pd.DataFrame = both <= float(EXAMPLE_K)
     chosen: Dict[str, Optional[Tuple[str, float, float]]] = {}
     label: str
-    sign: int
-    for label, sign in EXAMPLE_GROUPS:
-        qids: List[str] = sorted((str(q) for q in diff.index[sign * diff.to_numpy() > 0]), key=lambda q: (-abs(float(diff[q])), q))
-        chosen[label] = (qids[0], float(both['first'][qids[0]]), float(both['second'][qids[0]])) if qids else None
+    finder: int
+    for label, finder in EXAMPLE_GROUPS:
+        wins: pd.Series = found.iloc[:, finder]
+        loses: pd.Series = ~found.iloc[:, 1 - finder]
+        qids: List[str] = sorted(str(q) for q in both.index[(wins & loses).to_numpy()])
+        print(f'swap_examples: {label}: {len(qids)} queries of {EXAMPLE_STRATUM} qualify ({" / ".join(EXAMPLE_FEATURES)}, {EXAMPLE_SOURCE}, {recipe})', flush=True)
+        qid: str = random.Random(f'{EXAMPLE_SEED}:{label}').choice(qids) if qids else ''
+        chosen[label] = (qid, float(both['first'][qid]), float(both['second'][qid])) if qids else None
     return chosen
 
 
 @figure('swap_examples')
 def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The images of the six domains of C1 at two places: what the swap does to a photo. The places are chosen by `choose_examples` from the ranks of `pq` (grey's rank worse
-    than lp's, then better, the largest difference of each). One PNG per chosen query in the evaluation set and domain of SIX, `swap_<label>_<slide>_<index>_<domain>.png` in
+    """The images of the six domains of C1 at two places: what the swap does to a photo. The places are chosen by `choose_examples` from the ranks of `pq` (one place where lp finds
+    the place within rank EXAMPLE_K and grey does not, one the other way, a seeded draw each). One PNG per chosen query in the evaluation set and domain of SIX, `swap_<label>_<slide>_<index>_<domain>.png` in
     `out` (`<slide>` the first 8 characters of the slide name): the image at its native pixels, nothing drawn on it. A group with no query is said and not written. Returns the
     first path written."""
     chosen: Dict[str, Optional[Tuple[str, float, float]]] = choose_examples(pq, spec.recipe)
@@ -146,7 +154,6 @@ def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 
 #: the signals of C3 (and of C2 sim / C2 photo) at ONE band, 8 + 24 (poc's rings 4-48: `common/signals.py`), in the order drawn, then the FM
 SIGNAL_ORDER: Tuple[str, ...] = ('sig:grey', 'sig:bp-8+24', 'sig:mono-8+24', 'sig:poc-4-48', 'sig:lp-8+24', 'fm:uni2-cls_avg')
-PHASE_SIGNALS: Tuple[str, ...] = ('phase:cofig-pc', 'phase:cofig-tw1-8')                  # xP2's target channels as single signals: phase congruency, the band-pass image bp1-8-wimg
 R100_ORDER: Tuple[str, ...] = SIGNAL_ORDER[:-1] + PHASE_SIGNALS + (P_GROUP,) + SIGNAL_ORDER[-1:]    # C3's x axis: the signals, pc and bp1-8-wimg, the P group, uni2 last (C4 confusion draws the same lines)
 R100_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H')
 R100_DODGE: float = 0.12                                    # x distance between the hollow and the filled point of one signal
