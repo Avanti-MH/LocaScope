@@ -1,4 +1,4 @@
-"""B_gap_factors -- the question: is what stops WinViT the domain gap? An attribution by exclusion, not a description (spec_evalset 7, B).
+"""A_phenomenon -- the question: is what stops WinViT the domain gap? An attribution by exclusion, not a description (spec_evalset 7, B).
 
 CONTEXT. Observation (A): at the same place and geometry, the search trained on simulated photos (uni2 + WinViT) finds the simulated photo and not the real one; the untrained uni2 + slidewin
 does not show the gap. B asks for the cause. Its result (even simulators that match the real photos in the FM's scalar statistics are not enough) goes to C.
@@ -40,12 +40,12 @@ WHAT IT CAN AND CANNOT SAY: `photo - sim` is everything the simulator lacks (opt
 NOT BUILT: the split by `h_origin` and the removal of the validation photos (the card's tables cannot filter rows by those columns); the overlap of the evaluation slides with WinViT's
 training slides (not checked). Excluded by a table here: the ground truth's position error (`shift`), the interpolation (`photo-rt`).
 
-    python -m ExpAndVisualization.domaingap_analysis.B_gap_factors <score|report> [all] [resume|fresh]
+    python -m ExpAndVisualization.domaingap_analysis.A_phenomenon <score|report> [all] [resume|fresh]
 """
 from __future__ import annotations
 
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import pandas as pd
 
@@ -85,20 +85,6 @@ def did(recipe: str, c1: str, c2: str) -> TableSpec:
     return TableSpec('did', recipe, pair=(row(WINVIT, c1), row(SLIDEWIN, c1), row(WINVIT, c2), row(SLIDEWIN, c2)))
 
 
-#: the untrained FM feature on the tile set (the score files M1Real reads): its loss to the real gap against the simulated gap and against the geometry alone
-TILE_SET: str = 'tile256'
-TILE_FEATURE: str = 'fm:uni2-cls_avg'
-TILE_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H', 'wsi:raw', 'wsi:invH', 'sim-ad-chroma4:invH') + RAW_SIMS      # + the simulators' own FoVs (M1Real scores them on tile256)
-
-
-def tile_figures() -> Tuple[FigureSpec, ...]:
-    """scatter_e30 and the shift curves (e30 and the share in the top 30) of the FM feature on the tile set, only the sources of the claim: the real gap costs the untrained feature as
-    much as the simulated gap does, and the cost is photometric (`photo:H`, `wsi:invH`: geometry) not geometric."""
-    rows: Tuple[str, ...] = tuple(f'{TILE_FEATURE}|*|{s}' for s in TILE_SOURCES)
-    common: Dict[str, object] = dict(rows=rows, evalset=TILE_SET, features=(TILE_FEATURE,), tag='_tile256')
-    return (FigureSpec('scatter_e30', REAL, **common), FigureSpec('shift', REAL, **common), FigureSpec('shift', REAL, stat='hit30', **common))     # type: ignore[arg-type]
-
-
 def experiment() -> Experiment:
     raw: Tuple[str, ...] = tuple(grid_source(d) for d in DOMAINS) + ('wsi:raw',)
     sources: Tuple[str, ...] = raw + RAW_SIMS + tuple(back_source(d) for d in H_DOMAINS)
@@ -123,8 +109,8 @@ def experiment() -> Experiment:
     # the ground truth's position error: both scorers' share within the top 30 against the radius of the soft positives, on the photo and on the simulation
     tables += [TableSpec('shift', REAL, rows=tuple(row(f, s) for f in (WINVIT, SLIDEWIN) for s in ('photo:raw', 'sim-ad-chroma4:invH')), stat='hit30')]
     return Experiment(
-        'B_gap_factors', 'Is what stops WinViT the domain gap (same places, same geometry, same features, same candidates; only the window scorer and the domain change)?',
-        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM),) + tile_figures(),
+        'A_phenomenon', 'Is what stops WinViT the domain gap (same places, same geometry, same features, same candidates; only the window scorer and the domain change)?',
+        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM),),
         claim=(__doc__ or '').split('THE READING RULES')[0].strip(), verdict=verdict)
 
 

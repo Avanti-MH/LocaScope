@@ -1,4 +1,4 @@
-"""E_phasetiles_search -- the question: is there a method as accurate as phasetiles and as fast as slidewin? The candidate is CoAE (the P family) + WinViT.
+"""S_phasetiles -- the question: is there a method as accurate as phasetiles and as fast as slidewin? The candidate is CoAE (the P family) + WinViT.
 
 CONTEXT. Observation: the signal D chose, searched directly (phasetiles), finds the photos, but costs more a photo than slidewin. Claim: both can be had at once. Its result (CoAE +
 WinViT does it) is explained by F.
@@ -19,9 +19,9 @@ WinViT does it) is explained by F.
    photo, below FullScan: it is the benchmark for accuracy, not an infeasible method).
 
 Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (not changed) reads them. This file is the table file
-`tables/E_phasetiles_search.tsv` (the columns `core/screening.py` documents: row, col, stage3, s2, s3, cache, s1), the paired counts and one figure, `found_vs_cost`.
+`tables/S_phasetiles.tsv` (the columns `core/screening.py` documents: row, col, stage3, s2, s3, cache, s1), the paired counts and one figure, `found_vs_cost`.
 
-    python -m ExpAndVisualization.domaingap_analysis.E_phasetiles_search     -> results/domaingap_analysis/E_phasetiles_search/{long.tsv,table.md,paired.tsv,found_vs_cost.png}
+    python -m ExpAndVisualization.domaingap_analysis.S_phasetiles     -> results/domaingap_analysis/S_phasetiles/{long.tsv,table.md,paired.tsv,found_vs_cost.png}
 
 Conditions to state with the numbers: phasetiles searches the level stage 1 gives; the times are the cache's `t_s`, taken on different nodes in different jobs. If D's winner is not (8, 24)
 the extra line comes from one more screening run (-J ExpRealTest, STAGE2=phasetiles:localphase EXTRA="--stage2-freqs <f...>"), a validation, not a choice on real photos.
@@ -44,7 +44,7 @@ from ExpAndVisualization.core import screening                                  
 from ExpAndVisualization.core.screening import Found, Key, Line, Population                             # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import OUT                                      # noqa: E402
 
-NAME: str = 'E_phasetiles_search'
+NAME: str = 'S_phasetiles'
 TABLE: Path = Path(__file__).parent / 'tables' / f'{NAME}.tsv'
 
 RowKey = Tuple[str, str]                                           # (row, col) of a line of the table file

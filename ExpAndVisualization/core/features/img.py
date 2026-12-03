@@ -1,5 +1,5 @@
 """The feature family `img:<kind>`: what a tile's pixels say with no model (luminance and colour, sharpness, noise, spectrum, blockiness, illumination). It exists to ask where a real
-photo stands against simulated ones in plain image properties (`C_outside_domains`); it puts itself into `FEATURES` (`core/features/__init__.py` imports this file: that is what
+photo stands against simulated ones in plain image properties (the retired `C_outside_domains`; no analysis reads it now); it puts itself into `FEATURES` (`core/features/__init__.py` imports this file: that is what
 makes `img` a feature prefix).
 
     img:scalars  one measure a statistic (`IMAGE_STATS`); the score of query tile q against candidate tile c is v(q) - v(c): a SIGNED DIFFERENCE, not a similarity

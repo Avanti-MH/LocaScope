@@ -1,5 +1,5 @@
-"""The figures of the domain-gap analyses (registered into `core.figures.FIGURES` with `@figure`): the e30 scatter, the shift curves, the arms grids and the gain by domain, and the
-helpers B, C and F read their long tables with. They draw per-query frames and the card's tables; the means and intervals come from `core.card`."""
+"""The figures of the domain-gap analyses (registered into `core.figures.FIGURES` with `@figure`): the shift curves, the arms grids, the gain by domain and
+the whole pipeline's found by search head, and the helpers the analyses read their long tables with. They draw per-query frames and the card's tables; the means and intervals come from `core.card`."""
 from __future__ import annotations
 
 import textwrap
@@ -17,8 +17,8 @@ from matplotlib.lines import Line2D      # noqa: E402
 from ExpAndVisualization.core.card.boot import Boot, Z95                                                         # noqa: E402
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec, population_arrays, population_side, select_rows     # noqa: E402
-from ExpAndVisualization.core.figures import (CLOUD_ALPHA, CLOUD_PX, CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, HUES, INK, INK_SOFT,   # noqa: E402
-                                              LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, direct_labels, domain_label, family_of, feature_label,
+from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, HUES, INK, INK_SOFT,   # noqa: E402
+                                              LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, domain_label, family_of, feature_label,
                                               feature_of, figure, legends, mark, ramp, source_colour, source_label, source_of, style_axes, wrapped_suptitle)
 
 
@@ -44,57 +44,6 @@ def interval_of(resamples: np.ndarray) -> Tuple[float, float]:
     if not len(fin):
         return float('nan'), float('nan')
     return float(np.percentile(fin, Z95[0])), float(np.percentile(fin, Z95[1]))
-
-
-@figure('scatter_e30')
-def scatter_e30(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = spread x (1 - consumed) (the positive's distance above the negatives' mean, in sd units), y = t30 (the 30th negative's distance above the mean, same units); a row is
-    its population point with the slide-bootstrap interval on both axes (`spec.points`: also the per-query points); shape = model, colour = query domain. The diagonal y = x is
-    e30 = 0, the top-30 boundary: below it (x > y) the positive is within the top 30."""
-    sub: pd.DataFrame = derived(pq[pq['recipe'] == spec.recipe])
-    ts: TableSpec = TableSpec('rank', spec.recipe, spec.rows)
-    labels: Dict[str, str] = dict(spec.labels)
-    gw: Dict[str, float] = dict(spec.group_weights)
-    fig: plt.Figure
-    ax: plt.Axes
-    fig, ax = plt.subplots(figsize=(7, 6))
-    rids: List[str] = select_rows(sub, ts)
-    rid: str
-    named: List[Tuple[float, float, str]] = []
-    for rid in rids:
-        colour: str = source_colour(source_of(rid))
-        marker: str = MARKERS.of(feature_of(rid))
-        f: pd.DataFrame = sub[sub['row'] == rid]
-        w: np.ndarray = f['group'].map(gw).fillna(1.0).to_numpy(dtype=np.float64)
-        boot: Boot = Boot(f['slide'].to_numpy())
-        pts: Dict[str, float]
-        bts: Dict[str, np.ndarray]
-        pts, bts = population_e30(f, w, boot)
-        x: float = pts['spread_x_1mc']
-        y: float = pts['t']
-        xl: Tuple[float, float] = interval_of(bts['spread_x_1mc'])
-        yl: Tuple[float, float] = interval_of(bts['t'])
-        if spec.points:
-            ax.scatter(f['z_id'], f[f't{E30_K}'], s=(CLOUD_PX * PX) ** 2, marker=marker, color=colour, alpha=CLOUD_ALPHA, linewidths=0, zorder=1)
-        mark(ax, x, y, marker, colour, (x - xl[0], xl[1] - x), (y - yl[0], yl[1] - y))
-        named.append((x, y, source_label(source_of(rid))))
-    xlim: Tuple[float, float] = ax.get_xlim()
-    ylim: Tuple[float, float] = ax.get_ylim()
-    lim: np.ndarray = np.array([min(xlim[0], ylim[0]), max(xlim[1], ylim[1])])
-    ax.plot(lim, lim, color=REFERENCE, lw=1.0, ls='--', zorder=1)        # e30 = 0, clipped to the data's own ranges (each axis fits its points, no shared square)
-    ax.set_xlim(xlim)
-    ax.set_ylim(ylim)
-    # population z-scores (ratios of means over the queries): spread x (1 - consumed) reduces to the positive's z, t30 is the 30th negative's z
-    ax.set_xlabel(r'$z^{+} = \langle s^{+} - \mu \rangle \,/\, \langle \sigma \rangle$')
-    ax.set_ylabel(r'$z_{(30)} = \langle s_{(30)} - \mu \rangle \,/\, \langle \sigma \rangle$')
-    style_axes(ax)
-    ax.set_title(f'Positive against the 30th negative: each model (shape) on each query domain (colour) [{spec.recipe}]', fontsize=9)
-    legends(ax, list(dict.fromkeys(feature_of(r) for r in rids)), list(dict.fromkeys(source_of(r) for r in rids)), labels, 'e30 = 0 (below it: within the top 30)')
-    direct_labels(fig, ax, named)
-    path: Path = out / f'scatter_e30{spec.tag}_{spec.recipe}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
-    return path
 
 
 def curve_of(f: pd.DataFrame, radii: List[int], stat: str) -> List[float]:

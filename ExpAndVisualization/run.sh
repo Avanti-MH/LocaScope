@@ -8,7 +8,7 @@
 #   MODE=test TESTS=card,outside,datasets,queries,scorer sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh rewrites a score file with ONLY this job's sources: every source another experiment wrote into it is lost. Use RUN=resume (it merges per source); never run two jobs that write the same feature's files at once.
-#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the analysis files A-F.
+#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signal_direction, D_signal_validation, E_closed_loop, S_phasetiles.
 #SBATCH --job-name=ExpEvalSet
 #SBATCH --partition=8gpus
 #SBATCH --time=01:00:00
@@ -42,8 +42,8 @@ case "$MODE" in
     python -u -m ExpAndVisualization.core.evalsets.sets "$SET" "$RUN" || rc=$?
     ;;
   analysis)
-    # one analysis file of domaingap_analysis (D_signal_choice, B_gap_factors, C_outside_domains, M1_real): its experiments, the score step or the report
-    #   MODE=analysis ANALYSIS=D_signal_choice STEP=score|report NAMES=a,b|all PART=k/n(score only: every n-th feature from the k-th) RUN=resume
+    # one analysis file of domaingap_analysis (A_phenomenon, C_signal_direction, D_signal_validation, E_closed_loop, M1_real): its experiments, the score step or the report
+    #   MODE=analysis ANALYSIS=D_signal_validation STEP=score|report NAMES=r100,a,ladder,d|all PART=k/n(score only: every n-th feature from the k-th) RUN=resume
     ANALYSIS="${ANALYSIS:?ANALYSIS=<module of domaingap_analysis>}"
     python -u -m "ExpAndVisualization.domaingap_analysis.$ANALYSIS" "${STEP:-report}" "${NAMES:-all}" "$RUN" ${PART:-} || rc=$?
     ;;

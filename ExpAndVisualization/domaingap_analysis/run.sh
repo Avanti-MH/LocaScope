@@ -1,14 +1,14 @@
 #!/bin/bash
-# domaingap_analysis A (A_problem_demo): the pipeline on the simulated photos of the evaluation set `fov` (the screening-list photos), one cache job (ExpGapDemo).
+# domaingap_analysis B (B_intervention): the pipeline on the simulated photos of the evaluation set `fov` (the screening-list photos), one cache job (ExpGapDemo).
 # The real photo's result is NOT run: the report reads it from ExpRealTest (same stage 1, arms and list).
-# The simulated domains of a slide are ONE photo set (photos.tsv): a unit of work is one (arm, slide) = one A_problem_demo.py run = one run_slide_stages call with all the
+# The simulated domains of a slide are ONE photo set (photos.tsv): a unit of work is one (arm, slide) = one B_intervention.py run = one run_slide_stages call with all the
 # slide's simulated shots, so the stage-2 map of the slide is built once per arm, and the entries are one cache entry a (slide, arm); a unit whose entries exist is skipped.
 # Scheduling (the pinning of deploy/slurm/_realtest.sh, a queue instead of its fixed groups): the units are queued big slides first, the job's 8 GPUs each run a worker
 # pinned to its own 12 cpus (realtest_cpusets / realtest_pin), and a worker that is done takes the next unit (a flock'ed counter): no per-arm barrier, no idle GPU while
 # one big slide of one arm is still running.
 #   MODE=run     [DOMAINS=sim-ad-chroma4,sim-only-blur,sim-only-colour] [ARMS=slidewin_uni2,winvit_uni2,...]  -J ExpGapDemo     -> result/cache/ExpGapDemo/
-#   MODE=report  [ARMS=...]  (no model: sbatch --gpus-per-node=1 --cpus-per-task=12 --mem=60G)                                  -> results/domaingap_analysis/A_problem_demo/
-# Knobs: DOMAINS (comma list of simulated domains, written to photos.tsv at the start of a run), ARMS (labels of tables/A_problem_demo.tsv, default all), ROUTE (stage1 |
+#   MODE=report  [ARMS=...]  (no model: sbatch --gpus-per-node=1 --cpus-per-task=12 --mem=60G)                                  -> results/domaingap_analysis/B_intervention/
+# Knobs: DOMAINS (comma list of simulated domains, written to photos.tsv at the start of a run), ARMS (labels of tables/B_intervention.tsv, default all), ROUTE (stage1 |
 #   oracle | both, default both), LIMIT (the first N shots of each slide: a smoke run), SLIDES (slide indices, e.g. "3"; for a smoke on one small slide with
 #   sbatch --gpus-per-node=1 --cpus-per-task=12 --mem=100G -J SmokeGapDemo), STAGE1, SEG, STAGE2_BATCH, STAGE3_TOPK, EXTRA, SAVE_PHOTOS=1 (keep the made photos as png).
 # The evaluation set `fov` must exist: MODE=dataset SET=fov of ExpAndVisualization/run.sh.
@@ -39,8 +39,8 @@ source deploy/slurm/_realtest.sh            # realtest_cpusets, realtest_pin
 export PYTHONUNBUFFERED=1
 
 JOB="${SLURM_JOB_NAME:-ExpGapDemo}"
-ARMS_TABLE="${PWD}/ExpAndVisualization/domaingap_analysis/tables/A_problem_demo.tsv"
-MODULE=ExpAndVisualization.domaingap_analysis.A_problem_demo
+ARMS_TABLE="${PWD}/ExpAndVisualization/domaingap_analysis/tables/B_intervention.tsv"
+MODULE=ExpAndVisualization.domaingap_analysis.B_intervention
 DOMAINS="${DOMAINS:-sim-ad-chroma4,sim-only-blur,sim-only-colour}"
 ARMS="${ARMS:-}"
 ROUTE="${ROUTE:-both}"

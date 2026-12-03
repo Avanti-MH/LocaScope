@@ -1,4 +1,33 @@
-"""F_coae_transfer -- what P and V of a CoAE feature do for the searches that sit on it: slidewin (not trained) and WinViT (trained on simulations).
+"""E_closed_loop -- do the CoAE features get invariance from P and discrimination from contrast? Two experiments.
+`E_coae_transfer` (the former F): what P and V of a CoAE feature do for slidewin (not trained) and WinViT (trained on simulations) on `fov`: the card against the pipeline (F1),
+the pipeline's contrasts (L1), the card's transfer contrasts (L2), the verdict; E2 the shift curves (`shift_hit30_realistic.png`).
+`E_coae_zplane` (E1): the z plane of the variants (uni2, xP2, xV, RP2, RV2, RPV2: `coae_factors.VARIANTS`) on `tile256`, x = z of wsi:raw, y = z of the photo.
+
+    python -m ExpAndVisualization.domaingap_analysis.E_closed_loop <score|report> [transfer|zplane|all] [resume|fresh] [k/n]
+"""
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+import pandas as pd
+
+from ExpAndVisualization.core.card.boot import Boot                                                      # noqa: E402
+from ExpAndVisualization.core.card.cells import row_id                                                    # noqa: E402
+from ExpAndVisualization.core.card.tables import TableSpec, contrast_label, counts_columns, lookup, strata, table   # noqa: E402
+from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
+from ExpAndVisualization.core.figures import FigureSpec                                                    # noqa: E402
+from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                        # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.coae_factors import (APPENDED, EVALSET, FEATURES, P_ONLY, SOURCES, UNSEEN, VARIANTS, WITH_P, WITH_V, WITHOUT_P,   # noqa: E402
+                                                                        Feature)
+from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                 # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.outside import GAP_MAIN, GAP_RAW, gap_rule_lower, gap_verdict   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.pipeline_ranks import LIST_LEN, photo_ranks             # noqa: E402
+
+TRANSFER_CLAIM: str = """E_coae_transfer -- what P and V of a CoAE feature do for the searches that sit on it: slidewin (not trained) and WinViT (trained on simulations).
 
 CONTEXT. Observation (story02): the CoAE features with only P are the worst under slidewin (xP2 70.4, RP2 63.6 %) and the best under WinViT (98.9, 98.7 %); the ones with V are good
 under slidewin (RPV2 98.3, RV2 97.5, xV2.weightV1 94.5 %) and lower under WinViT (95.3, 90.1, 86.2 %); uni2 itself: 97.2 under slidewin, 90.2 under WinViT. Step 0 of the chain:
@@ -35,102 +64,21 @@ explanation of main line M4, and a check that the card counts what the pipeline 
    The T of uni2 and xP2 was seen before these rules; RPV2 is the test.
 5. IF IT DOES NOT HOLD. F1 fails: the card says nothing for the pipeline, the conclusion is L1 alone and A extended to these variants' simulated photos is the open cost. (b) holds on
    the P-only variants only: the claim narrows to "P alone (no V)" and V against WinViT is an observation. (a) fails for one P-only variant: "P alone is enough or not depending on the
-   variant", (a) is a description; (b) and the main line stand. E's result (CoAE P + WinViT: found rate and speed) stays in every case; A, B, C, D are not affected.
-6. THE GAP PLANE (F's "why"; `outside.py`, spec_fixes 14). CoAE xP2 is still outside the simulations on `effect` (the distance of the photo is divided by an unseen simulation's, and CoAE is
-   trained to be invariant to simulations, so both shrink and the ratio stays); `consumed` is in the unit of the distance to the other places. Figure `gap_plane_H` (photo:H, `turn-known`;
-   x = effect, y = consumed, with uni2 cls_avg faint beside it) and `gap_plane_raw` (photo:raw, `realistic`), read from the `tile256` score files. Rule (hard and easy each): consumed(xP2) -
+   variant", (a) is a description; (b) and the main line stand. E's result (CoAE P + WinViT: found rate and speed) stays in every case; A, B, C, D are not affected."""
+
+ZPLANE_CLAIM: str = """6. THE GAP PLANE (F's "why"; `outside.py`, spec_fixes 14). CoAE xP2 is still outside the simulations on `effect` (the distance of the photo is divided by an unseen simulation's, and CoAE is
+   trained to be invariant to simulations, so both shrink and the ratio stays); `consumed` is in the unit of the distance to the other places. Tables `gap_plane [turn-known]` (photo:H: a ceiling) and `gap_plane [realistic]` (photo:raw), read from the `tile256` score files, now for every variant of `coae_factors.VARIANTS` with uni2 cls_avg as the echo; figures `z_plane_H`, `z_plane_raw` (x = z of wsi:raw, y = z of the photo).
+   Rule (hard and easy each): consumed(xP2) -
    consumed(uni2) and z_loss(xP2) - z_loss(uni2) (paired, 95 % intervals over slides) both with the upper end below 0 = holds; only the first = `consumed only` (the shift that carries no rank went,
-   the positive's z did not: "the gap is smaller" is not written). x is reported, not in the rule. Written after xP2's consumed was seen: not a prediction. It does not replace (a), (b).
-
-    python -m ExpAndVisualization.domaingap_analysis.F_coae_transfer <score|report> [all|<feature>[,<feature>...]] [resume|fresh]
-"""
-from __future__ import annotations
-
-import re
-import sys
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
-
-import numpy as np
-import pandas as pd
-
-from ExpAndVisualization.core.card.boot import Boot                                                      # noqa: E402
-from ExpAndVisualization.core.card.cells import row_id                                                    # noqa: E402
-from ExpAndVisualization.core.card.tables import TableSpec, contrast_label, counts_columns, lookup, strata, table   # noqa: E402
-from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
-from ExpAndVisualization.core.figures import (CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_PX, INK_SOFT, PX, FigureSpec, figure, mark, style_axes, wrapped_suptitle)   # noqa: E402
-from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, LABELS, WV_UNI2, WV_XP2, run      # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                 # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.outside import GAP_MAIN, GAP_RAW, gap_rule_lower, gap_verdict   # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.pipeline_ranks import LIST_LEN, photo_ranks             # noqa: E402
-
-import matplotlib.pyplot as plt                                                                          # noqa: E402
+   the positive's z did not: "the gap is smaller" is not written). x is reported, not in the rule. Written after xP2's consumed was seen: not a prediction. It does not replace (a), (b)."""
 
 REAL: str = 'realistic'
 KNOWN: str = 'turn-known'
 MEASURE: str = 'window score'
-EVALSET: str = 'fov'
-UNSEEN: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')
-SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH') + tuple(f'{d}:invH' for d in UNSEEN) + ('sim-bench-real:invH', 'wsi:raw')        # every one a turn source
-X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:invH', 'sim-ood-heavy:invH', 'photo:raw')     # the x axis of `arms_by_source`: a fixed list, not sorted
 STRATA: Tuple[str, ...] = ('hard', 'easy')
 VERDICT_Y: Tuple[str, ...] = ('hit100_lattice', 'hit300_lattice')      # the measures of the rules: both must be above 0 with an interval above 0
 PIPE_KS: Tuple[int, ...] = (30, 100, 300)
 S3_PREFIX: str = 'cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-'      # the stage 3 of `found` (the one of the story02 tables)
-FIGURE_ORDER: Tuple[str, ...] = ('uni2', 'RPV2', 'xP2')      # the x axis of `transfer`
-
-
-def slug(text: str) -> str:
-    """The cache's spelling of an arm's text (`Uni2CoAE+xV2.weightV1` -> `Uni2CoAE-xV2-weightV1`, `cls_avg` -> `cls-avg`): `stage2_retrieval/Naming.py`."""
-    return re.sub(r'[^A-Za-z0-9]+', '-', text).strip('-')
-
-
-@dataclass(frozen=True)
-class Feature:
-    """One tile feature of the factor table: its encoder (the first segment of an arm), its pooling, whether it has P (phase) and V (view contrast)."""
-    name: str
-    encoder: str
-    pooling: str
-    p: bool
-    v: bool
-
-    @property
-    def sw(self) -> str:
-        """The slidewin scorer spec of the feature (the arm text of the screening, without `arm:` and `@300`)."""
-        return f'slidewin:{self.encoder}:SlidingWindow::{self.pooling}-edge1024+mean'
-
-    @property
-    def wv(self) -> str:
-        """The WinViT (vit512) scorer spec."""
-        return f'winembed:{self.encoder}:WinEmbed::{self.pooling}-edge1024+vit512-RankInfoNCE+SubJitter'
-
-    @property
-    def sw_entry(self) -> str:
-        """The start of the slidewin's stage 2 cache entry name."""
-        return f'slidewin-{slug(self.encoder)}-{slug(self.pooling)}-edge1024-mean-'
-
-    @property
-    def wv_entry(self) -> str:
-        return f'winembed-{slug(self.encoder)}-{slug(self.pooling)}-edge1024-vit512-RankInfoNCE-SubJitter-'
-
-
-#: the factor table; the arm names are those of story/tables/story02_coae_variants.tsv (cache prefixes `Uni2CoAE-<variant>`; the weights of a variant are found by its name)
-FEATURES: Dict[str, Feature] = {f.name: f for f in (
-    Feature('uni2', 'uni2', 'cls_avg', False, False),
-    Feature('xP2', 'Uni2CoAE+xP2', 'cls', True, False),
-    Feature('RPV2', 'Uni2CoAE+RPV2', 'cls', True, True))}
-APPENDED: Dict[str, str] = {'uni2': WV_UNI2, 'xP2': WV_XP2}      # the first version's vit1024 scorers, kept beside the vit512 ones (E's point is a vit1024)
-WITH_P: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.p)
-WITHOUT_P: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if not f.p)
-WITH_V: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.v)
-P_ONLY: Tuple[Feature, ...] = tuple(f for f in FEATURES.values() if f.p and not f.v)
-
-_f: Feature
-for _f in FEATURES.values():      # the legend names of the new scorers (`common/arms.py: LABELS`, which the report hands to every figure)
-    LABELS.setdefault(_f.sw, f'{_f.name} + slidewin')
-    LABELS.setdefault(_f.wv, f'{_f.name} + WinViT vit512')
 
 
 def row(feature: str, source: str) -> str:
@@ -410,7 +358,7 @@ def scorers_of(names: Sequence[str]) -> Tuple[str, ...]:
     """The scorer specs of the named features (slidewin and WinViT vit512 each; the first version's vit1024 of uni2 and xP2 beside them)."""
     unknown: List[str] = [n for n in names if n not in FEATURES]
     if unknown:
-        raise ValueError(f'F_coae_transfer: {unknown} are not features; the features are {tuple(FEATURES)}')
+        raise ValueError(f'E_coae_transfer: {unknown} are not features; the features are {tuple(FEATURES)}')
     out: List[str] = []
     n: str
     for n in names:
@@ -418,48 +366,36 @@ def scorers_of(names: Sequence[str]) -> Tuple[str, ...]:
     return tuple(out)
 
 
-#: the feature-level evidence on the tile set (the score files M1Real reads): CoAE xP2 lowers the tail against uni2 and is position-sensitive (the shift curve)
+#: the tile set of E1 (the score files M1Real reads) and its query sources, every one a turn source
 TILE_SET: str = 'tile256'
-TILE_FEATURES: Tuple[str, ...] = ('fm:uni2-cls_avg', COAE_XP2)
 TILE_SOURCES: Tuple[str, ...] = ('photo:raw', 'wsi:invH', 'sim-ad-chroma4:invH', 'photo:H', 'wsi:raw')
 
 
-def tile_figures() -> Tuple[FigureSpec, ...]:
-    """scatter_e30 and the shift curves (e30 and the share in the top 30) of uni2 cls_avg against CoAE xP2 cls on the tile set."""
-    rows: Tuple[str, ...] = tuple(f'{f}|*|{s}' for f in TILE_FEATURES for s in TILE_SOURCES)
-    common: Dict[str, object] = dict(rows=rows, evalset=TILE_SET, features=TILE_FEATURES, tag='_tile256')
-    return (FigureSpec('scatter_e30', REAL, **common), FigureSpec('shift', REAL, **common), FigureSpec('shift', REAL, stat='hit30', **common))     # type: ignore[arg-type]
+#: the gap plane of F's "why" (spec_fixes 14): the CoAE variants against uni2 cls_avg (the echo, drawn faint), read from the score files of `tile256` (the twin files for x, the pool
+#: files for y)
+GAP_FM: str = VARIANTS['uni2'].tile
 
 
-#: the gap plane of F's "why" (spec_fixes 14): xP2 against uni2 cls_avg (the echo, drawn faint at the place it has in C's figure), read from the score files of `tile256` (the twin files
-#: for x, the pool files for y), not from this experiment's own `fov` frame
-GAP_FM: str = TILE_FEATURES[0]
-
-
-def gap_tables() -> Tuple[TableSpec, ...]:
-    """The main (photo:H, `turn-known`) and the secondary (photo:raw, `realistic`) gap plane of CoAE xP2 with uni2 as the reference."""
-    return (TableSpec('gap_plane', GAP_MAIN, features=(COAE_XP2,), echo=(GAP_FM,), against=(GAP_FM,)),
-            TableSpec('gap_plane', GAP_RAW, features=(COAE_XP2,), echo=(GAP_FM,), against=(GAP_FM,), y_source='photo:raw', sim_y=('sim-ad-chroma4:invH',),
+def gap_tables(features: Tuple[str, ...]) -> Tuple[TableSpec, ...]:
+    """The main (photo:H, `turn-known`) and the secondary (photo:raw, `realistic`) gap plane of `features` with uni2 cls_avg as the echo and the reference."""
+    return (TableSpec('gap_plane', GAP_MAIN, features=features, echo=(GAP_FM,), against=(GAP_FM,)),
+            TableSpec('gap_plane', GAP_RAW, features=features, echo=(GAP_FM,), against=(GAP_FM,), y_source='photo:raw', sim_y=('sim-ad-chroma4:invH',),
                       sim_more=('sim-ood-heavy:invH', 'sim-ood-soft:invH')))
 
 
-def experiment(names: Sequence[str] = tuple(FEATURES)) -> Experiment:
+def transfer_experiment(names: Sequence[str] = tuple(FEATURES)) -> Experiment:
     scorers: Tuple[str, ...] = scorers_of(names)
     shift_rows: Tuple[str, ...] = tuple(row(s, src) for s in (FEATURES['uni2'].sw, FEATURES['uni2'].wv, FEATURES['xP2'].sw, FEATURES['xP2'].wv) for src in ('photo:raw', 'wsi:invH'))
     tables: List[TableSpec] = ([TableSpec('rank', REAL), TableSpec('margin', REAL), TableSpec('card_vs_pipeline', REAL), TableSpec('f1_pairs', REAL), TableSpec('f1_rules', REAL),
                                 TableSpec('pipeline_contrast', REAL)] + contrast_tables()
                                + [TableSpec('shift', REAL, rows=shift_rows, stat='hit30'), TableSpec('shift', REAL, rows=shift_rows, stat='z'), TableSpec('rank', KNOWN)]
-                               + [TableSpec('paired', REAL, pair=(row(f.wv, s), row(f.sw, s))) for f in FEATURES.values() for s in GAIN_SOURCES if s in SOURCES]     # the gain_by_domain figure's data
-                               + list(gap_tables()))
+                               + [TableSpec('paired', REAL, pair=(row(f.wv, s), row(f.sw, s))) for f in FEATURES.values() for s in GAIN_SOURCES if s in SOURCES])    # the gain_by_domain figure's data
     figures: Tuple[FigureSpec, ...] = (
         FigureSpec('gain_by_domain', REAL, pairs=tuple((f.wv, f.sw) for f in FEATURES.values()), ylim=GAIN_YLIM),
-        FigureSpec('shift', REAL, rows=shift_rows, stat='hit30', by_source=True),
-        FigureSpec('arms_by_source', REAL, x_order=X_ORDER, stat='hit100', cells=(tuple(f.sw for f in FEATURES.values()), tuple(f.wv for f in FEATURES.values())),
-                   marked=tuple(f.sw for f in WITH_P) + tuple(f.wv for f in WITH_P)),
-        FigureSpec('transfer', REAL)) + tile_figures() + (FigureSpec('gap_plane', GAP_MAIN, tag='_H'), FigureSpec('gap_plane', GAP_RAW, tag='_raw'))
+        FigureSpec('shift', REAL, rows=shift_rows, stat='hit30', by_source=True))
     return Experiment(
-        'F_coae_transfer', 'What do P and V of a CoAE feature do for slidewin (not trained) and for WinViT (trained on simulations) across the real domain gap?',
-        EVALSET, SOURCES, SOURCES, scorers, (REAL, KNOWN), tuple(tables), figures, claim=(__doc__ or '').split('    python -m')[0].strip(), verdict=verdict_with_gap)
+        'E_coae_transfer', 'What do P and V of a CoAE feature do for slidewin (not trained) and for WinViT (trained on simulations) across the real domain gap?',
+        EVALSET, SOURCES, SOURCES, scorers, (REAL, KNOWN), tuple(tables), figures, claim=TRANSFER_CLAIM, verdict=verdict)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -523,73 +459,39 @@ def verdict(long: pd.DataFrame) -> str:
     return f'does not hold ({detail})'
 
 
-def verdict_with_gap(long: pd.DataFrame) -> str:
-    """The behavioural verdict above, then the gap plane's rule for CoAE xP2 (F's "why": consumed and z_loss of xP2 both below uni2's, hard and easy each; written after xP2's
-    consumed had been seen, so it is not a prediction); the behavioural evidence (a), (b) does not depend on it."""
-    return f'{verdict(long)}; gap plane (the "why"): {gap_verdict(long, gap_rule_lower(COAE_XP2, GAP_FM))}'
+def verdict_gap(long: pd.DataFrame) -> str:
+    """The gap plane's rule for CoAE xP2 (F's "why": consumed and z_loss of xP2 both below uni2's, hard and easy each; written after xP2's consumed had been seen, so it is not a
+    prediction); the behavioural verdict of `E_coae_transfer` does not depend on it."""
+    return f'gap plane (the "why"): {gap_verdict(long, gap_rule_lower(COAE_XP2, GAP_FM))}'
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# the figure of the transfer
+# E1: the z plane of the variants
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-TRANSFER_INK: Tuple[Tuple[str, str, str], ...] = (('WinViT vit512', 'wv', '#1f4e79'), ('slidewin', 'sw', '#9c4a00'))      # (name, scorer, colour): two dark colours
+def zplane_experiment() -> Experiment:
+    """E1: every variant of `VARIANTS` on the tile set: the pool score files of `TILE_SOURCES` (the sources M1Real scored uni2 and xP2 with, every one a turn source), the two
+    gap plane tables (uni2 the echo) and their z plane."""
+    tiles: Tuple[str, ...] = tuple(v.tile for v in VARIANTS.values())
+    coae: Tuple[str, ...] = tuple(t for t in tiles if t != GAP_FM)
+    figures: Tuple[FigureSpec, ...] = (FigureSpec('z_plane', GAP_MAIN, tag='_H'), FigureSpec('z_plane', GAP_RAW, tag='_raw'))
+    return Experiment('E_coae_zplane', 'Do the CoAE variants keep the places apart with the real photo as well as without the gap (z plane)?', TILE_SET, TILE_SOURCES, TILE_SOURCES,
+                      tiles, (REAL, KNOWN), gap_tables(coae), figures, claim=ZPLANE_CLAIM, verdict=verdict_gap)
 
 
-@figure('transfer')
-def transfer_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = the features (`FIGURE_ORDER`), y = T = R@100_lattice on `photo:raw` minus its mean on the three unseen simulations (a fall is negative), one series a scorer, hard
-    and easy in two panels. The values and intervals are read from the `contrast` tables of `long.tsv`; nothing is computed here."""
-    long: pd.DataFrame = pd.read_csv(out / 'long.tsv', sep='\t')
-    tab: pd.DataFrame = long[long['stage3'] == f'contrast [{spec.recipe}]']
-    fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4), squeeze=False, sharey=True)
-    p: int
-    st: str
-    for p, st in enumerate(STRATA):
-        ax: plt.Axes = axes[0][p]
-        name: str
-        kind: str
-        colour: str
-        for name, kind, colour in TRANSFER_INK:
-            ys: List[float] = []
-            lo: List[float] = []
-            hi: List[float] = []
-            f: str
-            for f in FIGURE_ORDER:
-                feat: Feature = FEATURES[f]
-                hit: pd.DataFrame = tab[(tab['col'] == st) & (tab['row'] == label_of(transfer(feat.wv if kind == 'wv' else feat.sw)))]
-                ys.append(float(hit['contrast_hit100_lattice'].iloc[0]) if len(hit) else float('nan'))
-                lo.append(float(hit['contrast_hit100_lattice_lo'].iloc[0]) if len(hit) else float('nan'))
-                hi.append(float(hit['contrast_hit100_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
-            x: np.ndarray = np.arange(len(FIGURE_ORDER)) + (-0.1 if kind == 'wv' else 0.1)
-            y: np.ndarray = np.array(ys)
-            ax.plot(x, y, color=colour, lw=ERROR_PX * PX, alpha=0.5, zorder=1, label=name)
-            j: int
-            for j in range(len(FIGURE_ORDER)):
-                mark(ax, float(x[j]), float(y[j]), 'o' if kind == 'wv' else 's', colour, None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
-        ax.axhline(0.0, color=INK_SOFT, lw=0.8, ls='--', zorder=1)
-        ax.set_xticks(np.arange(len(FIGURE_ORDER)))
-        ax.set_xticklabels([f'{f}\n' + ('P' if FEATURES[f].p else '') + ('V' if FEATURES[f].v else '') for f in FIGURE_ORDER], fontsize=8)
-        ax.set_title(st, fontsize=9)
-        ax.set_ylabel('T = R@100 on photo:raw - R@100 on the unseen simulations')
-        style_axes(ax)
-    axes[0][-1].legend(title='scorer', fontsize=7, title_fontsize=7, bbox_to_anchor=(1.02, 1.0), loc='upper left', borderaxespad=0.0)
-    wrapped_suptitle(fig, f'Transfer from the unseen simulations to the real photos (a fall is below 0); the letters under a feature say which of P and V it has [{spec.recipe}]', 10)
-    path: Path = out / f'transfer_{spec.recipe}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
-    plt.close(fig)
-    return path
+# ----------------------------------------------------------------------------------------------------------------------------------
+# main
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+EXPERIMENTS: Dict[str, Experiment] = {e.name: e for e in (transfer_experiment(), zplane_experiment())}
+ALIASES: Dict[str, str] = {'transfer': 'E_coae_transfer', 'zplane': 'E_coae_zplane'}
 
 
 def main() -> int:
-    mode: str = sys.argv[1]
-    names: str = sys.argv[2] if len(sys.argv) > 2 else 'all'
-    run_kind: str = sys.argv[3] if len(sys.argv) > 3 else 'resume'      # run.sh MODE=analysis passes: STEP NAMES RUN
-    chosen: Tuple[str, ...] = tuple(FEATURES) if names == 'all' or mode == 'report' else tuple(names.split(','))
-    return run(experiment(chosen), mode, run_kind)
+    return run_named(EXPERIMENTS, tuple(EXPERIMENTS), ALIASES, sys.argv)
 
 
 if __name__ == '__main__':
     sys.exit(main())
+
+

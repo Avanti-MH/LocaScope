@@ -1,4 +1,4 @@
-"""A_problem_demo -- the question: at the SAME place, is a simulated photo the pipeline never saw found where the real photo is not?
+"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B1: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (found_by_search); B3: the card's arms_by_source (`card`).
 
 The photos are the queries of the evaluation set `fov` (a photo with an H and a scan that covers it whole) that are on the screening list. The real photo's result is
 not run here: it is read from the screening cache `ExpRealTest` (the same stage 1, the same arms, the same list; the stage-1 route only, a real photo has no oracle).
@@ -10,13 +10,15 @@ there is no `FovSupply` here, so the cache address is a `plan / draw / render` o
 the entries written are the pipeline's own three kinds, `stage1`, `stage2`, `stage3` (stage 3 with an `answer` table, as `locate_photo` writes it, so "found" is
 the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed by shot) to `photos.tsv` to split them back into domains.
 
-    python -m ExpAndVisualization.domaingap_analysis.A_problem_demo photos [--domains sim-ad-chroma4,sim-only-blur,sim-only-colour]
-        writes results/domaingap_analysis/A_problem_demo/photos.tsv (once, before the runs)
-    python -m ExpAndVisualization.domaingap_analysis.A_problem_demo run --slide-index 3 \\
+    python -m ExpAndVisualization.domaingap_analysis.B_intervention photos [--domains sim-ad-chroma4,sim-only-blur,sim-only-colour]
+        writes results/domaingap_analysis/B_intervention/photos.tsv (once, before the runs)
+    python -m ExpAndVisualization.domaingap_analysis.B_intervention run --slide-index 3 \\
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
-    python -m ExpAndVisualization.domaingap_analysis.A_problem_demo report [--cache-job ExpGapDemo]
-        the paired found / R@K tables of the arms of `tables/A_problem_demo.tsv`, read from the cache and ExpRealTest (no model), and found_by_search.png (the stage-1
+    python -m ExpAndVisualization.domaingap_analysis.B_intervention report [--cache-job ExpGapDemo]
+        the paired found / R@K tables of the arms of `tables/B_intervention.tsv`, read from the cache and ExpRealTest (no model), and found_by_search.png (the stage-1
         route's found of each feature, slidewin against WinViT, a line a domain)
+    python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
+        B3: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit512 on each query domain (results/domaingap_analysis/B3_arms_by_source/)
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """
@@ -51,20 +53,22 @@ from ExpAndVisualization.core.card.tables import TableSpec, aligned, strata, wri
 from ExpAndVisualization.core.evalsets.context import DATASET, SEED, QueryContext, load_geometry          # noqa: E402
 from ExpAndVisualization.core.evalsets.domains import domain_image, make_domain                          # noqa: E402
 from ExpAndVisualization.core.evalsets.sets import EVALSETS, EvalSet                                     # noqa: E402
-from ExpAndVisualization.core.experiment import group_weights                                         # noqa: E402
+from ExpAndVisualization.core.experiment import Experiment, group_weights                             # noqa: E402
+from ExpAndVisualization.core.figures import FigureSpec                                                  # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
 from ExpAndVisualization.core.screening import DEFAULT_S1, FOUND_NCC, RUN_LIST, entry_names, one          # noqa: E402
 from ExpAndVisualization.core.slides.homographies import answer_rows                                      # noqa: E402
 from ExpAndVisualization.core.slides.reading import open_slide                                            # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.arms import OUT                                        # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common import coae_factors                                    # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.arms import OUT, run as run_experiment                 # noqa: E402  (`run` here is this file's own command)
 from ExpAndVisualization.domaingap_analysis.common.figures import found_by_search                         # noqa: E402
 
-NAME: str = 'A_problem_demo'
+NAME: str = 'B_intervention'
 OWN: str = 'ExpGapDemo'                                # the cache job of the runs (a smoke run is -J SmokeGapDemo: its own tree)
 EVALSET: str = 'fov'
 REAL_JOB: str = 'ExpRealTest'                          # where the real photo's result is read from (not run here)
 SIM_DOMAINS: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-only-blur', 'sim-only-colour')    # the minimal version: three simulators no arm trained on
-ARMS_TABLE: Path = Path(__file__).parent / 'tables' / 'A_problem_demo.tsv'
+ARMS_TABLE: Path = Path(__file__).parent / 'tables' / 'B_intervention.tsv'
 PHOTOS_TSV: Path = OUT / NAME / 'photos.tsv'           # the photo set: one row a shot (shot, domain, slide, index, qid, seed, identity)
 PHOTOS: Path = OUT / NAME / 'photos'
 NEAR_PX: float = 256.0                                 # "found and the answer is within this many level px of the ground truth"
@@ -213,7 +217,7 @@ def run(argv: List[str]) -> int:
     ap: argparse.ArgumentParser = argparse.ArgumentParser(allow_abbrev=False)
     add_run_args(ap)                                   # bench's: --stage1/2/3, --route (default both: stage 1's level = the conclusions, oracle = the ceiling), --seg, --limit, --slide-index
     ap.add_argument('--evalset', default=EVALSET, help='a key of datasets.EVALSETS whose queries are the photos')
-    ap.add_argument('--save-photos', action='store_true', help='keep every made photo as a png under results/domaingap_analysis/A_problem_demo/photos/<domain>/<slide>/')
+    ap.add_argument('--save-photos', action='store_true', help='keep every made photo as a png under results/domaingap_analysis/B_intervention/photos/<domain>/<slide>/')
     ap.add_argument('--batch-size', type=int, default=None, help="stage 2 encoder's batch (not identity)")
     ap.add_argument('--multi-gpu', action='store_true')
     ap.add_argument('--device', default='auto')
@@ -261,7 +265,7 @@ def run(argv: List[str]) -> int:
 
 @dataclass(frozen=True)
 class Arm:
-    """A row of `tables/A_problem_demo.tsv`: the label, the `--stage2` / `--stage3` the run used, the starts of the cache entry names they make, and the feature and the
+    """A row of `tables/B_intervention.tsv`: the label, the `--stage2` / `--stage3` the run used, the starts of the cache entry names they make, and the feature and the
     search head (`slidewin` | `winvit`) the arm is, as the figure places it."""
     label: str
     stage2: str
@@ -472,7 +476,7 @@ def report(argv: List[str]) -> int:
     ap: argparse.ArgumentParser = argparse.ArgumentParser(allow_abbrev=False)
     ap.add_argument('--cache-job', default=OWN)
     ap.add_argument('--evalset', default=EVALSET)
-    ap.add_argument('--arms', default='', help='labels of tables/A_problem_demo.tsv, comma separated; empty = all')
+    ap.add_argument('--arms', default='', help='labels of tables/B_intervention.tsv, comma separated; empty = all')
     args: argparse.Namespace = ap.parse_args(argv)
     es: EvalSet = EvalSet.load(EVALSET_ROOT / args.evalset)
     arms: List[Arm] = [a for a in read_arms(ARMS_TABLE) if not args.arms or a.label in args.arms.split(',')]
@@ -493,12 +497,41 @@ def report(argv: List[str]) -> int:
     return 0
 
 
-COMMANDS: Dict[str, Callable[[List[str]], int]] = {'photos': photos_command, 'run': run, 'report': report}
+# ----------------------------------------------------------------------------------------------------------------------------------
+# B3: the card's arms grid of the factor table (moved from F_coae_transfer's `arms_by_source`)
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+REAL: str = 'realistic'
+X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:invH', 'sim-ood-heavy:invH', 'photo:raw')     # the x axis of `arms_by_source`: a fixed list, not sorted
+
+
+def card_experiment() -> Experiment:
+    """B3: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit512 (second row) on each query domain; the features with P are marked."""
+    feats: Tuple[coae_factors.Feature, ...] = tuple(coae_factors.FEATURES.values())
+    sw: Tuple[str, ...] = tuple(f.sw for f in feats)
+    wv: Tuple[str, ...] = tuple(f.wv for f in feats)
+    grid: FigureSpec = FigureSpec('arms_by_source', REAL, x_order=X_ORDER, stat='hit100', cells=(sw, wv),
+                                  marked=tuple(f.sw for f in coae_factors.WITH_P) + tuple(f.wv for f in coae_factors.WITH_P))
+    return Experiment('B3_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
+                      coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), (TableSpec('rank', REAL),), (grid,))
+
+
+CARD: Experiment = card_experiment()
+
+
+def card(argv: List[str]) -> int:
+    """`card <score|report> [resume|fresh]`: B3 through the one harness (`core.experiment.run`)."""
+    mode: str = argv[0] if argv else 'report'
+    run_kind: str = argv[1] if len(argv) > 1 else 'resume'
+    return run_experiment(CARD, mode, run_kind)
+
+
+COMMANDS: Dict[str, Callable[[List[str]], int]] = {'photos': photos_command, 'run': run, 'report': report, 'card': card}
 
 
 def main() -> int:
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
-        raise SystemExit(f'usage: A_problem_demo.py {"|".join(COMMANDS)} [options]')
+        raise SystemExit(f'usage: B_intervention.py {"|".join(COMMANDS)} [options]')
     return COMMANDS[sys.argv[1]](sys.argv[2:])
 
 
