@@ -30,6 +30,7 @@ alone), `photo`; `wsi:raw` (the scan window itself) is the baseline of the self 
 bench-real / ad-chroma4.
 `<sim>:raw` (RAW_SIMS) is the simulator's OWN FoV (rotation, scale, stage shift and lens drawn as WinViT's training FoVs are drawn, one draw a query): it is scored beside each simulator's
 `invH` (scorer difference and the `gain_by_domain` figure) and is not pixel-paired with `photo:raw`, so it enters no photo-against-simulation pairing and no verdict.
+EXAMPLES (2026-12-04): the example images of `gain_examples` (one query of stratum hard and one of easy, the images of every source of `gain_by_domain` at that place) are descriptive: they are chosen by a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses, no verdict reads them.
 
 THE READING RULES, fixed before any number is seen (the report starts with them and does not change them):
   1. crossing: d = y(WinViT) - y(slidewin) per query, per domain (see 2 above). z is secondary: the two scorers' z have other units.
@@ -44,18 +45,22 @@ training slides (not checked). Excluded by a table here: the ground truth's posi
 """
 from __future__ import annotations
 
+import random
 import sys
+from pathlib import Path
 from typing import List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from ExpAndVisualization.core.card.cells import row_id                                                    # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec, lookup                                         # noqa: E402
-from ExpAndVisualization.core.evalsets.queries import back_source, grid_source                          # noqa: E402
+from ExpAndVisualization.core.evalsets.queries import back_source, grid_source, native_source           # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
-from ExpAndVisualization.core.figures import FigureSpec                                                    # noqa: E402
+from ExpAndVisualization.core.figures import FigureSpec, figure                                            # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import RAW_SIMS, SW_UNI2, WV_UNI2, run              # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_YLIM                                # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.examples import ExampleImage, Place, domain_picture, source_picture, write_examples   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                  # noqa: E402
 
 REAL: str = 'realistic'
 KNOWN: str = 'turn-known'
@@ -69,6 +74,15 @@ H_DOMAINS: Tuple[str, ...] = ('photo', 'wsi', 'sim-bench-real', 'sim-ad-chroma4'
 VERDICT_MEASURE: str = 'hit100_lattice'                                                    # the verdict's measure: R@100_lattice, as the gain_by_domain figure
 GAIN_SIMS: Tuple[str, ...] = tuple(grid_source(d) for d in SEEN + UNSEEN) + RAW_SIMS       # the simulated sources of gain_by_domain: each simulator's invH and its own FoV (raw)
 STRATA: Tuple[str, ...] = ('hard', 'easy')
+EXAMPLE_EVALSET: str = 'fov'                                                               # the evaluation set the `gain_examples` places are queries of
+EXAMPLE_SEED: int = 20261204                                                               # the seeded draw of the `gain_examples` place of each stratum
+EXAMPLE_PHOTO: str = 'photo:raw'
+#: the images of a place, in the order written: the WSI on the photo's grid, each simulator's own FoV (`<sim>:raw`) and its image on the photo's grid (`<sim>:invH`), the photo as it was
+#: taken, the photo turned to its known quarter turn (what the scorer's `photo:raw` is; `wsi:raw`, a window of the scan, has no image-making code: not written)
+EXAMPLE_IMAGES: Tuple[ExampleImage, ...] = (
+    (source_picture('wsi:invH'),)
+    + tuple(img for d in SEEN + UNSEEN for img in (source_picture(native_source(d)), source_picture(grid_source(d))))
+    + (domain_picture('photo', 'photo-raw'), source_picture(EXAMPLE_PHOTO, 'photo-raw-turnknown')))
 
 
 def row(feature: str, source: str) -> str:
@@ -110,7 +124,7 @@ def experiment() -> Experiment:
     tables += [TableSpec('shift', REAL, rows=tuple(row(f, s) for f in (WINVIT, SLIDEWIN) for s in ('photo:raw', 'sim-ad-chroma4:invH')), stat='hit30')]
     return Experiment(
         'A_phenomenon', 'Is what stops WinViT the domain gap (same places, same geometry, same features, same candidates; only the window scorer and the domain change)?',
-        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM),),
+        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM), FigureSpec('gain_examples', REAL, pairs=((WINVIT, SLIDEWIN),))),
         claim=(__doc__ or '').split('THE READING RULES')[0].strip(), verdict=verdict)
 
 
@@ -156,6 +170,37 @@ def verdict(long: pd.DataFrame) -> str:
     if any(ok):
         return f'holds on {STRATA[ok.index(True)]} only ({detail})'
     return f'does not hold ({detail})'
+
+
+def example_places(pq: pd.DataFrame, recipe: str, features: Tuple[str, ...]) -> List[Place]:
+    """One place a stratum of STRATA, by a seeded draw (`random.Random(f'{EXAMPLE_SEED}:{stratum}')`) among the queries of the stratum under `recipe` that have a finite `rank` for every
+    feature of `features` on every source `gain_by_domain` draws that has rows (GAIN_SOURCES in the per-query frame `pq`, and EXAMPLE_PHOTO), so the places shown are ones the figure
+    uses; the candidates are sorted by qid (as strings) before the draw. A stratum without a candidate is said and left out."""
+    sub: pd.DataFrame = pq[(pq['recipe'] == recipe) & (pq['measure'] == MEASURE) & pq['feature'].isin(features)]
+    drawn: List[str] = [s for s in GAIN_SOURCES + (EXAMPLE_PHOTO,) if (sub['source'] == s).any()]
+    wanted: List[str] = [row_id(f, MEASURE, s) for f in features for s in drawn]
+    places: List[Place] = []
+    st: str
+    for st in STRATA:
+        have: pd.DataFrame = sub[(sub['group'] == st) & sub['row'].isin(wanted) & np.isfinite(sub['rank'].astype(np.float64))].drop_duplicates(['qid', 'row'])
+        count: pd.Series = have.groupby(have['qid'].astype(str))['row'].nunique()
+        qids: List[str] = sorted(count.index[count == len(wanted)])
+        if not qids:
+            print(f'gain_examples: no query of {st} has a finite rank on every drawn source ({", ".join(drawn)}) [{recipe}] -- no example written', flush=True)
+            continue
+        places.append((f'example_{st}', random.Random(f'{EXAMPLE_SEED}:{st}').choice(qids), f', drawn among {len(qids)} queries with a rank on {len(drawn)} sources'))
+    return places
+
+
+@figure('gain_examples')
+def gain_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
+    """The images behind `gain_by_domain`: at one place of each stratum (`example_places`) the images of EXAMPLE_IMAGES, one PNG each at its native pixels, nothing drawn on it,
+    `example_<stratum>_<slide8>_<index>_<source with ':' as '-'>.png` in `out`. Descriptive, no statistic. Returns the first path written."""
+    places: List[Place] = example_places(pq, spec.recipe, tuple(f for pair in spec.pairs for f in pair))
+    written: List[Path] = write_examples('gain_examples', EXAMPLE_EVALSET, places, EXAMPLE_IMAGES, out)
+    if not written:
+        raise ValueError(f'gain_examples: no example written: {places}')
+    return written[0]
 
 
 EXPERIMENT: Experiment = experiment()

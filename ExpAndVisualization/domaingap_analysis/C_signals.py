@@ -27,7 +27,6 @@ import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
-from PIL import Image                    # noqa: E402
 
 from ExpAndVisualization.core.card.tables import TableSpec                                                   # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                   # noqa: E402
@@ -35,6 +34,7 @@ from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, L
                                               style_axes)
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                          # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.confusion_figures import CONFUSERS, SCORE_DIST            # noqa: E402  (the import registers the two figures)
+from ExpAndVisualization.domaingap_analysis.common.examples import Place, domain_picture, write_examples      # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                           # noqa: E402  (the import registers the figure)
 from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, SEARCHED, SHIFT0, ink_of, red_lines   # noqa: E402
@@ -45,7 +45,8 @@ from ExpAndVisualization.domaingap_analysis.common.tolerance import photo_experi
 SIX: Tuple[str, ...] = ('photo', 'swap-PaWp', 'swap-WaPp', 'sim-ad-chroma4', 'swap-SaWp', 'swap-WaSp')
 #: the two features whose centre-aligned ranks choose the examples of `swap_examples` (and the rows of the C5 examples), grey first
 EXAMPLE_FEATURES: Tuple[str, ...] = ('sig:grey', 'sig:lp-8+24')
-EXAMPLE_STRATUM: str = 'hard'                                       # the stratum the `swap_examples` photos are taken from
+EXAMPLE_EVALSET: str = 'tile256'                                    # the evaluation set the `swap_examples` places are queries of
+EXAMPLE_STRATUM: str = 'hard'                                     # the stratum the `swap_examples` photos are taken from
 EXAMPLE_SOURCE: str = 'photo:raw'                                   # the query source whose ranks choose them (recipe: the spec's, `realistic`)
 #: (label in the file name, sign) of the `swap_examples` groups: sign * (grey rank - lp rank) > 0, the largest first: grey's rank worse than lp's | better than lp's
 EXAMPLE_GROUPS: Tuple[Tuple[str, int], ...] = (('grey-loses', 1), ('grey-wins', -1))
@@ -124,38 +125,16 @@ def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     than lp's, then better, the largest difference of each). One PNG per chosen query in the evaluation set and domain of SIX, `swap_<label>_<slide>_<index>_<domain>.png` in
     `out` (`<slide>` the first 8 characters of the slide name): the image at its native pixels, nothing drawn on it. A group with no query is said and not written. Returns the
     first path written."""
-    from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry             # noqa: PLC0415
-    from ExpAndVisualization.core.evalsets.domains import domain_image                                     # noqa: PLC0415
-    from ExpAndVisualization.core.evalsets.sets import EvalSet                                             # noqa: PLC0415
-    from ExpAndVisualization.core.paths import EVALSET_ROOT                                                # noqa: PLC0415
-    from ExpAndVisualization.core.slides.reading import open_slide                                         # noqa: PLC0415
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / 'tile256')
     chosen: Dict[str, Optional[Tuple[str, float, float]]] = choose_examples(pq, spec.recipe)
-    written: List[Path] = []
+    places: List[Place] = []
     label: str
     for label, _ in EXAMPLE_GROUPS:
         pick: Optional[Tuple[str, float, float]] = chosen[label]
         if pick is None:
             print(f'swap_examples: no query of {EXAMPLE_STRATUM} is in the group {label} ({" / ".join(EXAMPLE_FEATURES)}, {EXAMPLE_SOURCE}, {spec.recipe}) -- no example written', flush=True)
             continue
-        hit: pd.DataFrame = es.queries[es.queries['qid'].astype(str) == pick[0]]
-        if not len(hit):
-            raise ValueError(f'swap_examples: the chosen query {pick[0]} is not a query of {es.root.name} ({es.set_id})')
-        q: pd.Series = hit.iloc[0]
-        slide: str = str(q['slide'])[:8]
-        index: int = int(q['index'])
-        print(f'swap_examples: {label}: {slide} #{index} (qid {pick[0]}), rank {EXAMPLE_FEATURES[0]} {pick[1]:.0f}, {EXAMPLE_FEATURES[1]} {pick[2]:.0f}', flush=True)
-        reader: Any = open_slide(str(q['slide']), DATASET)
-        ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader))
-        d: str
-        for d in SIX:
-            img: Optional[np.ndarray] = domain_image(ctx, d)
-            if img is None:
-                print(f'swap_examples: {slide} index {index} has no image of domain {d} -- no file written', flush=True)
-                continue
-            path: Path = out / f'swap_{label}_{slide}_{index}_{d}.png'
-            Image.fromarray(img).save(path)
-            written.append(path)
+        places.append((f'swap_{label}', pick[0], f', rank {EXAMPLE_FEATURES[0]} {pick[1]:.0f}, {EXAMPLE_FEATURES[1]} {pick[2]:.0f}'))
+    written: List[Path] = write_examples('swap_examples', EXAMPLE_EVALSET, places, tuple(domain_picture(d) for d in SIX), out)
     if not written:
         raise ValueError(f'swap_examples: no example written: {chosen}')
     return written[0]
