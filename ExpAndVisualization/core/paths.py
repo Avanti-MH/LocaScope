@@ -17,6 +17,7 @@ RESULTS: Path = Path(os.environ.get('EXPVIS_RESULTS') or ROOT / 'results')
 EVALSET_ROOT: Path = RESULTS / 'evalset'       # the evaluation sets (was datasets.RESULTS)
 SCORES: Path = RESULTS / 'scores'              # the score files (was scorer.SCORES)
 TEST_OUT: Path = RESULTS / 'tests'             # the tests' output (was tests/harness.TEST_OUT)
+INPUTS: Path = RESULTS / 'inputs'              # files a run reads that a report run must not clear (B_intervention's photo set)
 
 
 def report_root(user: str) -> Path:

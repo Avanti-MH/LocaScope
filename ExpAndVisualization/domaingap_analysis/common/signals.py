@@ -18,7 +18,7 @@ from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED
 
 REAL: str = 'realistic'
 KNOWN: str = 'turn-known'
-R100_CEILING: Tuple[str, str] = (KNOWN, 'photo:H')          # hollow: the photo aligned by H, the turn known (C4, C6, D3)
+R100_CEILING: Tuple[str, str] = (KNOWN, 'photo:H')          # hollow: the photo aligned by H, the turn known (C3, C5, D3)
 R100_REAL: Tuple[str, str] = (REAL, 'photo:raw')            # filled: the photo as it is, the four quarter turns candidates (the conclusion)
 #: the measure name of a matcher's searched-shift row (`SEARCHED`, outside.py); `sig:<arg>` names its measures `<arg>, shift ...`
 FM_MEASURE: Dict[str, str] = {'fm:uni2-cls_avg': 'FM uni2 cls_avg cosine', 'fm:gigapath-cls_avg': 'FM gigapath cls_avg cosine'}

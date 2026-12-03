@@ -1,4 +1,4 @@
-"""The offset curves (C6 on the signals, D3 on the CoAE features): the experiment builder `offset_experiment` and the offset figure (registered into
+"""The offset curves (C5 on the signals, D3 on the CoAE features): the experiment builder `offset_experiment` and the offset figure (registered into
 `core.figures.FIGURES`): per feature (a signal, an FM, a CoAE usage) the z and the R@K of the true place against the offset of its centre, in the same domain and across it.
 The figure draws the `offset` frame of `core.card.offset`; it computes no statistic. One module for both, as `tolerance.py`."""
 from __future__ import annotations
@@ -63,7 +63,7 @@ def measure_title(measure: str) -> str:
 
 
 def point(ax: plt.Axes, x: float, y: float, err: Tuple[float, float], colour: str, marker: str, filled: bool) -> None:
-    """One point of a curve over its interval (`err`: the lower and upper distances): filled as every population point (`mark`), hollow as C4's hollow point (white face,
+    """One point of a curve over its interval (`err`: the lower and upper distances): filled as every population point (`mark`), hollow as C3's hollow point (white face,
     coloured edge)."""
     if filled:
         mark(ax, x, y, marker, colour, yerr=err, capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
@@ -190,7 +190,7 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 
 
 def offset_experiment(name: str, question: str, features: Tuple[str, ...], kinds: Tuple[Tuple[str, str], ...], claim: str) -> Experiment:
-    """Report only (C6, D3): the rank tables of every drawn row of `features` and one offset figure per (file tag, measure kind) of `kinds`, on the lines of OFFSET_LINES."""
+    """Report only (C5, D3): the rank tables of every drawn row of `features` and one offset figure per (file tag, measure kind) of `kinds`, on the lines of OFFSET_LINES."""
     def rows(source: str) -> Tuple[str, ...]:
         return tuple(dict.fromkeys(row_of(f, source, k) for f in features for _, k in kinds))
     tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL, rows=rows('photo:raw')),

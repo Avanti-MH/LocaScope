@@ -151,6 +151,7 @@ class FovRecipe:
 #: routing-support-native  its support tiles read as stage 1 reads them at
 #:                         inference: rotation only, no photometric gap.
 FOV_RECIPES: Dict[str, FovRecipe] = {
+    # display name in figures and the paper: `generic` (sim generic; ExpAndVisualization core/evalsets/domains.py SIM_NAMES, 2026-12-04)
     'bench': FovRecipe(
         sensor=(1440, 1024),
         gap=DomainGapConfig(
@@ -194,6 +195,7 @@ FOV_RECIPES: Dict[str, FovRecipe] = {
     # Second estimate (after the first diagnostic): the contrast stretch also raised the saturation (1.75 against
     # the photos' 1.33) and the sharpness (1.49 against 0.99), and the noise was 0.54 against 0.19 grey levels, so
     # `saturation` 0.78, `noise_sigma` 0.5 (noise is added after the contrast, linear in sigma); `defocus_radius` 1 was too soft (sharpness 0.54 against 0.99, the radius is an integer), so 0 and `noise_sigma` 0.8.
+    # display name in figures and the paper: `lab` (sim lab; ExpAndVisualization core/evalsets/domains.py SIM_NAMES, 2026-12-04)
     'bench-real': FovRecipe(
         sensor=(1440, 1024),
         gap=DomainGapConfig(

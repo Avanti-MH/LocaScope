@@ -1,6 +1,6 @@
-"""The tolerance curves of C3 (C3 sim on the simulations, C3 photo on the real photos): how fast each signal of one band (8 + 24) and uni2 lose the place as an error is added to the aligned
+"""The tolerance curves of C2 (C2 sim on the simulations, C2 photo on the real photos): how fast each signal of one band (8 + 24) and uni2 lose the place as an error is added to the aligned
 query. One module for both: the error axes (`AXES`), the panels, the query sources, the tables, the verdicts and the figure `tolerance` (registered here); the two experiments differ
-only in their panels. The verdict rules were written 2026-12-03, before any C3 number, after the numbers of C4 and of the scratch run ExpPhaseSeparation. Their score files are in
+only in their panels. The verdict rules were written 2026-12-03, before any C2 number, after the numbers of C3 and of the scratch run ExpPhaseSeparation. Their score files are in
 a score space of their own (`SPACE`, `paths.score_root`): these sources never go into the shared files of the set."""
 from __future__ import annotations
 
@@ -41,8 +41,8 @@ SCALE_VALUES: Tuple[float, ...] = (0.80, 0.89, 0.95, 1.00, 1.05, 1.12, 1.25)
 TURN_VALUES: Tuple[float, ...] = (0.0, 2.0, 5.0, 10.0, 20.0)
 IMAGING_VALUES: Tuple[float, ...] = (0.0,) + tuple(float(k) for k in IMAGING_LEVELS)
 IMAGING_BASE: str = 'wsi'
-SIM_NAME: str = 'C3_tolerance_sim'
-PHOTO_NAME: str = 'C3_tolerance_photo'
+SIM_NAME: str = 'C2_tolerance_sim'
+PHOTO_NAME: str = 'C2_tolerance_photo'
 SIM_PANELS: Tuple[str, ...] = ('scale@sim-ad-chroma4', 'turn@sim-ad-chroma4', 'imaging@wsi')
 PHOTO_PANELS: Tuple[str, ...] = ('scale@photo', 'turn@photo')
 DODGE: float = 0.008                          # x dodge between the lines, a share of the panel's x span
@@ -91,7 +91,7 @@ register(AXES, 'scale')(Axis('scale', 'scale error', 'scale error (%): the align
                              lambda q: float(np.median(100.0 * (1.0 / q['s'].to_numpy() - 1.0)))))
 register(AXES, 'turn')(Axis('turn', 'turn error', 'turn error (degrees)', TURN_VALUES, 0.0, lambda d: d, turn_source,
                             lambda q: float(np.median(np.abs(q['phi'].to_numpy())))))
-register(AXES, 'imaging')(Axis('imaging', 'imaging strength (blur + colour + noise)', 'imaging strength (1 = ood-heavy)', IMAGING_VALUES, 0.0, lambda k: k / 3.0,
+register(AXES, 'imaging')(Axis('imaging', 'imaging strength (blur + colour + noise)', 'imaging strength (1 = lab + strong)', IMAGING_VALUES, 0.0, lambda k: k / 3.0,
                                imaging_source, None))
 
 
@@ -157,7 +157,7 @@ def tolerance_tables(panels: Tuple[str, ...]) -> Tuple[TableSpec, ...]:
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# the verdicts (the rules written before any C3 number)
+# the verdicts (the rules written before any C2 number)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 def name_of(feature: str) -> str:
@@ -221,8 +221,8 @@ def verdict_sim(long: pd.DataFrame) -> str:
 
 
 def verdict_photo(long: pd.DataFrame) -> str:
-    """(a) another signal beats lp on photo:raw -> the choice was wrong; (b) else the scale and turn outcomes equal C3 sim's -> agree (keep lp where C3 sim favours it); (c) else the
-    simulations are not enough. C3 sim's outcomes are read from its report."""
+    """(a) another signal beats lp on photo:raw -> the choice was wrong; (b) else the scale and turn outcomes equal C2 sim's -> agree (keep lp where C2 sim favours it); (c) else the
+    simulations are not enough. C2 sim's outcomes are read from its report."""
     sim_path: Path = report_dir(SIM_NAME) / 'long.tsv'
     if not sim_path.is_file():
         return f'undetermined ({SIM_NAME} has no report: run C_signals report tol_sim first)'
@@ -264,22 +264,22 @@ SHARED_CLAIM: str = (
     'test (tolerance), not a deployment condition: which signal to use is read from `photo:raw`. THE PANEL TEST: for each other signal X, per query the mean of (lp - X) in hit100_lattice '
     'over the panel\'s error values other than zero, 95 % interval over slides: lower end above 0 = lp ahead, upper end below 0 = X ahead, else no difference; hard and easy apart. The '
     'paired tables at each value are report only. THE ZERO POINT of each axis is rendered differently from the errored points (scale and turn: the whole image warped by the '
-    'perspective H, the errored points by a linear warp about the tile centre; imaging: no simulator pass at zero) and is not in the contrast. NOT SHOWN:other bands; other simulators (the geometry panels of C3 sim use sim-ad-chroma4 only); errors together; perspective and lens; '
-    'anything but a single 256 px tile. THE RULES were written 2026-12-03, before any C3 number, but after the numbers of C4 and of the scratch run ExpPhaseSeparation; the '
-    'photo:raw numbers of C3 photo\'s first step were already seen in C4 (grey 0.51, uni2 0.45, lp 0.44): that step is not a blind test. THE P GROUP (`sig:cofig`, report only, added '
-    '2026-12-03 before any C3 number): the signals of CoAE xP2\'s place target (lp 8 + 24, pc over scales 4-32, the band-pass image on the rings 1-8 (bp1-8-wimg): not one band) as one matcher, each of '
+    'perspective H, the errored points by a linear warp about the tile centre; imaging: no simulator pass at zero) and is not in the contrast. NOT SHOWN:other bands; other simulators (the geometry panels of C2 sim use sim-ad-chroma4 only); errors together; perspective and lens; '
+    'anything but a single 256 px tile. THE RULES were written 2026-12-03, before any C2 number, but after the numbers of C3 and of the scratch run ExpPhaseSeparation; the '
+    'photo:raw numbers of C2 photo\'s first step were already seen in C3 (grey 0.51, uni2 0.45, lp 0.44): that step is not a blind test. THE P GROUP (`sig:cofig`, report only, added '
+    '2026-12-03 before any C2 number): the signals of CoAE xP2\'s place target (lp 8 + 24, pc over scales 4-32, the band-pass image on the rings 1-8 (bp1-8-wimg): not one band) as one matcher, each of '
     'the 10 channels normalised on its own and weighted 1 / 10, one shift for all; a stand-in for what the target holds, not the training loss. Its lines and its paired and '
     'contrast tables are report only: no verdict reads them.')
 
-SIM_CLAIM: str = ('C3_tolerance_sim -- CONTEXT. C3 sim chooses the signal on the simulations (the real photo is not scored here); C3 photo asks whether the choice holds on the real photos.\n\n'
+SIM_CLAIM: str = ('C2_tolerance_sim -- CONTEXT. C2 sim chooses the signal on the simulations (the real photo is not scored here); C2 photo asks whether the choice holds on the real photos.\n\n'
                  'TEST. The simulations favour sig:lp-8+24 when no panel (scale and turn on sim-ad-chroma4; imaging strength = blur + colour + noise on the WSI) puts another signal '
                  'ahead of it in hard or easy; else they do not, and the verdict names the signal and the panel.\n\n' + SHARED_CLAIM)
 
-PHOTO_CLAIM: str = ('C3_tolerance_photo -- CONTEXT. C3 sim chooses the signal on the simulations; C3 photo asks whether it holds on the real photos: the scale and turn panels of C3 sim with the real photo as the '
+PHOTO_CLAIM: str = ('C2_tolerance_photo -- CONTEXT. C2 sim chooses the signal on the simulations; C2 photo asks whether it holds on the real photos: the scale and turn panels of C2 sim with the real photo as the '
                  'query, the same axes, lines and colours.\n\n'
                  'TEST, in this order. (a) On photo:raw (realistic) the paired difference lp - X in hit100_lattice has its upper end below 0 for some X, hard or easy: the choice was '
-                 'wrong. (b) Else the outcomes of every (X, scale or turn) equal those of C3 sim: the simulations and the real photos agree; lp is kept when C3 sim favours it, else the choice of '
-                 'lp is not supported. (c) Else the simulations are not enough to choose the signal, both listed. A missing row, or no report of C3_tolerance_sim: undetermined.\n\n' + SHARED_CLAIM)
+                 'wrong. (b) Else the outcomes of every (X, scale or turn) equal those of C2 sim: the simulations and the real photos agree; lp is kept when C2 sim favours it, else the choice of '
+                 'lp is not supported. (c) Else the simulations are not enough to choose the signal, both listed. A missing row, or no report of C2_tolerance_sim: undetermined.\n\n' + SHARED_CLAIM)
 
 
 def tolerance_experiment(name: str, question: str, panels: Tuple[str, ...], claim: str, verdict: Callable[[pd.DataFrame], str]) -> Experiment:
@@ -295,7 +295,7 @@ def sim_experiment() -> Experiment:
 
 
 def photo_experiment() -> Experiment:
-    return tolerance_experiment(PHOTO_NAME, 'On the real photos aligned by H: the same scale and turn curves; does the order of C3 sim hold?', PHOTO_PANELS, PHOTO_CLAIM, verdict_photo)
+    return tolerance_experiment(PHOTO_NAME, 'On the real photos aligned by H: the same scale and turn curves; does the order of C2 sim hold?', PHOTO_PANELS, PHOTO_CLAIM, verdict_photo)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------

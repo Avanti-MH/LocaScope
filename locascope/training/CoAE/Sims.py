@@ -34,7 +34,7 @@ from locascope.core.query_sim.augment.lens import apply_distortion
 from locascope.core.query_sim.pipeline import simulate_with_gt
 from locascope.training.CoAE.Config import DataConfig, Level
 
-#: ad-chroma4 on top of bench-real
+#: ad-chroma4 on top of bench-real; display name `lab + mild` (ExpAndVisualization core/evalsets/domains.py SIM_NAMES, 2026-12-04)
 AD_CHROMA4: str = 'defocus_radius=2|noise_sigma=3.0|chromatic_shift=4|color_temp_range=-0.12..0.12'
 
 #: RGB -> grey (ITU-R 601), the one definition: the blank rule here and the Co-figure targets (train.targets_of) both use it

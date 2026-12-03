@@ -90,9 +90,12 @@ LABELS_MAX: int = 4                      # direct labels on population points
 TITLE_CHAR_EM: float = 0.6               # the width of a title's average character in font sizes (a little wide, so a wrapped line stays inside the figure)
 
 #: domain family -> its hue, one table for every figure (validated palette, light surface); the family of a domain is `family_of`
-FAMILY_HUES: Dict[str, str] = {'wsi': '#257de0', 'photo': '#f47230', 'sim-bench': '#00b894', 'sim-bench-real': '#6a4ce2', 'sim-ad-chroma4': '#008a17', 'sim-ood-heavy': '#ee7fac'}
+#: (2026-12-04: ood-soft, only-blur, only-colour and imaging have fixed hues, so a figure's colours do not depend on which families appear first; only-blur and only-colour keep the
+#: colours the B figures already showed)
+FAMILY_HUES: Dict[str, str] = {'wsi': '#257de0', 'photo': '#f47230', 'sim-bench': '#00b894', 'sim-bench-real': '#6a4ce2', 'sim-ad-chroma4': '#008a17', 'sim-ood-heavy': '#ee7fac',
+                               'sim-ood-soft': '#8c564b', 'sim-only-blur': '#f2a600', 'sim-only-colour': '#ec4647', 'sim-imaging': '#5a6b7a'}
 #: the hues a further family takes, in order of first appearance; they running out raises (fold the figure into small multiples, no new hues)
-HUE_RESERVE: Tuple[str, ...] = ('#f2a600', '#ec4647')
+HUE_RESERVE: Tuple[str, ...] = ('#bcbd22', '#17a2b8')
 RAMP_DARKEN: float = 0.20                # the dark step: the hue mixed 20 % towards black
 RAMP_LIGHTEN: float = 0.45               # the light step: the hue mixed 45 % towards white
 
@@ -160,13 +163,9 @@ def source_colour(source: str) -> str:
 
 
 def domain_label(domain: str) -> str:
-    """The name of a domain in a label: `wsi` is WSI, the first hyphen of `sim-<k>` / `swap-..` / `photo-rt` after the family is a space (`sim ad-chroma4`)."""
-    if domain == 'wsi':
-        return 'WSI'
-    family: str
-    rest: str
-    family, _, rest = domain.partition('-')
-    return f'{family} {rest}' if family in ('sim', 'swap') and rest else domain
+    """The name of a domain in a label: the one its domain class gives (`Domain.label`: `wsi` is WSI, `sim-ad-chroma4` is `sim lab + mild`); a name no domain is registered for stays as it is."""
+    key: Optional[str] = domain_key(domain)
+    return domain if key is None else DOMAINS[key].label(domain)
 
 
 def source_label(source: str) -> str:

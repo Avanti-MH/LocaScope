@@ -1,9 +1,9 @@
-"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B1: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (tables, `report`); B2: the card's arms_by_source and gain_by_domain (`card`).
+"""B_intervention -- with the pool target P first, does the direction of contrastive search training reverse? B2: at the SAME place, the whole pipeline on simulated photos it never saw and on the real photo (tables, `report`); B1: the card's arms_by_source and gain_by_domain (`card`).
 
 The photos are the queries of the evaluation set `fov` (a photo with an H and a scan that covers it whole) that are on the screening list. The real photo's result is
 not run here: it is read from the screening cache `ExpRealTest` (the same stage 1, the same arms, the same list; the stage-1 route only, a real photo has no oracle).
 The simulated photos (`sim-<k>` / `sim-only-<factor>`: the scan warped onto the photo's pixel grid, through a simulator the pipeline never trained on) of one slide
-are ONE photo set (`photos.tsv`: shot, domain, slide, photo index, seed, simulator identity): one `run_slide_stages` call a (slide, arm) takes all its shots, so the
+are ONE photo set (`photos.tsv` under `core/paths.INPUTS`, not the report folder: shot, domain, slide, photo index, seed, simulator identity): one `run_slide_stages` call a (slide, arm) takes all its shots, so the
 stage-2 map of the slide is built once, and its entries are one cache entry a (slide, arm). Each shot goes through the whole pipeline (stage 1, 2, 3) exactly as
 `cli/bench/bench_locascope.py` runs its synthetic FoVs: same arguments, same `run_slide_stages`, the shot carries a `Truth`. Only where the shots come from differs:
 there is no `FovSupply` here, so the cache address is a `plan / draw / render` of this file's own (`render=` names the simulators, `draw=` the slide's shots) and
@@ -11,16 +11,16 @@ the entries written are the pipeline's own three kinds, `stage1`, `stage2`, `sta
 the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed by shot) to `photos.tsv` to split them back into domains.
 
     python -m ExpAndVisualization.domaingap_analysis.B_intervention photos [--domains sim-ad-chroma4,sim-only-blur,sim-only-colour]
-        writes photos.tsv in the report folder of B_intervention (common/layout.py; once, before the runs)
+        writes photos.tsv under `core/paths.INPUTS` / B_intervention (an input of the runs, not in the report folder; once, before the runs)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention run --slide-index 3 \\
         --stage1 ... --stage2 ... --stage3 ... [--limit 4] [--save-photos]        one slide, one arm, all its simulated shots (`run.sh` queues them)
     python -m ExpAndVisualization.domaingap_analysis.B_intervention report [--cache-job ExpGapDemo]
         the found / R@K table of the arms of `tables/B_intervention.tsv` and the paired tables (simulation - photo; WinViT - slidewin of each feature), read from the cache
         and ExpRealTest (no model); and the found rate of each arm on the real photos over the whole screening list (screening.py's estimator, report only); tables only, no figure
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
-        B2: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
+        B1: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
         (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). This figure form was chosen on
-        2026-12-03, after B1's numbers had been seen; it is descriptive.
+        2026-12-03, after B2's numbers had been seen; it is descriptive.
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """
@@ -59,7 +59,7 @@ from ExpAndVisualization.core.evalsets.domains import domain_image, make_domain 
 from ExpAndVisualization.core.evalsets.sets import EVALSETS, EvalSet                                     # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment, group_weights                             # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec                                                  # noqa: E402
-from ExpAndVisualization.core.paths import EVALSET_ROOT                                                   # noqa: E402
+from ExpAndVisualization.core.paths import EVALSET_ROOT, INPUTS                                           # noqa: E402
 from ExpAndVisualization.core.registry import register                                                      # noqa: E402
 from ExpAndVisualization.core.screening import DEFAULT_S1, FOUND_NCC, RUN_LIST, entry_names, one          # noqa: E402
 from ExpAndVisualization.core.slides.homographies import answer_rows                                      # noqa: E402
@@ -75,13 +75,13 @@ EVALSET: str = 'fov'
 REAL_JOB: str = 'ExpRealTest'                          # where the real photo's result is read from (not run here)
 SIM_DOMAINS: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-only-blur', 'sim-only-colour')    # the minimal version: three simulators no arm trained on
 ARMS_TABLE: Path = Path(__file__).parent / 'tables' / 'B_intervention.tsv'
-PHOTOS_TSV: Path = report_dir(NAME) / 'photos.tsv'    # the photo set: one row a shot (shot, domain, slide, index, qid, seed, identity)
-PHOTOS: Path = report_dir(NAME) / 'photos'
+PHOTOS_TSV: Path = INPUTS / NAME / 'photos.tsv'       # the photo set, an input of the runs (not in the report folder): one row a shot (shot, domain, slide, index, qid, seed, identity)
+PHOTOS: Path = report_dir(NAME) / 'photos'            # the optional png dumps: an output
 NEAR_PX: float = 256.0                                 # "found and the answer is within this many level px of the ground truth"
 TRUTH_RANK: str = 'truth_rank_main_in_all'             # stage 2's truth table: the rank of the answer window among every window the first phase scored
 SEARCHES: Tuple[str, ...] = ('slidewin', 'winvit')     # the search heads of an arm (`Arm.search`)
 REAL_LIST: str = 'found on the screening list [real photos]'
-REAL_LIST_NOTE: str = ('Report only. The real photos of the WHOLE screening list, not B1\'s photos with an H: core/screening.py\'s estimator (story02\'s found(1819)). '
+REAL_LIST_NOTE: str = ('Report only. The real photos of the WHOLE screening list, not B2\'s photos with an H: core/screening.py\'s estimator (story02\'s found(1819)). '
                        'rate1819 = the found share of the 1819 photos in / edge (hard 531 counted, easy 1288 estimated from the 198 listed: sample screen; '
                        '[lo95, hi95] is that sampling\'s Wilson interval); hard = hard photos found of 531; R@K = found with the answer\'s stage 2 rank <= K. '
                        'rate2009 only on a full line (a RealTest entry that ran every photo: counted, no interval). ran / needed = photos the entry ran / '
@@ -631,7 +631,7 @@ def report(argv: List[str]) -> int:
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# B2: the card's arms grid of the factor table (moved from the former F_coae_transfer's `arms_by_source`)
+# B1: the card's arms grid of the factor table (moved from the former F_coae_transfer's `arms_by_source`)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 REAL: str = 'realistic'
@@ -639,7 +639,7 @@ X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:inv
 
 
 def card_experiment() -> Experiment:
-    """B2: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked.
+    """B1: R@100_lattice of every feature of the fov factor table under slidewin (first row) and WinViT vit1024 (second row) on each query domain; the features with P are marked.
     `gain_by_domain` is A_phenomenon's figure (the same function, measure and y range) with a row of panels a feature, on the sources of `GAIN_SOURCES` this report scores."""
     feats: Tuple[coae_factors.Feature, ...] = tuple(coae_factors.FEATURES.values())
     sw: Tuple[str, ...] = tuple(f.sw for f in feats)
@@ -648,7 +648,7 @@ def card_experiment() -> Experiment:
                                   marked=tuple(f.sw for f in coae_factors.WITH_P) + tuple(f.wv for f in coae_factors.WITH_P))
     gain: FigureSpec = FigureSpec('gain_by_domain', REAL, pairs=coae_factors.GAIN_PAIRS, ylim=GAIN_YLIM)
     tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL),) + gain_tables(REAL, coae_factors.GAIN_PAIRS, coae_factors.SOURCES)    # `paired`: the gain_by_domain figure's data
-    return Experiment('B2_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
+    return Experiment('B1_arms_by_source', 'Under which search head does a feature with P keep its R@100 from the simulations to the real photo?', coae_factors.EVALSET,
                       coae_factors.SOURCES, coae_factors.SOURCES, sw + wv, (REAL,), tables, (grid, gain),
                       groups=tuple((f.name, (f.sw, f.wv)) for f in feats))
 
@@ -657,7 +657,7 @@ CARD: Experiment = card_experiment()
 
 
 def card(argv: List[str]) -> int:
-    """`card <score|report> [resume|fresh]`: B2 through the one harness (`core.experiment.run`)."""
+    """`card <score|report> [resume|fresh]`: B1 through the one harness (`core.experiment.run`)."""
     mode: str = argv[0] if argv else 'report'
     run_kind: str = argv[1] if len(argv) > 1 else 'resume'
     return run_experiment(CARD, mode, run_kind)

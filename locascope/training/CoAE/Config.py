@@ -253,8 +253,8 @@ class ProbeConfig:
     rungs:   Tuple[float, ...] = (1.0, 2.0, 4.0, 8.0)
     places:  int               = 64                      # a (slide, rung) cell; a cell with fewer is left out
     ood:     Tuple[str, ...]   = (                       # sources no arm trains on (Sims.parse_variant on bench-real's base)
-        'ood-heavy|defocus_radius=3|noise_sigma=6.0|chromatic_shift=5|color_temp_range=-0.25..0.25',
-        'ood-soft|blur_factor=1.5..2.5|noise_corr=1.5|noise_sigma=2.0')
+        'ood-heavy|defocus_radius=3|noise_sigma=6.0|chromatic_shift=5|color_temp_range=-0.25..0.25',      # display name `lab + strong`
+        'ood-soft|blur_factor=1.5..2.5|noise_corr=1.5|noise_sigma=2.0')                                   # display name `lab + low-res` (ExpAndVisualization domains.py SIM_NAMES, 2026-12-04)
     seed:    int               = 12345
 
 

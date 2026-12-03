@@ -1,4 +1,4 @@
-"""The offset curves of C6 and D3: per (row, recipe, stratum) the mean z and the share within the top OFFSET_K of the true place at the centre and at each soft
+"""The offset curves of C5 and D3: per (row, recipe, stratum) the mean z and the share within the top OFFSET_K of the true place at the centre and at each soft
 radius, the rank-OFFSET_K line, the confusers' band and the lattice weights; Σ p_r · share(r) is R@OFFSET_K_lattice of the rank table (one set of queries: finite
 hit<K>_lattice). Reads the per-query frame (`stats.per_query`): z, z_r, hit, hit_r, t come from the card's STATS, nothing is recomputed. Pure numpy and pandas."""
 from __future__ import annotations

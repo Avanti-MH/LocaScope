@@ -4,7 +4,7 @@ gap plane tables (D2's "why").
 D2 (`D2_transfer`, `transfer`): what P and V of a CoAE feature do for slidewin (not trained) and WinViT (trained on simulations) on `fov`: the card against the pipeline (F1),
 the pipeline's contrasts (L1), the card's transfer contrasts (L2), the verdict; the shift curves (`shift_hit30_realistic.png`). Its features: uni2, xV, xP2,
 RPV2 (`coae_factors.FEATURES`), each under slidewin and WinViT vit1024.
-D3 (`D3_offset`, `offset_coae`, report only, not in `all`; never `score` it): the offset curves of C6 (`common/offset.py`) for uni2, xV, xP2, RPV2 (the tile specs of
+D3 (`D3_offset`, `offset_coae`, report only, not in `all`; never `score` it): the offset curves of C5 (`common/offset.py`) for uni2, xV, xP2, RPV2 (the tile specs of
 `coae_factors.VARIANTS`, one cosine each), from the `tile256` score files D1 wrote.
 
     python -m ExpAndVisualization.domaingap_analysis.D_coae <score|report> [zplane|transfer|offset_coae|all] [resume|fresh] [k/n]
@@ -44,10 +44,10 @@ the signal) and the main line (CoAE): its result is the explanation of main line
    contrastively on simulations (WinViT, InfoNCE) keep its effect across the real domain gap: on a feature with P it falls little from the simulated to the real photos, on a
    feature without P it falls.
    FEATURES (below) is the factor table, the 2 x 2 of P and V: uni2 (neither), xV (V only), xP2 (P only), RPV2 (P and V), each under slidewin and under WinViT vit1024 (user
-   2026-12-03). RPV2 was moved out of this table and put back on 2026-12-03, after D1's and B1's numbers had been seen. (a) is each feature with V (xV, RPV2) against the P-only
+   2026-12-03). RPV2 was moved out of this table and put back on 2026-12-03, after D1's and B2's numbers had been seen. (a) is each feature with V (xV, RPV2) against the P-only
    xP2 under slidewin; (b) is each feature with P (xP2, RPV2) against each without P (uni2, xV). N (RN3) is not tested: the cache has no
    `Uni2CoAE+RN3:SlidingWindow::cls-edge1024+mean` entry (only latent-map-move96, a different usage) and no WinViT of it.
-2. THE TESTS THAT CAN FAIL (these rules were REWRITTEN 2026-12-03, AFTER B1's whole-pipeline numbers of uni2, xV and xP2 had been seen, and with the story02 screening numbers of
+2. THE TESTS THAT CAN FAIL (these rules were REWRITTEN 2026-12-03, AFTER B2's whole-pipeline numbers of uni2, xV and xP2 had been seen, and with the story02 screening numbers of
    RPV2 known (slidewin 98.3, that screening's WinViT 95.3): they are not blind tests; the measures are hit100_lattice and hit300_lattice of `realistic`, both must be above 0 with
    an interval above 0; hard and easy apart, both must pass for `holds`).
    F1  (first) the card against the pipeline, on the same photos and the same K (30, 100, 300): the pipeline's stage 2 rank of the truth comes from the cached lists of ExpRealTest
@@ -66,7 +66,7 @@ the signal) and the main line (CoAE): its result is the explanation of main line
        whose WinViT is low on simulations has a small T for that reason). Read only when F1 is at least `levels differ`.
    The verdict line states each claim per stratum from L1 and L2.
 3. CONTROLS. The three unseen simulations and `wsi:invH`; T does not go through slidewin (the first version's DiD used a slidewin baseline that collapses on `sim-ood-soft`); the same
-   WinViT setting (vit1024, B1's) for all four features; (a) also at `wsi:invH` and the simulations (is the weakness there without a gap?);
+   WinViT setting (vit1024, B2's) for all four features; (a) also at `wsi:invH` and the simulations (is the weakness there without a gap?);
    mechanism, not tested: the `margin` and `shift` tables. Every source is a turn source (the quarter turns of a window are candidates, as in the pipeline).
 4. NOT SHOWN. Why P does it (CoAE is trained on the same simulations); N; one variant per factor cell, one training seed each; V's effect alone (neither pair of (a) differs in V
    only: xV differs from xP2 in P too, RPV2 in reconstruction (R) too); V and WinViT (no test of its own); whether CoAE's and WinViT's training slides overlap the evaluation slides
@@ -496,7 +496,7 @@ def zplane_experiment() -> Experiment:
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# D3: the offset curves of C6 for the CoAE step's features (report only, from the existing score files)
+# D3: the offset curves of C5 for the CoAE step's features (report only, from the existing score files)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 #: uni2, xV, xP2, RPV2 as tile features (the specs D1 scored on `tile256`, in the shared score files: D1 has no score space of its own)
@@ -512,7 +512,7 @@ OFFSET_CLAIM: str = ('CONTEXT. D1 (`D1_zplane`) gives the z of the true place at
 
 
 def offset_coae_experiment() -> Experiment:
-    """D3: the offset curves of C6 for the CoAE step's features, from the score files of D1."""
+    """D3: the offset curves of C5 for the CoAE step's features, from the score files of D1."""
     return offset_experiment('D3_offset', 'How far must the centre be offset until the true place scores as a random place does, for uni2, xV, xP2 and RPV2?',
                              OFFSET_COAE_FEATURES, OFFSET_COAE_KINDS, OFFSET_CLAIM)
 

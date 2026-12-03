@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import random
+from fractions import Fraction
 import re
 from typing import Callable, Dict, List, Optional, Protocol, Tuple, Type, cast
 
@@ -55,6 +56,9 @@ class Domain(Protocol):
     @staticmethod
     def colour_family(name: str) -> str: ...                                # the colour family a domain of this name has in a figure
 
+    @staticmethod
+    def label(name: str) -> str: ...                                        # the name a domain of this name shows in a figure or table
+
 
 class NativeDomain(Domain, Protocol):
     """A domain whose `raw_kind` is 'fov': it makes its own FoV, not a photo-sized image of the photo's grid."""
@@ -78,6 +82,10 @@ class PhotoDomain:
     def colour_family(name: str) -> str:
         return name
 
+    @staticmethod
+    def label(name: str) -> str:
+        return name
+
     def identity(self) -> str:
         return ''
 
@@ -98,11 +106,29 @@ class WsiDomain:
     def colour_family(name: str) -> str:
         return name
 
+    @staticmethod
+    def label(name: str) -> str:
+        return 'WSI'
+
     def identity(self) -> str:
         return ''
 
     def image(self, ctx: QueryContext) -> Optional[np.ndarray]:
         return ctx.wsi_image()
+
+
+#: simulator -> the plain name a figure or table shows (the single owner; stored keys, identities and caches keep the simulator's own name). A simulator missing here raises.
+SIM_NAMES: Dict[str, str] = {
+    'bench': 'generic', 'bench-real': 'lab', 'ad-chroma4': 'lab + mild', 'ood-heavy': 'lab + strong', 'ood-soft': 'lab + low-res',
+    'only-blur': 'blur only', 'only-colour': 'colour only', 'only-noise': 'noise only', 'only-chroma': 'chroma only', 'only-soft': 'low-res only', 'only-level': 'level only'}
+
+
+def sim_label(k: str, name: str) -> str:
+    """`sim <plain name of simulator k>`, the draw suffix `#<j>` of `name` (if any) kept after it."""
+    sep: str
+    j: str
+    _, sep, j = name.partition('#')
+    return f'sim {SIM_NAMES[k]}{sep}{j}'
 
 
 _LABS: Dict[str, LabGap] = {}
@@ -163,6 +189,10 @@ class SimDomain:
     @staticmethod
     def colour_family(name: str) -> str:
         return name
+
+    @staticmethod
+    def label(name: str) -> str:
+        return sim_label(name[len('sim-'):].partition('#')[0], name)
 
     def identity(self) -> str:
         return short_id([self.k, repr(self.lab), str(SEED)])
@@ -246,12 +276,16 @@ class SimOnlyDomain(SimDomain):
         self.source: str = SIM_ONLY[factor][1]
         self.lab: LabGap = without_codec(without_lens(parse_variant(f'{self.k}|{self.fields}', neutral_gap())[1]))
 
+    @staticmethod
+    def label(name: str) -> str:
+        return sim_label('only-' + name[len('sim-only-'):].partition('#')[0], name)
+
     def identity(self) -> str:
         return short_id([self.k, self.fields, self.source, repr(self.lab), str(SEED)])
 
 
 #: `sim-imaging-x<k>`: blur, colour and noise TOGETHER on the neutral base at k thirds of the strength `SIM_ONLY` takes from ood-heavy (k = 3: defocus radius 3, noise sigma 6,
-#: colour range +-0.25): C3 sim's imaging axis (domaingap_analysis/common/tolerance.py). Never tuned to the real photos. The levels share one random stream (the same draw scaled).
+#: colour range +-0.25): C2 sim's imaging axis (domaingap_analysis/common/tolerance.py). Never tuned to the real photos. The levels share one random stream (the same draw scaled).
 IMAGING_LEVELS: Tuple[int, ...] = (1, 2, 3, 5)
 
 
@@ -280,6 +314,14 @@ class SimImagingDomain(SimDomain):
     def colour_family(name: str) -> str:
         return 'sim-imaging'
 
+    @staticmethod
+    def label(name: str) -> str:
+        m: Optional['re.Match[str]'] = re.fullmatch(r'sim-imaging-x(\d+)', name)
+        if m is None:
+            raise ValueError(f'domain {name!r}: it is sim-imaging-x<k>')
+        strength: Fraction = Fraction(int(m.group(1)), 3)
+        return f'sim imaging ×{strength.numerator}' if strength.denominator == 1 else f'sim imaging ×{strength.numerator}/{strength.denominator}'
+
     def identity(self) -> str:
         return short_id(['imaging', self.fields, repr(self.lab), str(SEED)])
 
@@ -297,6 +339,10 @@ class PhotoRoundTripDomain:
     @staticmethod
     def colour_family(name: str) -> str:
         return 'photo' if name == 'photo-rt' else name
+
+    @staticmethod
+    def label(name: str) -> str:
+        return name
 
     def identity(self) -> str:
         return ''
@@ -343,6 +389,13 @@ class SwapDomain:
             return name
         phase: str = SWAP_SOURCES[m.group(2)]
         return DOMAINS[cast(str, domain_key(phase))].colour_family(phase)
+
+    @staticmethod
+    def label(name: str) -> str:
+        family: str
+        rest: str
+        family, _, rest = name.partition('-')
+        return f'{family} {rest}'
 
     def identity(self) -> str:
         return short_id([self.amp, self.phase, make_domain(self.amp).identity(), make_domain(self.phase).identity()])

@@ -1,5 +1,5 @@
 """Where each report of the domain-gap analyses is written: the one table experiment name -> folder under results/domaingap_analysis/ (the story step's letter, then
-`<place in the story>_<what it shows>`; M1Real is not in the story and keeps its own top-level folder). An experiment's name starts with its folder's step and number (`C/3_tolerance/sim` -> `C3_tolerance_sim`), and it is written by the program of that step letter (A_phenomenon,
+`<place in the story>_<what it shows>`; M1Real is not in the story and keeps its own top-level folder). An experiment's name starts with its folder's step and number (`C/2_tolerance/sim` -> `C2_tolerance_sim`), and it is written by the program of that step letter (A_phenomenon,
 B_intervention, C_signals, D_coae; tests/test_layout.py checks it). Every writer
 and every reader of a report folder asks `report_dir`; no other file names a report folder. Score files, caches and experiment names do not depend on it. Registers nothing."""
 from __future__ import annotations
@@ -14,14 +14,14 @@ OUT: Path = report_root('domaingap_analysis')      # the root of the domain-gap 
 #: experiment (or report) name -> its folder, relative to OUT; one entry a name that writes a report, no two the same, none inside another (tests/test_layout.py)
 FOLDERS: Dict[str, str] = {
     'A_phenomenon': 'A/1_gain_by_domain',                       # step A: A_phenomenon.py
-    'B_intervention': 'B/1_found_by_search',                    # step B: B_intervention.py
-    'B2_arms_by_source': 'B/2_arms_by_source',
+    'B_intervention': 'B/2_found_by_search',                    # step B: B_intervention.py
+    'B1_arms_by_source': 'B/1_arms_by_source',
     'C1_phase_or_amplitude': 'C/1_phase_or_amplitude',          # step C, the signals: C_signals.py
-    'C3_tolerance_sim': 'C/3_tolerance/sim',
-    'C3_tolerance_photo': 'C/3_tolerance/photo',
-    'C4_signal_r100': 'C/4_signal_r100',
-    'C5_confusion': 'C/5_confusion',
-    'C6_offset': 'C/6_offset',
+    'C2_tolerance_sim': 'C/2_tolerance/sim',
+    'C2_tolerance_photo': 'C/2_tolerance/photo',
+    'C3_signal_r100': 'C/3_signal_r100',
+    'C4_confusion': 'C/4_confusion',
+    'C5_offset': 'C/5_offset',
     'D1_zplane': 'D/1_zplane',                                  # step D, the CoAE check: D_coae.py
     'D2_transfer': 'D/2_transfer',
     'D3_offset': 'D/3_offset',
