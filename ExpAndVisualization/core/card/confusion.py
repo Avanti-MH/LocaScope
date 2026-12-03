@@ -278,7 +278,8 @@ def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids:
 def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, rows: Sequence[str], groups: Sequence[str]) -> pd.DataFrame:
     """The examples (`stratum_draws` over the queries whose centre-aligned rank is finite in every row of `rows`; outcome = rank <= HIT_K). One row per (chosen query,
     row id, slot): slot 0 = the true place (its centre-aligned score, z and rank), slots 1..TOP = its confusers, the negatives from the highest score down, one whose top-left
-    is within `same_place_px` (Chebyshev) of a higher one skipped. `chosen` says how the query was taken (`chosen_label`), `draw` its place in that order."""
+    is within `same_place_px` (Chebyshev) of a higher one skipped. A confuser's rank is on the true place's scale: 1 + the weight of the negatives above it, + 1 when the true
+    place's score is above it (2026-12-04; it used to leave the true place out, so a confuser below the true place showed the same rank 1). `chosen` says how the query was taken (`chosen_label`), `draw` its place in that order."""
     if not rows:
         return pd.DataFrame(columns=list(CONFUSER_COLUMNS))
     rec: NegativeRecipe = NEGATIVES[recipe_name]
@@ -350,7 +351,7 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
                         continue
                     kept.append((top, left))
                     out.append({**head, 'slot': len(kept), 'label': str(labels[o]), 'index': int(index[o]), 'turn': turn, 'top': top, 'left': left, 'score': float(vals[o]),
-                                'z': (float(vals[o]) - mu) / sd, 'rank': 1.0 + float(ws[vals > vals[o]].sum()), 'weight': float(ws[o])})
+                                'z': (float(vals[o]) - mu) / sd, 'rank': 1.0 + float(ws[vals > vals[o]].sum()) + float(score > float(vals[o])), 'weight': float(ws[o])})
                     if len(kept) == TOP:
                         break
     return pd.DataFrame(out, columns=list(CONFUSER_COLUMNS))
