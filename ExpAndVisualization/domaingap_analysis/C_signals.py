@@ -44,15 +44,17 @@ from ExpAndVisualization.domaingap_analysis.common.signals import (CONTEXT, KNOW
 from ExpAndVisualization.domaingap_analysis.common.tolerance import photo_experiment, sim_experiment          # noqa: E402
 
 SIX: Tuple[str, ...] = ('photo', 'swap-PaWp', 'swap-WaPp', 'sim-ad-chroma4', 'swap-SaWp', 'swap-WaSp')
-#: the two features whose centre-aligned ranks choose the examples of `swap_examples` (and the rows of the C4 examples), grey first
-EXAMPLE_FEATURES: Tuple[str, ...] = ('sig:grey', 'sig:lp-8+24')
+LP: str = 'sig:lp-8+24'                                             # the phase family
+GREY: str = 'sig:grey'                                              # the intensity family, one member
+BP: str = 'phase:cofig-tw1-8'                                       # the intensity family, the other member (bp1-8-wimg)
+CONFUSER_FEATURES: Tuple[str, ...] = (GREY, LP)                     # the rows of the C4 confusers examples, grey first
 EXAMPLE_EVALSET: str = 'tile256'                                    # the evaluation set the `swap_examples` places are queries of
 EXAMPLE_STRATUM: str = 'hard'                                     # the stratum the `swap_examples` photos are taken from
 EXAMPLE_SOURCE: str = 'photo:raw'                                   # the query source whose ranks choose them (recipe: the spec's, `realistic`)
 EXAMPLE_K: int = 100                                                # "finds" = the centre-aligned rank of the true place <= this (the rank-100 line every figure draws)
 EXAMPLE_SEED: int = 20261204                                        # the seeded draw of the `swap_examples` place of each group
-#: (label in the file name, index into EXAMPLE_FEATURES of the feature that must find) of the `swap_examples` groups: that feature's rank <= EXAMPLE_K and the other's > EXAMPLE_K
-EXAMPLE_GROUPS: Tuple[Tuple[str, int], ...] = (('lp-finds', 1), ('grey-finds', 0))
+#: (label in the file name, finder feature, other feature) of the `swap_examples` groups: the finder's rank <= EXAMPLE_K and the other's > EXAMPLE_K
+EXAMPLE_GROUPS: Tuple[Tuple[str, str, str], ...] = (('lp-finds-grey', LP, GREY), ('grey-finds-lp', GREY, LP), ('lp-finds-bp', LP, BP), ('bp-finds-lp', BP, LP))
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -73,7 +75,7 @@ def exp_a() -> Experiment:
     return Experiment(
         'C1_phase_or_amplitude', 'Does a matcher follow the phase or the amplitude of an image? (photo / wsi / simulator swaps)', 'tile256',
         sources, turn_of(sources),
-        matchers + ('sig:grad', 'sig:ngf', 'phase:cofig-pc'), (REAL, KNOWN),
+        matchers + ('sig:grad', 'sig:ngf', 'phase:cofig-pc', BP), (REAL, KNOWN),
         (TableSpec('rank', REAL), TableSpec('parts', REAL), TableSpec('rank', KNOWN), *pairs),
         (FigureSpec('swap_examples', REAL),), claim=CLAIMS['a'], verdict=verdict_a)
 
@@ -81,10 +83,11 @@ def exp_a() -> Experiment:
 CLAIMS: Dict[str, str] = {
     'a': CONTEXT + '\n\n(a) CLAIM. The identity of a place is in the phase, not in the amplitude. TEST. On amplitude-phase swaps a matcher follows the phase: z(X amplitude + WSI phase) - z(WSI) has an '
          'interval that contains 0 and z(WSI amplitude + X phase) - z(X) has an interval that contains 0, X = the simulation (pixel-aligned: the main read; the photo pair carries H\'s error). '
-         'Does not hold = the matcher follows the amplitude. CONTROLS. The simulator pair is the reference; the real pair is listed (a ceiling: `H` geometry). EXAMPLES. The two photos of '
-         '`swap_examples` are chosen by a rule, written on 2026-12-04 before the photos it picks were seen: of the hard photos (`photo:raw`, `realistic`, the centre-aligned rank '
-         'of the true place under `sig:grey` and `sig:lp-8+24`), one where lp finds the place within rank 100 and grey does not, one the other way, each a seeded draw among those '
-         'that qualify; descriptive, no verdict reads them. IF IT DOES NOT HOLD. "The identity '
+         'Does not hold = the matcher follows the amplitude. CONTROLS. The simulator pair is the reference; the real pair is listed (a ceiling: `H` geometry). EXAMPLES. The four photos of '
+         '`swap_examples` are chosen by a rule, written on 2026-12-04 before the photos it picks were seen: the phase family (`sig:lp-8+24`) against each member of the intensity '
+         'family (`sig:grey`, `phase:cofig-tw1-8` = bp1-8-wimg); of the hard photos (`photo:raw`, `realistic`, the centre-aligned rank of the true place), per pair one photo where '
+         'lp finds the place within rank 100 and the other does not, and one the other way, each a seeded draw among those that qualify; descriptive, no verdict reads them. '
+         'bp1-8-wimg is in the rank tables of C1, not in its verdict. IF IT DOES NOT HOLD. "The identity '
          'is carried by phase and amplitude together; phase alone still finds the place (S_phasetiles)": phase stays the choice, justified by contrast invariance being given by construction.'}
 
 
@@ -106,42 +109,42 @@ def verdict_a(long: pd.DataFrame) -> str:
 
 def choose_examples(pq: pd.DataFrame, recipe: str) -> Dict[str, Optional[Tuple[str, float, float]]]:
     """Per label of EXAMPLE_GROUPS the chosen query of the per-query frame `pq` (the centre-aligned `rank` of the true place, as the C4 examples read it): of the queries of
-    EXAMPLE_STRATUM under `recipe` with a finite rank in the EXAMPLE_SOURCE rows of both EXAMPLE_FEATURES, those where the group's finder (its index into EXAMPLE_FEATURES) has
-    rank <= EXAMPLE_K and the other feature has rank > EXAMPLE_K; one of them by the seeded draw `random.Random(f'{EXAMPLE_SEED}:{label}')` over the sorted qids (as strings).
-    The number that qualified is printed per group. Value (qid, first feature's rank, second feature's rank); None when the group is empty."""
-    rows: Tuple[str, ...] = tuple(row_of(f, EXAMPLE_SOURCE) for f in EXAMPLE_FEATURES)
+    EXAMPLE_STRATUM under `recipe` with a finite rank in the EXAMPLE_SOURCE rows of the group's finder and other feature, those where the finder has rank <= EXAMPLE_K and the
+    other has rank > EXAMPLE_K; one of them by the seeded draw `random.Random(f'{EXAMPLE_SEED}:{label}')` over the sorted qids (as strings). The number that qualified is
+    printed per group. Value (qid, finder's rank, other's rank); None when the group is empty."""
     sub: pd.DataFrame = pq[(pq['recipe'] == recipe) & (pq['group'] == EXAMPLE_STRATUM)]
-    ranks: List[pd.Series] = [sub[sub['row'] == r].drop_duplicates('qid').set_index('qid')['rank'].astype(np.float64) for r in rows]
-    both: pd.DataFrame = pd.concat(ranks, axis=1, keys=['first', 'second'], join='inner').dropna()
-    found: pd.DataFrame = both <= float(EXAMPLE_K)
     chosen: Dict[str, Optional[Tuple[str, float, float]]] = {}
     label: str
-    finder: int
-    for label, finder in EXAMPLE_GROUPS:
-        wins: pd.Series = found.iloc[:, finder]
-        loses: pd.Series = ~found.iloc[:, 1 - finder]
-        qids: List[str] = sorted(str(q) for q in both.index[(wins & loses).to_numpy()])
-        print(f'swap_examples: {label}: {len(qids)} queries of {EXAMPLE_STRATUM} qualify ({" / ".join(EXAMPLE_FEATURES)}, {EXAMPLE_SOURCE}, {recipe})', flush=True)
+    finder: str
+    other: str
+    for label, finder, other in EXAMPLE_GROUPS:
+        ranks: List[pd.Series] = [sub[sub['row'] == row_of(f, EXAMPLE_SOURCE)].drop_duplicates('qid').set_index('qid')['rank'].astype(np.float64) for f in (finder, other)]
+        both: pd.DataFrame = pd.concat(ranks, axis=1, keys=['finder', 'other'], join='inner').dropna()
+        hit: pd.Series = (both['finder'] <= float(EXAMPLE_K)) & (both['other'] > float(EXAMPLE_K))
+        qids: List[str] = sorted(str(q) for q in both.index[hit.to_numpy()])
+        print(f'swap_examples: {label}: {len(qids)} queries of {EXAMPLE_STRATUM} qualify (finder {finder}, other {other}, {EXAMPLE_SOURCE}, {recipe})', flush=True)
         qid: str = random.Random(f'{EXAMPLE_SEED}:{label}').choice(qids) if qids else ''
-        chosen[label] = (qid, float(both['first'][qid]), float(both['second'][qid])) if qids else None
+        chosen[label] = (qid, float(both['finder'][qid]), float(both['other'][qid])) if qids else None
     return chosen
 
 
 @figure('swap_examples')
 def swap_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The images of the six domains of C1 at two places: what the swap does to a photo. The places are chosen by `choose_examples` from the ranks of `pq` (one place where lp finds
-    the place within rank EXAMPLE_K and grey does not, one the other way, a seeded draw each). One PNG per chosen query in the evaluation set and domain of SIX, `swap_<label>_<slide>_<index>_<domain>.png` in
+    """The images of the six domains of C1 at four places: what the swap does to a photo. The places are chosen by `choose_examples` from the ranks of `pq` (per group of
+    EXAMPLE_GROUPS one place where the finder is within rank EXAMPLE_K and the other is not: lp against grey and against bp1-8-wimg, both ways, a seeded draw each). One PNG per chosen query in the evaluation set and domain of SIX, `swap_<label>_<slide>_<index>_<domain>.png` in
     `out` (`<slide>` the first 8 characters of the slide name): the image at its native pixels, nothing drawn on it. A group with no query is said and not written. Returns the
     first path written."""
     chosen: Dict[str, Optional[Tuple[str, float, float]]] = choose_examples(pq, spec.recipe)
     places: List[Place] = []
     label: str
-    for label, _ in EXAMPLE_GROUPS:
+    finder: str
+    other: str
+    for label, finder, other in EXAMPLE_GROUPS:
         pick: Optional[Tuple[str, float, float]] = chosen[label]
         if pick is None:
-            print(f'swap_examples: no query of {EXAMPLE_STRATUM} is in the group {label} ({" / ".join(EXAMPLE_FEATURES)}, {EXAMPLE_SOURCE}, {spec.recipe}) -- no example written', flush=True)
+            print(f'swap_examples: no query of {EXAMPLE_STRATUM} is in the group {label} (finder {finder}, other {other}, {EXAMPLE_SOURCE}, {spec.recipe}) -- no example written', flush=True)
             continue
-        places.append((f'swap_{label}', pick[0], f', rank {EXAMPLE_FEATURES[0]} {pick[1]:.0f}, {EXAMPLE_FEATURES[1]} {pick[2]:.0f}'))
+        places.append((f'swap_{label}', pick[0], f', rank {finder} {pick[1]:.0f}, {other} {pick[2]:.0f}'))
     written: List[Path] = write_examples('swap_examples', EXAMPLE_EVALSET, places, tuple(domain_picture(d) for d in SIX), out)
     if not written:
         raise ValueError(f'swap_examples: no example written: {chosen}')
@@ -286,7 +289,7 @@ def exp_confusion() -> Experiment:
                       R100_SOURCES, turn_of(R100_SOURCES), R100_ORDER, (REAL, KNOWN),
                       (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN])),
                       (FigureSpec(SCORE_DIST, REAL, rows=CONFUSION_ROWS, frame=SCORE_DIST, columns=(R100_CEILING, R100_REAL)),
-                       FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in EXAMPLE_FEATURES), frame=CONFUSERS),
+                       FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in CONFUSER_FEATURES), frame=CONFUSERS),
                        FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in FAMILY_FEATURES), frame=CONFUSERS, tag='_families', select=FAMILY_SELECT),
                        FigureSpec(PAIRS, REAL, rows=PAIRS_ROWS, frame=PAIRS)),
                       claim=CLAIMS['confusion'])
