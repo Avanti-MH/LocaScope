@@ -20,6 +20,7 @@ THE SIGNALS (phasetiles' settings, computed by `RetrieverPhaseTiles.monogenic_si
     congruency   the phase congruency over `pc_scales` and its orientation: [pc, pc cos 2t, pc sin 2t]
     t_weighted   T weighted on the rings `t_band`: the band of the image itself, averaged over the cell; z-scored a version over the
                  canvas's interior (the taper left out)
+    grey         the canvas's grey itself (0-255), z-scored a canvas over its interior: the control target (plain intensity, no phase)
 
 THE ALIGNMENT (the aligned path; training does not take it now) is of the Co-figure only (the network's input keeps its geometry). Each version's maps are made on its own photo canvas
 (larger than the tile, so that the warp back has data), then sampled at the cells of one reference grid round the place (bilinear,
@@ -48,8 +49,11 @@ import torch
 import torch.nn.functional as TF
 
 from locascope.core.stage2_retrieval.RetrieverPhaseTiles import monogenic_signals, windowed_spectrum
-from locascope.training.CoAE.Config import CoFigureConfig
+from locascope.training.CoAE.Config import SIGNAL_CODES, CoFigureConfig
 from locascope.training.CoAE.Sims import Geometry
+
+#: the signals z-scored a canvas over its interior (the taper left out): their scale is the canvas's, not the place's
+Z_SCORED: Tuple[str, ...] = ('t_weighted', 'grey')
 
 
 # ── the channel layout ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -67,6 +71,7 @@ class Part:
 
 
 def layout(cfg: CoFigureConfig) -> List[Part]:
+    """The blocks of channels in `cfg.signals`' order; a scalar signal (t_weighted, grey) is one channel."""
     out: List[Part] = []
     at: int = 0
     for s in cfg.signals:
@@ -84,10 +89,10 @@ def layout(cfg: CoFigureConfig) -> List[Part]:
 
 
 def part_names(cfg: CoFigureConfig) -> List[str]:
-    """A short name a part of `layout`, for the logs: lp<frequency> (local phase), pc (congruency), tw (T weighted)."""
+    """A short name a part of `layout`, for the logs: lp<frequency> (local phase), else the signal's code (SIGNAL_CODES: pc, tw, grey)."""
     out: List[str] = []
     for s in cfg.signals:
-        out += [f'lp{f:g}' for f in cfg.freqs] if s == 'localphase' else ['pc' if s == 'congruency' else 'tw']
+        out += [f'lp{f:g}' for f in cfg.freqs] if s == 'localphase' else [SIGNAL_CODES[s]]
     return out
 
 
@@ -117,6 +122,8 @@ def _pixel_signals(grey: torch.Tensor, cfg: CoFigureConfig) -> Dict[str, torch.T
         lo, hi = cfg.t_band
         ring: torch.Tensor = ((r >= lo - 0.5) & (r < hi + 0.5)).float()
         out['t_weighted'] = torch.fft.ifft2(f * ring).real[:, None]
+    if 'grey' in cfg.signals:
+        out['grey'] = g[:, None]                       # the canvas itself; z-scored a canvas in signal_pixels / observations (Z_SCORED)
     return out
 
 
@@ -126,15 +133,15 @@ def signal_maps(grey: torch.Tensor, cfg: CoFigureConfig) -> Dict[str, torch.Tens
 
 
 def signal_pixels(grey: torch.Tensor, cfg: CoFigureConfig) -> torch.Tensor:
-    """The signals of grey canvases [B, H, W] at every pixel, in `layout` order: [B, N, H, W]; t_weighted z-scored a canvas over its
-    interior (the taper left out)."""
+    """The signals of grey canvases [B, H, W] at every pixel, in `layout` order: [B, N, H, W]; the Z_SCORED signals z-scored a canvas
+    over its interior (the taper left out)."""
     h, w = grey.shape[-2:]
     px: Dict[str, torch.Tensor] = _pixel_signals(grey, cfg)
     p: int = cfg.taper_px
     parts: List[torch.Tensor] = []
     for s in cfg.signals:
         m: torch.Tensor = px[s]
-        if s == 't_weighted':
+        if s in Z_SCORED:
             inner: torch.Tensor = m[..., p:h - p, p:w - p]
             m = (m - inner.mean(dim=(2, 3), keepdim=True)) / inner.std(dim=(2, 3), keepdim=True).clamp(min=1e-6)
         parts.append(m)
@@ -170,7 +177,7 @@ def field_maps(grey: torch.Tensor, cfg: CoFigureConfig, field_px: int, chunk: in
 
 def n_moments(cfg: CoFigureConfig) -> int:
     """Channels of the place descriptor: the first moments (one a Co-figure channel) and the second moments (the products within each
-    part: 6 for a part of 3, 1 for a scalar): 10 + (6 + 6 + 6 + 1) = 29."""
+    part: 6 for a part of 3, 1 for a scalar) (default signals: 10 + (6 + 6 + 6 + 1) = 29; grey alone: 1 + 1 = 2)."""
     return n_channels(cfg) + sum(p.size * (p.size + 1) // 2 for p in layout(cfg))
 
 
@@ -211,12 +218,12 @@ def place_moments(grey: torch.Tensor, cfg: CoFigureConfig, field_px: int, pool_c
 
 
 def observations(maps: Dict[str, torch.Tensor], cfg: CoFigureConfig) -> torch.Tensor:
-    """The per-version maps in `layout` order: [B, N, h, w]; t_weighted z-scored a version over the canvas's interior."""
+    """The per-version maps in `layout` order: [B, N, h, w]; the Z_SCORED signals z-scored a version over the canvas's interior."""
     m_: int = int(np.ceil(cfg.taper_px / cfg.cell))
     parts: List[torch.Tensor] = []
     for s in cfg.signals:
         m: torch.Tensor = maps[s]
-        if s == 't_weighted':
+        if s in Z_SCORED:
             inner: torch.Tensor = m[..., m_:m.shape[-2] - m_, m_:m.shape[-1] - m_]
             m = (m - inner.mean(dim=(2, 3), keepdim=True)) / inner.std(dim=(2, 3), keepdim=True).clamp(min=1e-6)
         parts.append(m)

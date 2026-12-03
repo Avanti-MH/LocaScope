@@ -90,6 +90,8 @@ def parse() -> argparse.Namespace:
     ap.add_argument('--seed', type=int, default=None, help='TrainConfig.seed')
     ap.add_argument('--cls-residual', action='store_true', help='cls\' = the FM\'s CLS as it is + gain x the attention branch (no projection)')
     ap.add_argument('--encoder', default=None)
+    ap.add_argument('--signals', default=None, help="the Co-figure's target signals, comma separated, in this order (CoFigureConfig.signals; Config.SIGNAL_CODES names; "
+                                                    "not given = the three phase signals; grey = the control). Off the default it is in the names: .sig<codes> / -sig<codes>")
     ap.add_argument('--fm-dtype', choices=('fp32', 'bf16'), default=None, help="the FM's weight dtype (FmConfig.weights_dtype; bf16 = the experiment arms, fp32 = the formal arms and LoRA)")
     ap.add_argument('--compile', action=argparse.BooleanOptionalAction, default=True, help="torch.compile on the FM's forward (mode default, static shapes); not part of the config: the result does not depend on it")
     ap.add_argument('--places', type=int, default=None, help="places a step over all processes (128 a GPU; x views = the tiles)")
@@ -132,7 +134,8 @@ def make_cfg(a: argparse.Namespace) -> CoaeConfig:
                                    w_vnce=a.w_vnce, w_hnce=a.w_hnce, w_dnce=a.w_dnce, w_lnce=a.w_lnce, tau=a.tau))
     model = replace(c.model, cls_residual=a.cls_residual, **given(noise=a.noise))
     probe = replace(c.probe, **given(slides=a.probe_slides, places=a.probe_places))
-    cofig = replace(c.cofig, out_cells=CELLS_A_TOKEN * FM_GRIDS.get(fm.encoder, 0))        # an unknown encoder: CoaeConfig.__post_init__ names it
+    signals: Optional[Tuple[str, ...]] = tuple(a.signals.split(',')) if a.signals else None  # an unknown name: CoaeConfig.__post_init__ names it
+    cofig = replace(c.cofig, out_cells=CELLS_A_TOKEN * FM_GRIDS.get(fm.encoder, 0), **given(signals=signals))   # an unknown encoder: likewise
     return replace(c, fm=fm, data=data, train=train, head=head, model=model, cofig=cofig, probe=probe)
 
 

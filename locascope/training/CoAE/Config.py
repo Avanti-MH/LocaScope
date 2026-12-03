@@ -19,6 +19,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 FRAMES: Tuple[str, ...] = ('scan', 'input')
 SIGNALS: Tuple[str, ...] = ('localphase', 'congruency', 't_weighted')
+#: every signal a Co-figure may hold -> its code in the names (`.sig<codes>` / `-sig<codes>`) and in the logs (CoFigure.part_names);
+#: SIGNALS is the default set. `grey`: the canvas's grey itself, z-scored a canvas (the control of the phase signals: the same descriptor
+#: loss on plain intensity, 2026-12-03)
+SIGNAL_CODES: Dict[str, str] = {'localphase': 'lp', 'congruency': 'pc', 't_weighted': 'tw', 'grey': 'grey'}
 #: the side of each FM's patch-token grid on its own input (Model.FmTokens checks it against the encoder: crop_size // patch_size)
 FM_GRIDS: Dict[str, int] = {'gigapath': 14, 'uni2': 16}
 #: Co-figure cells along a token's side: a cell is field_px / (CELLS_A_TOKEN x grid) px -- 8 px for both encoders, phasetiles' cell
@@ -319,6 +323,23 @@ def _sims_not_default(c: CoaeConfig) -> Optional[Tuple[str, ...]]:
     return None if sims == DEFAULT_SIMS.get(len(sims)) else sims
 
 
+SIGNALS_RE: str = '((?:' + '|'.join(sorted(SIGNAL_CODES.values(), key=len, reverse=True)) + ')+)'     # the codes run together, longest first
+
+
+def _signals_text(v: Tuple[str, ...]) -> str:
+    return 'sig' + ''.join(SIGNAL_CODES[s] for s in v)
+
+
+def _signals_of(text: str) -> Updates:
+    by_code: Dict[str, str] = {c: s for s, c in SIGNAL_CODES.items()}
+    codes: List[str] = re.findall('|'.join(sorted(by_code, key=len, reverse=True)), text)
+    return {('cofig', 'signals'): tuple(by_code[c] for c in codes)}
+
+
+#: the Co-figure's signals when they are not SIGNALS: the same part in the code and in the directory (the last of each, so no name made so far moves)
+SIGNALS_PART: NamePart = NamePart(lambda c: tuple(c.cofig.signals), SIGNALS, _signals_text, 'sig' + SIGNALS_RE, _signals_of)
+
+
 #: the modifiers, in the order they are written
 NAME_PARTS: Tuple[NamePart, ...] = (
     NamePart(lambda c: c.data.mechanism, 'mix', str, '(dep|ind)', lambda g: {('data', 'mechanism'): g}),
@@ -334,7 +355,8 @@ NAME_PARTS: Tuple[NamePart, ...] = (
     NamePart(lambda c: c.data.pool_cap, 128, lambda v: f'pool{v}', 'pool(\\d+)', lambda g: {('data', 'pool_cap'): int(g)}),
     NamePart(lambda c: c.data.slides, 0, lambda v: f'slides{v}', 'slides(\\d+)', lambda g: {('data', 'slides'): int(g)}),
     NamePart(lambda c: c.train.epochs, 3, lambda v: f'epochs{v}', 'epochs(\\d+)', lambda g: {('train', 'epochs'): int(g)}),
-    NamePart(lambda c: c.train.seed, 0, lambda v: f'seed{v}', 'seed(\\d+)', lambda g: {('train', 'seed'): int(g)}))
+    NamePart(lambda c: c.train.seed, 0, lambda v: f'seed{v}', 'seed(\\d+)', lambda g: {('train', 'seed'): int(g)}),
+    SIGNALS_PART)
 
 
 def _vnce_only(c: CoaeConfig) -> bool:
@@ -369,11 +391,14 @@ DIR_PARTS: Tuple[NamePart, ...] = (
     NamePart(lambda c: 'only' if _vnce_only(c) else 'on' if c.head.w_vnce > 0 else 'off', 'off', lambda v: 'vnceonly' if v == 'only' else 'vnce',
              '(vnceonly|vnce)', lambda g: {('head', 'w_vnce'): 1.0, ('head', 'w_recon'): 0.0, ('head', 'w_pool'): 0.0} if g == 'vnceonly'
              else {('head', 'w_vnce'): 0.5}),
+    NamePart(lambda c: c.head.w_vnce if c.head.w_vnce > 0 and not _vnce_only(c) else 0.5, 0.5, lambda v: f'wvnce{v:g}', f'wvnce({NUMBER})',
+             lambda g: {('head', 'w_vnce'): float(g)}),        # the view contrast on with P / R at a weight other than its standard 0.5 (xPV2.weightV1)
     _flag_part('dnce', 'dnce'), _flag_part('lnce', 'lat'), _flag_part('hnce', 'hnce'),
     NamePart(lambda c: c.train.seed, 0, lambda v: f'seed{v}', 'seed(\\d+)', lambda g: {('train', 'seed'): int(g)}),
     NamePart(lambda c: c.data.pool_cap, 128, lambda v: f'cap{v}', 'cap(\\d+)', lambda g: {('data', 'pool_cap'): int(g)}),
     NamePart(lambda c: c.data.slides, 0, lambda v: f'slides{v}', 'slides(\\d+)', lambda g: {('data', 'slides'): int(g)}),
-    NamePart(lambda c: c.train.epochs, 3, lambda v: f'epochs{v}', 'epochs(\\d+)', lambda g: {('train', 'epochs'): int(g)}))
+    NamePart(lambda c: c.train.epochs, 3, lambda v: f'epochs{v}', 'epochs(\\d+)', lambda g: {('train', 'epochs'): int(g)}),
+    SIGNALS_PART)
 
 
 def read_parts(parts: Tuple[NamePart, ...], text: str, sep: str) -> Updates:
@@ -469,9 +494,9 @@ class CoaeConfig:
             if sharers < 2:
                 raise ValueError(f'head.variant vdist needs at least 2 views sharing a target, got {sharers} '
                                  f'(mechanism {self.data.mechanism}, level {self.data.level}, sims {self.data.sims})')
-        bad = [s for s in self.cofig.signals if s not in SIGNALS]
-        if bad:
-            raise ValueError(f'unknown Co-figure signals {bad}; known {SIGNALS}')
+        bad: List[str] = [s for s in self.cofig.signals if s not in SIGNAL_CODES]
+        if bad or not self.cofig.signals or len(set(self.cofig.signals)) != len(self.cofig.signals):
+            raise ValueError(f'cofig.signals must be distinct names of {tuple(SIGNAL_CODES)}, at least one; got {self.cofig.signals}')
         if self.cofig.frame not in FRAMES:
             raise ValueError(f'cofig.frame must be one of {FRAMES}, got {self.cofig.frame!r}')
         if self.cofig.frame == 'input' and not self.cofig.align:
@@ -533,10 +558,10 @@ class CoaeConfig:
     def dir_name(self) -> str:
         """The run's directory name (result/<job>/<dir>, log/<job>_<dir>): `<level>-<mechanism>-<variant>` then the parts of DIR_PARTS that are
         off their default, each after a '-'. A loss weight the directory cannot spell (a contrast off its standard weight, but for the view
-        contrast alone) and the settings of UNNAMED: no name (ValueError)."""
+        contrast on cls', `wvnce<w>`) and the settings of UNNAMED: no name (ValueError)."""
         self.check_nameable()
         for t in LOSS_TERMS:
-            if t.key not in ('recon', 'pool') and _weight_of(self, t.key) > 0 and _weight_of(self, t.key) != t.standard and not _vnce_only(self):
+            if t.key not in ('recon', 'pool', 'vnce') and _weight_of(self, t.key) > 0 and _weight_of(self, t.key) != t.standard and not _vnce_only(self):
                 raise ValueError(f'w_{t.key} = {_weight_of(self, t.key)} is not its standard {t.standard}: a directory name cannot say it')
         return f'{self.data.level}-{self.data.mechanism}-{self.head.variant}' + ''.join(
             f'-{p.text(v)}' for p in DIR_PARTS for v in (p.get(self),) if v != p.default)

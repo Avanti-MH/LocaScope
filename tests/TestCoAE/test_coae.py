@@ -98,6 +98,40 @@ def t_a_layout() -> str:
     return '10 point channels, 16 dist channels, 29 moments; local phase turns its odd pair, congruency its doubled-angle pair'
 
 
+def t_a2_grey_signal() -> str:
+    from locascope.core.stage2_retrieval.RetrieverPhaseTiles import windowed_spectrum             # noqa: PLC0415
+    from locascope.training.CoAE.CoFigure import Part                                              # noqa: PLC0415
+    from locascope.training.CoAE.Config import SIGNAL_CODES, CoFigureConfig                        # noqa: PLC0415
+    cfg: CoFigureConfig = CoFigureConfig(signals=('grey',), out_cells=32)
+    assert n_channels(cfg) == 1 and n_moments(cfg) == 2, (n_channels(cfg), n_moments(cfg))
+    assert part_names(cfg) == ['grey'] == [SIGNAL_CODES['grey']], part_names(cfg)
+    assert layout(cfg) == [Part('grey', 0, 1, 0, False)], layout(cfg)
+    assert part_names(CoFigureConfig()) == ['lp8', 'lp24', 'pc', 'tw'], 'the names so far do not move'
+    g: torch.Tensor = torch.rand(2, 320, 320, generator=torch.Generator().manual_seed(0)).to(DEV) * 255
+    x: torch.Tensor = signal_pixels(g, cfg)
+    assert x.shape == (2, 1, 320, 320), x.shape
+    inner: torch.Tensor = x[..., 32:288, 32:288]
+    mean_off: float = float(inner.mean(dim=(2, 3)).abs().max())
+    sd_off: float = float((inner.std(dim=(2, 3)) - 1).abs().max())
+    assert mean_off < 1e-4 and sd_off < 1e-3, (mean_off, sd_off)
+    moved: float = float((signal_pixels(3 * g + 10, cfg) - x).abs().max())          # the z-score: no brightness, no contrast
+    assert moved < 1e-4, moved
+    assert place_moments(g, cfg, 256, 4, 0.0).shape == (2, 2, 4, 4)
+    tw: CoFigureConfig = CoFigureConfig(signals=('t_weighted',))                    # t_weighted by hand: the same numbers, bit for bit
+    f, _, _, r = windowed_spectrum(g, tw.taper_px)
+    lo, hi = tw.t_band
+    ring: torch.Tensor = ((r >= lo - 0.5) & (r < hi + 0.5)).float()
+    m: torch.Tensor = torch.fft.ifft2(f * ring).real[:, None]
+    p: int = tw.taper_px
+    m_in: torch.Tensor = m[..., p:320 - p, p:320 - p]
+    hand: torch.Tensor = (m - m_in.mean(dim=(2, 3), keepdim=True)) / m_in.std(dim=(2, 3), keepdim=True).clamp(min=1e-6)
+    assert torch.equal(signal_pixels(g, tw), hand), 't_weighted moved'
+    for bad in (('nosuch',), ()):
+        assert _raises(lambda b=bad: CoaeConfig(cofig=replace(CoaeConfig().cofig, signals=b))), f'signals {bad}'
+    return (f'grey: 1 channel, 2 moments, interior mean off {mean_off:.1e}, sd off {sd_off:.1e}, under 3 g + 10 it moves {moved:.1e}; '
+            f't_weighted equals the hand-made form; unknown and empty signals raise')
+
+
 # ── the alignment ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 def _aligned(geo: Geometry, turn_sign: float = 1.0, distortion: Tuple[float, float] = (0.0, 0.0),
@@ -875,7 +909,7 @@ def _cfg_of(flags: List[str]) -> CoaeConfig:
 
 
 def t_arm_names() -> str:
-    from locascope.training.CoAE.Config import LOSS_TERMS, NAME_PARTS, UNNAMED                       # noqa: PLC0415
+    from locascope.training.CoAE.Config import LOSS_TERMS, NAME_PARTS, SIGNAL_CODES, SIGNALS, UNNAMED   # noqa: PLC0415
     sims2: List[str] = ['--sims', 'bench,bench-real']
     cases: List[Tuple[str, List[str]]] = [           # (the arm's name, the flags that make it): the names the saved arms get (spec.md)
         ('RP3', []), ('RP3', ['--sims', 'bench,bench-real,ad-chroma4']), ('RP0', ['--sims', 'none']),
@@ -896,6 +930,8 @@ def t_arm_names() -> str:
         ('RN3.weightN1', ['--w-nce', '1.0']), ('RP3.weightR0.5', ['--w-recon', '0.5']), ('xP2', sims2 + ['--w-recon', '0']),
         ('RP3.ind.vdist.slides50.epochs6.seed2',
          ['--mechanism', 'ind', '--variant', 'vdist', '--slides', '50', '--epochs', '6', '--seed', '2']),
+        ('xP2.siggrey', sims2 + ['--w-recon', '0', '--signals', 'grey']),
+        ('xPV2.weightV1', sims2 + ['--w-recon', '0', '--w-vnce', '1']),
     ]
     BASE_S: str = 'large-mix-vref-sims-bench+bench-real'
     dirs: Dict[str, str] = {                         # the directory a code's run has: the names the saved runs have (result/CoaeTrain/<dir>), and the new ones
@@ -910,7 +946,8 @@ def t_arm_names() -> str:
         'RP3.lora': 'large-mix-vref-lora', 'RP1.sims-bench': 'large-mix-vref-sims-bench',
         'RP2.sims-bench+ad-chroma4': 'large-mix-vref-sims-bench+ad-chroma4', 'RP3.weightR0.5': 'large-mix-vref-wrecon0.5',
         'xP2': BASE_S + '-wrecon0',
-        'RP3.ind.vdist.slides50.epochs6.seed2': 'large-ind-vdist-seed2-slides50-epochs6'}
+        'RP3.ind.vdist.slides50.epochs6.seed2': 'large-ind-vdist-seed2-slides50-epochs6',
+        'xP2.siggrey': BASE_S + '-wrecon0-siggrey', 'xPV2.weightV1': BASE_S + '-wrecon0-vnce-wvnce1'}
     by_name: Dict[str, str] = {}                     # a code -> the config it names
     by_dir: Dict[str, str] = {}                      # a directory -> the config it names
     for want, flags in cases:
@@ -940,7 +977,32 @@ def t_arm_names() -> str:
     fields: Tuple[str, ...] = tuple(asdict(CFG.head))
     assert all(f'w_{t.key}' in fields for t in LOSS_TERMS) and len({t.letter for t in LOSS_TERMS}) == len(LOSS_TERMS)
     assert all(t.rides_on in {u.key for u in LOSS_TERMS} for t in LOSS_TERMS if t.rides_on)
-    assert len(NAME_PARTS) == 8 + len(LOSS_TERMS) + 4, len(NAME_PARTS)    # the FM is not a part of the code (the <Fm>CoAE prefix says it)
+    # the FM is not a part of the code (the <Fm>CoAE prefix says it); the last 5: pool, slides, epochs, seed + the Co-figure's signals (SIGNALS_PART)
+    assert len(NAME_PARTS) == 8 + len(LOSS_TERMS) + 5, len(NAME_PARTS)
+    assert tuple(SIGNAL_CODES)[:len(SIGNALS)] == SIGNALS and len(set(SIGNAL_CODES.values())) == len(SIGNAL_CODES)
+    assert config_of_arm('xP2.siggrey', 'uni2').dir_name == 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-siggrey'
+    assert config_of_arm('xPV2.weightV1', 'uni2').dir_name == 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1'
+    assert config_of_arm('xPV2.weightV1').head.w_vnce == config_of_arm('xV2.weightV1').head.w_vnce == 1.0
+    assert config_of_arm('xPV2.weightV1').head.w_pool == 1.0
+    saved_dirs: Tuple[str, ...] = (                  # the run directories of result/CoaeTrain as of 2026-12-03: their names do not move
+        'large-dep-vref-sims-bench+bench-real-uni2-wrecon0', 'large-dep-vref-uni2',
+        'large-ind-vref-sims-bench+bench-real-uni2-wrecon0', 'large-ind-vref-uni2', 'large-mix-vdist-uni2', 'large-mix-vref',
+        'large-mix-vref-nce', 'large-mix-vref-refonly-uni2', 'large-mix-vref-sims-bench+bench-real',
+        'large-mix-vref-sims-bench+bench-real-uni2', 'large-mix-vref-sims-bench+bench-real-uni2-seed1',
+        'large-mix-vref-sims-bench+bench-real-uni2-vnce', 'large-mix-vref-sims-bench+bench-real-uni2-vnceonly',
+        'large-mix-vref-sims-bench+bench-real-uni2-vnce-seed1', 'large-mix-vref-sims-bench+bench-real-uni2-wpool0-hnce',
+        'large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce', 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0',
+        'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-dnce',
+        'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-wpool0-dnce-hnce',
+        'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-wpool0-lat-hnce', 'large-mix-vref-sims-bench+bench-real-wrecon0',
+        'large-mix-vref-uni2', 'large-mix-vref-uni2-fmcls', 'large-mix-vref-uni2-nce', 'large-mix-vref-uni2-wpool0')
+    assert len(set(saved_dirs)) == 25, len(set(saved_dirs))
+    for d in saved_dirs:
+        assert config_of_dir(d).dir_name == d and config_of_dir(d).cofig.signals == SIGNALS, d
+    for bad in ('xP2.sig', 'xP2.signosuch', 'RP3.siglppctw', 'xP2.siggreygrey'):
+        assert _raises(lambda b=bad: config_of_arm(b)), f'{bad!r} is not the code of a config'
+    for bad in ('large-mix-vref-wvnce1', 'large-mix-vref-vnce-wvnce0.5', 'large-mix-vref-siglppctw'):
+        assert _raises(lambda b=bad: config_of_dir(b)), f'{bad!r} is not the directory of a config'
     assert {u.what for u in UNNAMED} == {'head.tau', 'head.twin_cells', 'head.w_koleo', 'head.w_adv'}
     for head_change in ({'tau': 0.2}, {'twin_cells': 4}, {'w_koleo': 0.1}, {'w_adv': 0.1}, {'w_dnce': 0.5}):
         assert _raises(lambda c=head_change: replace(CFG, head=replace(CFG.head, **c)).arm), f'{head_change}: no name'

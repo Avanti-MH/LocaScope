@@ -32,6 +32,8 @@
 #                                                    only: w_vnce 1 and no content loss (--w-recon 0 --w-pool 0); not with COAE_WPOOL,
 #                                                    COAE_WRECON or COAE_NCE=1                                                --w-vnce     V, .weightV<w>
 #    COAE_WRECON=<w>                 (config 1)      the weight of the decoder's reconstruction (0: an experiment arm that has a contrast)  --w-recon  R, .weightR<w>
+#    COAE_WVNCE=<w>                  (off)           EXPERIMENT ARMS ONLY: the view contrast at weight w, P / R kept as given (xPV2.weightV1: 1); not with COAE_VNCE  --w-vnce  V, .weightV<w>, dir -vnce-wvnce<w>
+#    COAE_SIGNALS=<a,b>              (the three)     the Co-figure's target signals (Config.SIGNAL_CODES; grey = the control)  --signals  .sig<codes>, dir -sig<codes>
 #    COAE_DNCE=1                     0               EXPERIMENT ARMS ONLY (spec.md §5): the twin contrast on the decoder's output blocks (w_dnce = W_TWIN)  --w-dnce  D
 #    COAE_LNCE=1                     0               EXPERIMENT ARMS ONLY: the same twin contrast on the latent (w_lnce = W_TWIN); not with COAE_DNCE=1  --w-lnce  L
 #    COAE_HNCE=1                     0               EXPERIMENT ARMS ONLY: the view-to-view contrast on the linear head's output (w_hnce = W_HNCE)  --w-hnce  H
@@ -72,6 +74,7 @@ JOB="${SLURM_JOB_NAME:-CoaeTrain}"
 LEVEL="${COAE_LEVEL:-large}" MECH="${COAE_MECH:-mix}" VARIANT="${COAE_VARIANT:-vref}" SIMS="${COAE_SIMS:-}"
 NOISE="${COAE_NOISE:-}" POOL="${COAE_POOL:-}" ENCODER="${COAE_ENCODER:-}" LORA="${COAE_LORA:-0}" FMCLS="${COAE_FMCLS:-0}" WPOOL="${COAE_WPOOL:-}"
 NCE="${COAE_NCE:-0}" VNCE="${COAE_VNCE:-0}" HNCE="${COAE_HNCE:-0}" DNCE="${COAE_DNCE:-0}" LNCE="${COAE_LNCE:-0}" WRECON="${COAE_WRECON:-}" SEED="${COAE_SEED:-}"
+WVNCE="${COAE_WVNCE:-}" SIGNALS_="${COAE_SIGNALS:-}"
 W_NCE=0.5 W_VNCE=0.5 W_TWIN=0.5 W_HNCE=0.5                                  # the contrasts' weights (tau: the config's 0.1)
 EPOCHS="${COAE_EPOCHS:-}" WARMUP="${COAE_WARMUP:-}" CAP="${COAE_CAP:-}" SLIDES="${COAE_SLIDES:-}" RESUME="${COAE_RESUME:-}"
 COMPILE="${COAE_COMPILE:-1}"
@@ -85,6 +88,7 @@ for v in NCE HNCE DNCE LNCE; do                                                #
     if [[ ${!v} != 0 && ${!v} != 1 ]]; then echo "COAE_$v must be 0 or 1, got ${!v}"; exit 2; fi
 done
 if [[ $VNCE == only && -n $WRECON ]]; then echo "COAE_VNCE=only sets w_recon 0: not with COAE_WRECON"; exit 2; fi
+if [[ -n $WVNCE && $VNCE != 0 ]]; then echo "COAE_WVNCE gives the view contrast its weight: not with COAE_VNCE"; exit 2; fi
 if [[ $DNCE == 1 && $LNCE == 1 ]]; then echo "COAE_DNCE=1 and COAE_LNCE=1 are two ways to the same place (the twin contrast on the decoder's blocks or on the latent): give one"; exit 2; fi
 NGPU=$(echo "${CUDA_VISIBLE_DEVICES:-0}" | tr ',' '\n' | wc -l)
 # 128 places a GPU a step, whatever the views a place has; an epoch lists about 128 places of each cell (the pool goes round in cap / 128 epochs)
@@ -103,6 +107,8 @@ FLAGS=" --level $LEVEL --mechanism $MECH --variant $VARIANT --places $PLACES --p
 [[ $NCE == 1 ]]   && FLAGS+=" --w-nce $W_NCE"
 [[ $VNCE == 1 ]]  && FLAGS+=" --w-vnce $W_VNCE"
 [[ $VNCE == only ]] && FLAGS+=" --w-vnce 1 --w-recon 0 --w-pool 0"
+[[ -n $WVNCE ]]    && FLAGS+=" --w-vnce $WVNCE"
+[[ -n $SIGNALS_ ]] && FLAGS+=" --signals $SIGNALS_"
 [[ $DNCE == 1 ]]  && FLAGS+=" --w-dnce $W_TWIN"
 [[ $LNCE == 1 ]]  && FLAGS+=" --w-lnce $W_TWIN"
 [[ $HNCE == 1 ]]  && FLAGS+=" --w-hnce $W_HNCE"
@@ -125,7 +131,7 @@ echo "  cpus: nproc $(nproc), SLURM_CPUS_PER_TASK $SLURM_CPUS_PER_TASK, allowed 
 echo "  arm $ARM (directory $DIR) -> $OUT"
 if [[ $VNCE == only ]]; then SHOW_RECON=0 SHOW_POOL=0; else SHOW_RECON=${WRECON:-config 1} SHOW_POOL=${WPOOL:-config 1}; fi
 echo "  content: w_recon $SHOW_RECON, w_pool $SHOW_POOL"
-echo "  contrasts: nce $NCE (w_nce $W_NCE), vnce $VNCE (w_vnce $W_VNCE; only: 1), hnce $HNCE (w_hnce $W_HNCE), dnce $DNCE and lnce $LNCE (w_twin $W_TWIN), seed ${SEED:-config}"
+echo "  contrasts: nce $NCE (w_nce $W_NCE), vnce $VNCE (w_vnce $W_VNCE; only: 1), hnce $HNCE (w_hnce $W_HNCE), dnce $DNCE and lnce $LNCE (w_twin $W_TWIN), seed ${SEED:-config}, wvnce ${WVNCE:-off}, signals ${SIGNALS_:-default}"
 echo "  FM weights $FM_DTYPE, compile $([[ $COMPILE == 0 ]] && echo off || echo on)"
 echo "  train.py$FLAGS"
 shm() { echo "  /dev/shm $1: $(find /dev/shm -maxdepth 1 -name 'psm_*' -user "$USER" -printf '%s\n' 2>/dev/null | awk '{n++; b+=$1} END{printf "%d psm_ blocks of %s, %.2f GB", n, ENVIRON["USER"], b/1e9}'); node $(df -h /dev/shm | awk 'NR==2{print $3" used of "$2}')"; }   # the Supply's boards (ours only; other users' blocks share the node): listed, never removed here

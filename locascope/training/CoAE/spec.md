@@ -91,7 +91,7 @@ FM 目前用 gigapath（凍結）；LoRA 與 `fmresidual` 的開關仍在，沒�
 ## 4. 目標
 
 ### 4.1 訊號
-參數與 phasetiles 一致：局部相位（log-Gabor 8、24 週期 / 256 px，lg_sigma 0.55，taper 32；每個頻率是一個 3 維單位向量，monogenic）、相位一致圖（尺度 4、8、16、32；3 通道）、T weighted 1-8（1 通道；每張畫布在內部區域 z-score）。共 N = 10 通道。
+參數與 phasetiles 一致：局部相位（log-Gabor 8、24 週期 / 256 px，lg_sigma 0.55，taper 32；每個頻率是一個 3 維單位向量，monogenic）、相位一致圖（尺度 4、8、16、32；3 通道）、T weighted 1-8（1 通道；每張畫布在內部區域 z-score）。共 N = 10 通道。另有控制組訊號 `grey`（畫布灰階本身，1 通道，同樣在內部區域 z-score）：訊號不是預設的三個時，代號加 `.sig<codes>`、目錄名加 `-sig<codes>`（只用 grey：`.siggrey`、`-siggrey`）。
 
 ### 4.2 共通圖（decoder 的目標）
 每個 view 的共通圖在它自己的畫布上算，範圍是 FM 實際看到的視野（`field_px`）：訊號在像素級算完、裁出中央的視野、最後才平均成 `out_cells` × `out_cells` 格，每格 8 px（gigapath 224 px → 28 格，uni2 256 px → 32 格；`CoFigure.field_maps`）。沒有 warp、沒有跨幾何的平均，每一格都有效。誰共用目標由機制決定，怎麼合由變體決定（`CoFigure.view_targets`）：
