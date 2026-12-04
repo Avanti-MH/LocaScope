@@ -15,7 +15,6 @@ ROOT: Path = Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  
 RESULTS: Path = Path(os.environ.get('EXPVIS_RESULTS') or ROOT / 'results')
 
 EVALSET_ROOT: Path = RESULTS / 'evalset'       # the evaluation sets (was datasets.RESULTS)
-SCORES: Path = RESULTS / 'scores'              # the score files of before the score cache: read by migrate_scores.py only
 SCORE_CACHE: Path = RESULTS / 'cache'          # the score cache (core/scorecache.py): <SCORE_CACHE>/<made_by>/evalset=.../cell=.../feature=.../
 TEST_OUT: Path = RESULTS / 'tests'             # the tests' output (was tests/harness.TEST_OUT)
 INPUTS: Path = RESULTS / 'inputs'              # files a run reads that a report run must not clear (B_intervention's photo set)
