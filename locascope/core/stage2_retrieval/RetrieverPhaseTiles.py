@@ -1,5 +1,6 @@
 """PhaseTiles: a first-phase retriever -- the photo's tiles matched to the level as LOCAL PHASE MAPS, each tile free to move. The map is a
-`MAPS` provider (`localphase`, `congruency`: closed form, no encoder, no weights).
+`MAPS` provider (`localphase`, `congruency`, `grey`: closed form, no encoder, no weights; `grey` is the grey image itself, pooled on
+cells: the control of the phase maps).
 
     r   = RetrieverPhaseTiles(PHASETILES_RECIPES['localphase'], device).build(wsi, mask)
     out = r.retrieve(est_mpp_result, shot_img)
@@ -194,10 +195,24 @@ def monogenic_signals(grey: torch.Tensor, signals: Sequence[str], freqs: Sequenc
     return out
 
 
+def _monogenic_of(grey: torch.Tensor, cfg: RetrieverPhaseTilesConfig) -> torch.Tensor:
+    """The `cfg.rep` signal of `monogenic_signals` for a grey image [H, W]: [C, H, W]."""
+    return monogenic_signals(grey[None], (cfg.rep,), cfg.freqs, cfg.pc_scales, cfg.lg_sigma, cfg.taper_px)[cfg.rep][0]
+
+
+#: rep -> the map at pixel resolution [C, H, W] of a grey image [H, W] (float 0-255); `phase_map` pools it on `cell` px cells
+PIXEL_SIGNALS: Dict[str, Callable[[torch.Tensor, RetrieverPhaseTilesConfig], torch.Tensor]] = {
+    'localphase': _monogenic_of,
+    'congruency': _monogenic_of,
+    'grey': lambda grey, cfg: grey[None],
+}
+
+
 def phase_map(grey: torch.Tensor, cfg: RetrieverPhaseTilesConfig) -> torch.Tensor:
-    """The map of a grey image [H, W] (float, 0-255): [C, H // cell, W // cell]. Frequencies are in cycles per 256 px."""
+    """The map of a grey image [H, W] (float, 0-255): [C, H // cell, W // cell]; the pixel map is the `rep`'s entry of `PIXEL_SIGNALS`.
+    Frequencies are in cycles per 256 px."""
     h, w = grey.shape
-    out: torch.Tensor = monogenic_signals(grey[None], (cfg.rep,), cfg.freqs, cfg.pc_scales, cfg.lg_sigma, cfg.taper_px)[cfg.rep][0]
+    out: torch.Tensor = PIXEL_SIGNALS[cfg.rep](grey, cfg)
     hc, wc = h // cfg.cell, w // cfg.cell
     return TF.avg_pool2d(out[None, :, :hc * cfg.cell, :wc * cfg.cell], cfg.cell)[0]
 
@@ -284,10 +299,12 @@ def _grey(rgb: np.ndarray, device: torch.device) -> torch.Tensor:
 PHASE_CHANNELS: Dict[str, Callable[[RetrieverPhaseTilesConfig], int]] = {
     'localphase': lambda cfg: 3 * len(cfg.freqs),
     'congruency': lambda cfg: 3,
+    'grey': lambda cfg: 1,
 }
 
 
-@register_map('congruency')                       # `phase_map` reads cfg.rep itself: one class, two names
+@register_map('grey')                             # `phase_map` reads cfg.rep itself: one class, three names
+@register_map('congruency')
 @register_map('localphase')
 class PixelMap:
     """The map of the pixels (`phase_map`), a tile held against a region by multi-channel ZNCC (`zncc_of`)."""
@@ -328,6 +345,9 @@ PHASETILES_RECIPES: Dict[str, RetrieverPhaseTilesConfig] = {
     'congruency': RetrieverPhaseTilesConfig(rep='congruency', freqs=(8.0, 24.0), pc_scales=(4.0, 8.0, 16.0, 32.0), lg_sigma=0.55, cell=8,
                                             taper_px=32, query_tile=256, tile_stride=384, pool_px=96, edge_px=1024, tile_size=256, overlap=True,
                                             raw_topk=1000, min_sep_tiles=1.0, block_px=4096, spec_cache_gb=64.0),
+    'grey': RetrieverPhaseTilesConfig(rep='grey', freqs=(8.0, 24.0), pc_scales=(4.0, 8.0, 16.0, 32.0), lg_sigma=0.55, cell=8,
+                                      taper_px=32, query_tile=256, tile_stride=384, pool_px=96, edge_px=1024, tile_size=256, overlap=True,
+                                      raw_topk=1000, min_sep_tiles=1.0, block_px=4096, spec_cache_gb=64.0),
 }
 
 

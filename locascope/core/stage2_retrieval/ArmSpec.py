@@ -246,7 +246,7 @@ METHODS: Dict[str, MethodInfo] = {
     'SlidingWindow': MethodInfo(ops=('mean', 'geomean', 'min', 'dmean'), moves=True, grows=True),
     'WinEmbed':      MethodInfo(ops=tuple(k for k in WINEMBED_EMBEDDERS if k), op_optional=True, op_check=is_embedder, op_form='vit<width>-<code>',
                                 grows=True),
-    'PhaseTiles':  MethodInfo(ops=('localphase', 'congruency'), raw=True),
+    'PhaseTiles':  MethodInfo(ops=('localphase', 'congruency', 'grey'), raw=True),
     # second phase: it merges the windows of the list before it into boxes; `ops` are `MERGE_RECIPES`' keys (a test holds the two equal:
     # RetrieverMergeBoxes imports torch, which this file does not)
     'Merge':       MethodInfo(ops=('seed', 'nms', 'g1c4'), raw=True, retriever=False, reranker=True, encodes=False),

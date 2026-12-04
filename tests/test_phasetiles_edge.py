@@ -16,10 +16,11 @@ from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
+import torch.nn.functional as TF
 
 from locascope.core.stage2_retrieval.Context import SlideLevels, frame_mismatch
 from locascope.core.stage2_retrieval.RetrieverPhaseTiles import (PHASETILES_RECIPES, QuerySpectra, RetrieverPhaseTilesConfig, region_spectrum,
-                                                                 zncc_maps, zncc_of)
+                                                                 monogenic_signals, phase_map, zncc_maps, zncc_of)
 from locascope.core.backbones.TileEncoder import CellGeometry
 from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import (MAP_CACHE_GB, MAP_READ_PX, BlockMapCells, FeatureBlock, FeatureCosine,
                                                                        PooledCandidate, QueryCells, SearchLayout, SlideSearch, UnitKernels, box_sum,
@@ -241,6 +242,28 @@ def t_localphase_keeps_its_identity_parts() -> None:
     assert PHASETILES_RECIPES['congruency'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'edge_px=1024', 'rep="congruency"']
 
 
+def t_grey_map_is_the_pooled_grey_image() -> None:
+    """`phasetiles:grey` is one channel: the grey image averaged on `cell` px cells."""
+    cfg: RetrieverPhaseTilesConfig = PHASETILES_RECIPES['grey']
+    assert cfg.rep == 'grey'
+    torch.manual_seed(0)
+    grey: torch.Tensor = torch.rand(512, 512) * 255.0
+    got: torch.Tensor = phase_map(grey, cfg)
+    assert got.shape == (1, 64, 64), got.shape
+    assert torch.equal(got, TF.avg_pool2d(grey[None, None], 8)[0])
+
+
+def t_phase_maps_keep_their_bits() -> None:
+    """`localphase` and `congruency` maps equal `monogenic_signals` + `avg_pool2d` called directly (the registry changed nothing)."""
+    torch.manual_seed(1)
+    grey: torch.Tensor = torch.rand(512, 512) * 255.0
+    for rep in ('localphase', 'congruency'):
+        cfg: RetrieverPhaseTilesConfig = PHASETILES_RECIPES[rep]
+        direct: torch.Tensor = monogenic_signals(grey[None], (rep,), cfg.freqs, cfg.pc_scales, cfg.lg_sigma, cfg.taper_px)[rep][0]
+        want: torch.Tensor = TF.avg_pool2d(direct[None], cfg.cell)[0]
+        assert torch.equal(phase_map(grey, cfg), want), rep
+
+
 def t_stitch_gives_back_the_map_the_tiles_were_cut_from() -> str:
     torch.manual_seed(0)
     side, step, dim, ny, nx = 7, 4, 8, 5, 6
@@ -430,7 +453,9 @@ def main() -> int:
     check('zncc split is bitwise',             t_zncc_split_is_bitwise)
     check('spec_cache_gb is not identity',     t_spec_cache_gb_is_not_identity)
     check('localphase keeps its id parts',     t_localphase_keeps_its_identity_parts)
-    check('stitch gives the map back',         t_stitch_gives_back_the_map_the_tiles_were_cut_from)
+    check('grey map is the pooled grey image', t_grey_map_is_the_pooled_grey_image)
+    check('phase maps keep their bits',        t_phase_maps_keep_their_bits)
+    check('stitch gives the map back',        t_stitch_gives_back_the_map_the_tiles_were_cut_from)
     check('block-cosine is the plain cosine',  t_block_cosine_is_the_plain_cosine)
     check('latent-map cached scores are bitwise', t_scores_cached_is_bitwise)
     check('a planted window is found',         t_a_planted_window_is_found_by_the_latent_map_search)
