@@ -86,11 +86,16 @@ def needs_of(exp: Experiment) -> List[Need]:
             + [Need(f, 'twins', group=tuple(g)) for f in exp.features for g in exp.twin_groups])
 
 
+#: query/read threads when EXPVIS_WORKERS is not set. Measured on the PC (2026-12-04, two tile256 cells, warm cache): wall 125 s with 1 or 4 threads, 137-144 s with every
+#: cpu: the threads making the next cell took the cpu from the scoring thread. 4 keeps the query of a large cell parallel (1875 query tiles: 99 s on 1 thread, 14 s on every cpu; 4 not measured there).
+DEFAULT_WORKERS: int = 4
+
+
 def fill_options() -> FillOptions:
-    """The run's options from the environment (the entry point reads it once): EXPVIS_CELLS=a,b (none = every cell), EXPVIS_WORKERS (none = the cpus this process may use),
-    EXPVIS_AHEAD (none = 1)."""
+    """The run's options from the environment (the entry point reads it once): EXPVIS_CELLS=a,b (none = every cell), EXPVIS_WORKERS (none = DEFAULT_WORKERS, at most the
+    cpus this process may use), EXPVIS_AHEAD (none = 1)."""
     cells: Tuple[str, ...] = tuple(c for c in os.environ.get('EXPVIS_CELLS', '').split(',') if c)
-    workers: int = int(os.environ.get('EXPVIS_WORKERS') or cpus_available())
+    workers: int = int(os.environ.get('EXPVIS_WORKERS') or min(DEFAULT_WORKERS, cpus_available()))
     ahead: int = int(os.environ.get('EXPVIS_AHEAD') or 1)
     return FillOptions(cells, max(1, workers), max(0, ahead))
 
