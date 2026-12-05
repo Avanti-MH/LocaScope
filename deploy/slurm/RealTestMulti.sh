@@ -17,7 +17,7 @@
 # this job (its `conda activate` leaves the base python in a child shell); the function runs in this shell's activated env.
 #
 # ARMS: newline- or ';'-separated `<label>|<STAGE2>[|<STAGE3>]`; STAGE3 defaults to the job's STAGE3. Every other knob
-# (PHOTO_LIST STAGE1 STAGE3 SEG LIMIT SLIDES STAGE2_K STAGE2_BATCH STAGE3_TOPK EXTRA PRETEST) is as in RealTest.sh and shared by
+# (PHOTO_DATASET PHOTO_LIST STAGE1 STAGE3 SEG LIMIT SLIDES STAGE2_K STAGE2_BATCH STAGE3_TOPK EXTRA PRETEST) is as in RealTest.sh and shared by
 # all arms. The job name is RealTestMulti (ExpRealTestMulti for a photo list, which needs an Exp* name); the cache is RealTest.sh's, the job name without "Multi" (result/cache/RealTest/ or ExpRealTest/), so both scripts share their results.
 # Logs: $LOCASCOPE_OUTPUT_ROOT/log/<job>_<label>_g<task>; the job's own log has the settings, the timestamps and the exit codes.
 #
@@ -59,7 +59,7 @@ while IFS='|' read -r label s2 s3; do
 done <<< "$(printf '%s' "$ARMS" | tr ';' '\n')"
 
 echo "======== RealTestMulti  job=$JOB  arms=${#LABELS[@]}  tasks/arm=8  cpus/task=12  cache=result/cache/${JOB%Multi}/ ========"
-echo "photo list: ${PHOTO_LIST:-none}  limit=${LIMIT:-0}  slides=${SLIDES:-groups}  seg=${SEG:-hest}"
+echo "dataset=${PHOTO_DATASET:-ki67_with_photo}  photo list: ${PHOTO_LIST:-none}  limit=${LIMIT:-0}  slides=${SLIDES:-groups}  seg=${SEG:-hest}"
 echo "stage 1: ${STAGE1:-knn:gigapath}   stage 2 k=${STAGE2_K:-recipe} batch=${STAGE2_BATCH:-1024}   stage 3 topk=${STAGE3_TOPK:-100}   extra: ${EXTRA:-none}"
 for i in "${!LABELS[@]}"; do echo "arm $i  ${LABELS[$i]}:  stage2 ${S2S[$i]}   stage3 ${S3S[$i]}"; done
 

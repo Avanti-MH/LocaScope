@@ -25,6 +25,7 @@ source deploy/slurm/_env.sh
 #    sbatch deploy/slurm/MakeDataset.sh                              # the catalog
 #    ARGS="--catalog --datasets bracs/test --refresh" sbatch deploy/slurm/MakeDataset.sh
 #    ARGS="--catalog --recipe pure" sbatch deploy/slurm/MakeDataset.sh   # the catalog, then a recipe's @-datasets
+#    ARGS="--catalog --datasets plism --recipe plism-photo780" sbatch deploy/slurm/MakeDataset.sh   # PLISM's catalog rows, then @plism-photo780 (780 photo items, written once)
 #    ARGS="--list" sbatch deploy/slurm/MakeDataset.sh                # what is written, checked
 # =============================================================================
 

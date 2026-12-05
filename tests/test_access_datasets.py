@@ -219,6 +219,18 @@ def t_locate_raises_when_name_is_ambiguous_across_datasets():
         AD._DATASETS.remove(dup)
 
 
+def t_locate_plism_names_are_the_svs_stems():
+    """PLISM's 13 slides are `wsi/<condition>_<scanner>.svs`; the name is the stem, and a slide has no `related`
+    (its photos are listed by a virtual dataset)."""
+    names: List[str] = AD.list_names(dataset='plism')
+    assert len(names) == 13, names
+    for n in names:
+        entry: AD.WsiEntry = AD.locate(n, dataset='plism')
+        assert entry.path.endswith(f'/wsi/{n}.svs') and os.path.isfile(entry.path), entry
+        assert entry.stain == 'HE' and not entry.related, entry
+    return f'{len(names)} slides, e.g. {names[0]}'
+
+
 def t_dataset_ids_covers_every_registered_dataset():
     ids = AD.dataset_ids()
     if len(ids) != len(AD._DATASETS) or len(set(ids)) != len(ids):
@@ -394,7 +406,7 @@ def t_select_narrows_by_dataset_and_stain() -> str:
     assert {d for d, _ in both} == {'ki67_with_photo', 'ki67_pure'}
     assert not len(AD.select(dataset=['ki67_with_photo', 'ki67_pure'], stain='HE'))
     he: AD.Selection = AD.select(stain='HE')
-    assert {d for d, _ in he} <= {'bracs/test', 'bracs/train'} and len(he)
+    assert {d for d, _ in he} <= {'bracs/test', 'bracs/train', 'plism'} and len(he)
     try:
         AD.select(dataset='ki67_with_photo#val')
         raise AssertionError('an id that is no dataset was drawn from')
@@ -518,6 +530,84 @@ def t_a_virtual_dataset_with_a_slide_gone_is_an_error_not_a_shorter_list() -> st
     return 'FileNotFoundError naming the slide'
 
 
+def _first_photos(names: List[str], per_slide: int, meta: Tuple[Tuple[str, str], ...]) -> List[AD.PhotoRef]:
+    """The first `per_slide` photos of each slide of ki67_with_photo in `names`, as items (path relative to DATASETS_DIR)."""
+    refs: List[AD.PhotoRef] = []
+    for n in names:
+        folder: str = AD.locate(n, dataset='ki67_with_photo').related['photos']
+        for i, f in AD.photo_files(folder)[:per_slide]:
+            refs.append(AD.PhotoRef('ki67_with_photo', n, i, os.path.relpath(str(f), AD.DATASETS_DIR), meta))
+    return refs
+
+
+def t_a_virtual_dataset_of_photos_is_one_list_of_items() -> str:
+    names: List[str] = _photo_names()[:2]
+    refs: List[AD.PhotoRef] = _first_photos(names, 2, (('k', 'v'),))
+    slides: AD.Selection = AD.Selection([('ki67_with_photo', n) for n in names], 'two slides')
+    with _own_cache():
+        AD.save_virtual('@t-photos', slides.with_photos(refs, 'first two'), recipe='test')
+        with open(AD.vdataset_file('@t-photos'), newline='') as handle:
+            rows: List[List[str]] = list(csv.reader(handle))
+        assert rows[0] == ['dataset', 'name', 'index', 'path', 'k'] and len(rows) - 1 == 4, rows
+        assert AD.list_names(dataset='@t-photos') == names
+        assert AD.locate(names[1], dataset='@t-photos') == AD.locate(names[1], dataset='ki67_with_photo')
+        assert AD.by_source('@t-photos') == [('ki67_with_photo', names)]
+        for n in names:
+            folder: str = AD.locate(n, dataset='ki67_with_photo').related['photos']
+            want: List[Tuple[int, Path]] = [(r.index, r.file) for r in refs if r.name == n]
+            assert AD.photos_of(n, dataset='@t-photos') == want and len(want) == 2, (n, want)
+            assert AD.photos_of(n, dataset='ki67_with_photo') == AD.photo_files(folder)
+        assert AD.virtual_record('@t-photos')['photos'] == 4
+        AD.save_virtual('@t-slides', slides, recipe='test')
+        with open(AD.vdataset_file('@t-slides'), newline='') as handle:
+            assert next(csv.reader(handle)) == ['dataset', 'name']
+        assert 'photos' not in AD.virtual_record('@t-slides')
+        for n in names:
+            assert AD.photos_of(n, dataset='@t-slides') == AD.photos_of(n, dataset='ki67_with_photo')
+    return 'dataset,name,index,path,<meta>: 4 items on 2 slides; a slide list keeps its two columns and no photos key'
+
+
+def t_a_photo_list_is_refused_when_wrong_and_photos_are_drawn_last() -> str:
+    names: List[str] = _photo_names()[:2]
+    one: AD.Selection = AD.Selection([('ki67_with_photo', names[0])], 'one slide')
+    two: AD.Selection = AD.Selection([('ki67_with_photo', n) for n in names], 'two slides')
+    meta: Tuple[Tuple[str, str], ...] = (('k', 'v'),)
+    good: List[AD.PhotoRef] = _first_photos(names[:1], 2, meta)
+    other: List[AD.PhotoRef] = _first_photos(names[1:], 1, meta)
+    first: AD.PhotoRef = good[0]
+    absolute: AD.PhotoRef = AD.PhotoRef(first.dataset, first.name, 998, str(first.file), meta)
+    gone: AD.PhotoRef = AD.PhotoRef(first.dataset, first.name, 999, 'no/such/photo.png', meta)
+    cases: List[Tuple[str, AD.Selection, List[AD.PhotoRef], type]] = [
+        ('twice', one, good + [first], ValueError),
+        ('missing file', one, good + [gone], FileNotFoundError),
+        ('absolute path', one, good + [absolute], ValueError),
+        ('slide not in the selection', one, good + other, ValueError),
+        ('slide without a photo', two, good, ValueError),
+        ('meta differs', one, good[:1] + [AD.PhotoRef(first.dataset, first.name, 997, first.path, (('x', 'y'),))],
+         ValueError),
+    ]
+    with _own_cache():
+        refused: List[str] = []
+        for label, sel, refs, err in cases:
+            try:
+                AD.save_virtual('@t-bad', sel.with_photos(refs, label))
+            except err:
+                refused.append(label)
+                continue
+            raise AssertionError(f'{label}: a wrong photo list was written')
+        assert AD.virtual_ids() == [], 'nothing refused left a trace'
+        drawn: AD.Selection = one.with_photos(good, 'ok')
+        for label, op in (('|', lambda: drawn | two), ('sample', lambda: drawn.sample(1, seed=0)),
+                          ('where', lambda: drawn.where(lambda s: True))):
+            try:
+                op()
+            except ValueError:
+                refused.append(label)
+                continue
+            raise AssertionError(f'{label} of a selection with photos was accepted')
+    return f'refused: {refused}'
+
+
 def t_the_cache_is_access_datasets_own_whatever_the_job() -> str:
     old: Optional[str] = os.environ.get('SLURM_JOB_NAME')
     os.environ['SLURM_JOB_NAME'] = 'SomeOtherJob'
@@ -546,7 +636,8 @@ _SECTIONS = {
                 't_locate_kwargs_without_dataset_raises',
                 't_locate_finds_a_bracs_train_slide',
                 't_locate_unknown_dataset_id_raises',
-                't_locate_raises_when_name_is_ambiguous_across_datasets'],
+                't_locate_raises_when_name_is_ambiguous_across_datasets',
+                't_locate_plism_names_are_the_svs_stems'],
     'list':     ['t_list_names_stain_filter_agrees_with_locate_for_every_name',
                 't_list_names_n_caps_but_never_raises_past_the_end'],
     'disk':     ['t_every_name_from_list_names_resolves_and_exists'],
@@ -562,6 +653,8 @@ _SECTIONS = {
                 't_a_virtual_dataset_is_read_and_located_like_a_dataset',
                 't_a_virtual_dataset_is_written_once_and_a_bad_list_is_refused',
                 't_a_virtual_dataset_with_a_slide_gone_is_an_error_not_a_shorter_list',
+                't_a_virtual_dataset_of_photos_is_one_list_of_items',
+                't_a_photo_list_is_refused_when_wrong_and_photos_are_drawn_last',
                 't_the_cache_is_access_datasets_own_whatever_the_job'],
 }
 

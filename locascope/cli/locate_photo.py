@@ -6,16 +6,16 @@ bench's do for synthetic FoVs (locascope/cli/bench/bench_locascope.py).
     python -m locascope.cli.locate_photo \\
         --stage1 knn:gigapath --stage2 slidewin:gigapath --stage3 sift:ransac-ratio
 
-    --slide-index N     only the Nth slide of ki67_with_photo (a Slurm array task)
+    --dataset ID        the AccessDatasets id (registered or @<name>) whose slides run; default ki67_with_photo
+    --slide-index N     only the Nth slide of --dataset (a Slurm array task)
     --slides NAME ...   only these
     --limit N           only the first N photos of each slide (a smoke run)
     --photo-list TSV    only the photos (columns slide, index) on the list, and only
                         the slides on it (a screening run); its indices are part of
                         the `photos=<id>`, so a subset never mixes with the full set
 
-SLIDES: every slide of ki67_with_photo -- all of them are real cases, there is
-no val / test split here. A slide's photos are the folder `entry.related
-['photos']` names.
+SLIDES: every slide of --dataset (default ki67_with_photo) -- all of them are real cases, there is
+no val / test split here. A slide's photos come from `AccessDatasets.photos_of`.
 
 STAGES: each one is `<method>:<recipe>` from its package's table, and every
 recipe field is a `--stageN-<field>` flag, as in the bench. The stages are the
@@ -54,7 +54,6 @@ are not calibrated (log/TODO.log, 2026-08-08).
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 import time
 from pathlib import Path
@@ -66,7 +65,7 @@ from PIL import Image
 from locascope import paths as _paths                                                        # noqa: E402
 
 from locascope.core.cache import Cache                                                         # noqa: E402
-from locascope.core.slides.AccessDatasets import list_names, locate                          # noqa: E402
+from locascope.core.slides.AccessDatasets import PHOTO_SUFFIXES, list_names, locate, photo_files, photos_of  # noqa: E402,F401
 from locascope.core.config.ConfigIdentity import short_id                                    # noqa: E402
 from locascope.host.cpu import CpuBudget                                        # noqa: E402
 from locascope.core.tiles.TissueMaskConfig import MaskMaker, add_mask_args                  # noqa: E402
@@ -76,8 +75,7 @@ from locascope.cli.bench.BenchCommon import (ROLES, RunClock, Shot, Stage, fmt_e
                          fmt_time, parse_run_args, require_gpu_if_allocated, run_from_args, run_slide_stages, status,
                          write_rows)
 
-DATASET: str = 'ki67_with_photo'
-PHOTO_SUFFIXES: Tuple[str, ...] = ('.bmp', '.png', '.jpg', '.jpeg', '.tif', '.tiff')
+DATASET: str = 'ki67_with_photo'      #: --dataset's default (FullScan imports it as its own)
 
 #: The tables of stages 1 and 3: the bench's, and stage 3's with the answer. Stage 2's are each phase's
 #: (`BenchCommon.phase_roles`, with no truth).
@@ -85,20 +83,6 @@ ROLES_REAL: Dict[int, Tuple[str, ...]] = {1: ROLES[1], 3: ('output', 'matches', 
 
 
 # ── a slide's photos ─────────────────────────────────────────────────────────
-
-def photo_files(folder: str) -> List[Tuple[int, Path]]:
-    """`(index, path)` of every image in `folder`, by index. The index is the
-    number the file name ends in (`S1103520_ki67_100.bmp` -> 100), so it does
-    not move when a photo is added; a folder whose names do not give one
-    distinct number each is numbered in name order instead."""
-    files: List[Path] = sorted(p for p in Path(folder).iterdir()
-                               if p.is_file() and p.suffix.lower() in PHOTO_SUFFIXES)
-    numbers: List[Optional[re.Match]] = [re.search(r'(\d+)$', p.stem) for p in files]
-    if files and all(numbers) and len({m.group(1) for m in numbers if m}) == len(files):
-        return sorted(((int(m.group(1)), p) for m, p in zip(numbers, files) if m),
-                      key=lambda item: item[0])
-    return list(enumerate(files))
-
 
 def read_photo_list(path: str) -> Dict[str, List[int]]:
     """`slide -> photo indices` of a photo list: a tsv whose header has the columns
@@ -187,19 +171,18 @@ def run_slide(name: str, args: argparse.Namespace,
             print(f'== {name}: not in the photo list -- skipped', flush=True)
             return
         picked = photo_list[name]
-    entry = locate(name, dataset=DATASET)
-    folder: Optional[str] = entry.related.get('photos')
-    if not folder or not Path(folder).is_dir():
-        print(f'== {name}: no photos folder -- skipped', flush=True)
+    entry = locate(name, dataset=args.dataset)
+    every: List[Tuple[int, Path]] = photos_of(name, dataset=args.dataset)
+    if not every:
+        print(f'== {name}: no photos in {args.dataset} -- skipped', flush=True)
         return
-    every: List[Tuple[int, Path]] = photo_files(folder)
     chosen: List[Tuple[int, Path]] = select_photos(every, picked)
     files: List[Tuple[int, Path]] = chosen[:args.limit] if args.limit else chosen
     path: str = str(entry.path)
     base: Cache.Address = Cache.Address(
         own, slide=Cache.wsi_stem_of(path), seg=mask_cfg.seg_id(),
         region=mask_cfg.region_id(), photos=photo_set_id(every, picked))
-    print(f'== {name}   {len(files)} of {len(every)} photos   {folder}', flush=True)
+    print(f'== {name}   {len(files)} of {len(every)} photos   {args.dataset}', flush=True)
 
     def photos() -> Iterator[Shot]:
         index: int
@@ -252,8 +235,10 @@ def main() -> int:
     ap.add_argument('--mask-cache-job', default='Masks',
                     help="whose mask cache the --seg mask is read from and "
                          'written to')
+    ap.add_argument('--dataset', default=DATASET,
+                    help='the AccessDatasets id (registered or @<name>) whose slides and photos (photos_of) are located')
     ap.add_argument('--slides', nargs='*', default=[],
-                    help=f'slide names; default every slide of {DATASET}')
+                    help='slide names; default every slide of --dataset')
     ap.add_argument('--slide-index', type=int, default=None,
                     help='only the Nth slide of the list (a Slurm array task)')
     ap.add_argument('--limit', type=int, default=0,
@@ -269,7 +254,7 @@ def main() -> int:
     ap.add_argument('--device', default='auto')
     args: argparse.Namespace = parse_run_args(ap)
 
-    names: List[str] = list(args.slides) or list_names(dataset=DATASET)
+    names: List[str] = list(args.slides) or list_names(dataset=args.dataset)
     if args.slide_index is not None:
         if not 0 <= args.slide_index < len(names):
             print(f'[skip] --slide-index {args.slide_index} but {len(names)} slides')
@@ -291,7 +276,7 @@ def main() -> int:
         print(f'stage {s.n}    : {s.id}', flush=True)
     own: str = Cache.job_name('LocatePhoto')
     masks: MaskMaker = MaskMaker(mask_cfg, args.mask_cache_job, device)
-    print(f'slides     : {len(names)} of {DATASET}   mask {args.seg} '
+    print(f'slides     : {len(names)} of {args.dataset}   mask {args.seg} '
           f'{mask_cfg.seg_id()}/{mask_cfg.region_id()}   cache job {own}', flush=True)
 
     t_start: float = time.time()

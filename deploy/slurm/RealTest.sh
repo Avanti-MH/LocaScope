@@ -24,8 +24,8 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 
 # ---------------- Real photos through the three stages ----------------
 #
-# The mainstream run: every real microscope photo of ki67_with_photo (all 16
-# slides, no val / test split), no ground truth. Each stage's tables for a
+# The mainstream run: every real microscope photo of PHOTO_DATASET (default
+# ki67_with_photo, all 16 slides; no val / test split), no ground truth. Each stage's tables for a
 # slide are one cache entry, as the bench's are:
 #   result/cache/<job>/slide=/seg=/region=/photos=<id>/
 #       shots/  stage1/  stage1=<s1>/stage2/  .../stage2=<s2>/stage3/
@@ -43,7 +43,10 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # VARIABLES, by what they belong to (a value left empty is the recipe's own):
 #
 #   which photos
-#     LIMIT              first N photos of each slide (a smoke run); 0 = all
+#     PHOTO_DATASET      the AccessDatasets id (registered or @<name>) whose photos run: default
+#                        ki67_with_photo; @plism-photo780 = 780 PLISM phone photos. Its task
+#                        groups: GROUPS_OF in _realtest.sh
+#     LIMIT             first N photos of each slide (a smoke run); 0 = all
 #     SLIDES             slide indices to run, space separated; when set, the
 #                        group table is ignored (one slide, or a smoke run)
 #     PHOTO_LIST         a tsv (columns slide, index; --photo-list): only those

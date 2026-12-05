@@ -37,14 +37,19 @@ mistypes a name and gets back some OTHER slide's path silently analyses the
 wrong tissue; the error lists every name each registered dataset currently
 holds, so the typo is obvious.
 
-A VIRTUAL DATASET IS A NAMED LIST OF SLIDES, `@<name>` -- `@train`, `@val`,
-`@test63`, `@KiHE` -- drawn from any registered datasets, and it is read through
-the same two calls:
+A VIRTUAL DATASET IS A NAMED LIST OF ITEMS, `@<name>` -- `@train`, `@val`,
+`@test63`, `@KiHE`, `@plism-photo780` -- drawn from any registered datasets, and
+it is read through the same two calls:
 
     list_names(dataset='@val')                # its slides, in its order
     locate(name, dataset='@val')              # KeyError if it is not in @val
 
-No slide is copied: a virtual dataset is one list, `dataset,name`, in the
+An item is what the recipe chose: a slide, or a photo on a slide (slide, index,
+path, meta). `list_names`, `locate` and `select` see the slide each item is on;
+`photos_of(name, dataset=...)` is the one way to a slide's photos.
+
+No slide is copied: a virtual dataset is one list, ONE ROW AN ITEM, `dataset,name`
+(+ `index,path,<meta>` for a photo), in the
 `DATASETS_JOB` cache (`vdataset/list_<name>.csv`, with a record of how it was
 drawn), and every slide resolves through its own dataset's rule. It is drawn
 with `select()`, which narrows the registry by dataset, by stain and by what
@@ -63,6 +68,7 @@ import os
 import random
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -76,6 +82,7 @@ _BRACS_TEST_ROOT = os.path.join(DATASETS_DIR, 'histoimage.na.icar.cnr.it/BRACS_W
 _BRACS_TRAIN_ROOT = os.path.join(DATASETS_DIR, 'histoimage.na.icar.cnr.it/BRACS_WSI/train')
 _KI67_ROOT = os.path.join(DATASETS_DIR, 'Ki67_with_photo')
 _KI67_PURE_ROOT = os.path.join(DATASETS_DIR, 'Ki67_pure')
+PLISM_ROOT: str = os.path.join(DATASETS_DIR, 'PLISM')
 
 
 @dataclass(frozen=True)
@@ -233,6 +240,31 @@ def _locate_bracs(dataset_id: str, root: str, stain: str) -> _Dataset:
     return _Dataset(id=dataset_id, stain=stain, locate_fn=_locate, list_fn=_list, info_fn=_info)
 
 
+def _locate_plism(dataset_id: str, root: str, stain: str) -> _Dataset:
+    """PLISM (Ochi et al., Sci Data 2024): a TMA of 46 tissues in serial sections, 13 H&E stain conditions, each
+    scanned by 7 scanners and shot through a microscope by 6 phones. The slides are the Aperio AT2 scans,
+    `{root}/wsi/{name}.svs`, `name` = `<condition>_<scanner>` (`GIV_AT2`). The phone photos are drawn by a virtual
+    dataset that lists them (`@plism-photo780`, make_dataset.py), so a slide has no `related`."""
+    wsi_dir: str = os.path.join(root, 'wsi')
+
+    def _locate(name: str) -> Optional[WsiEntry]:
+        path: str = os.path.join(wsi_dir, name + '.svs')
+        return WsiEntry(name=name, stain=stain, path=path) if os.path.isfile(path) else None
+
+    def _list() -> List[str]:
+        if not os.path.isdir(wsi_dir):
+            return []
+        return sorted(f[:-len('.svs')] for f in os.listdir(wsi_dir) if f.endswith('.svs'))
+
+    def _info(entry: WsiEntry) -> Dict[str, str]:
+        condition: str
+        scanner: str
+        condition, scanner = entry.name.rsplit('_', 1)
+        return {'condition': condition, 'scanner': scanner}
+
+    return _Dataset(id=dataset_id, stain=stain, locate_fn=_locate, list_fn=_list, info_fn=_info)
+
+
 #: THE REGISTRY. One entry per DATASET (a root + naming convention), not one
 #: per WSI -- add an entry by hand only when a genuinely new layout shows up;
 #: a new WSI inside an already-registered dataset needs nothing here.
@@ -248,6 +280,7 @@ _DATASETS: List[_Dataset] = [
     _locate_bracs('bracs/train', _BRACS_TRAIN_ROOT, 'HE'),
     _locate_ki67('ki67_with_photo', _KI67_ROOT, 'Ki67'),
     _locate_ki67('ki67_pure', _KI67_PURE_ROOT, 'Ki67'),
+    _locate_plism('plism', PLISM_ROOT, 'HE'),
 ]
 
 
@@ -433,6 +466,27 @@ def catalog(datasets: Optional[Sequence[str]] = None) -> List[SlideInfo]:
 #: One slide of the registry: `(dataset id, name)`.
 Member = Tuple[str, str]
 
+
+@dataclass(frozen=True)
+class PhotoRef:
+    """A photo item of a virtual dataset: the slide it is on (`dataset`, `name`), its `index` (its number, unique in
+    the slide), its file (`path`, relative to DATASETS_DIR, so a list moves with the data root) and what the recipe
+    knew of it (`meta`, column -> text, in column order; never read by the pipeline)."""
+    dataset: str
+    name: str
+    index: int
+    path: str
+    meta: Tuple[Tuple[str, str], ...] = ()
+
+    @property
+    def file(self) -> Path:
+        return Path(DATASETS_DIR) / self.path
+
+
+#: The columns every row of a virtual dataset's list has (the slide of the item), and those a photo row adds before its meta.
+ITEM_COLUMNS: Tuple[str, ...] = ('dataset', 'name')
+PHOTO_COLUMNS: Tuple[str, ...] = ('index', 'path')
+
 #: How big a part of a split is: a count of slides, a share of the selection, or `'rest'`.
 Size = Union[int, float, str]
 
@@ -466,13 +520,15 @@ def _resolve_sizes(sizes: Sequence[Size], n: int) -> List[int]:
 
 
 class Selection:
-    """Slides of the registry, `(dataset, name)` in an order, each once, and how they were drawn (`how`, the
-    record a virtual dataset keeps). `| & -` combine two (the left one's order first); `where` narrows by the
-    catalog; `split` cuts disjoint parts and `sample` one, from the slides sorted and shuffled by a seed."""
+    """Items of the registry: slides, `(dataset, name)` in an order, each once, and the photos on them when a
+    draw ends with `with_photos`; and how they were drawn (`how`, the record a virtual dataset keeps). `| & -`
+    combine two (the left one's order first); `where` narrows by the catalog; `split` cuts disjoint parts and
+    `sample` one, from the slides sorted and shuffled by a seed."""
 
-    def __init__(self, members: Iterable[Member], how: str) -> None:
+    def __init__(self, members: Iterable[Member], how: str, photos: Iterable[PhotoRef] = ()) -> None:
         self.members: Tuple[Member, ...] = tuple(dict.fromkeys((str(d), str(n)) for d, n in members))
         self.how: str = how
+        self.photos: Tuple[PhotoRef, ...] = tuple(photos)
 
     def __len__(self) -> int:
         return len(self.members)
@@ -484,25 +540,42 @@ class Selection:
         return member in self.members
 
     def __repr__(self) -> str:
-        return f'Selection({len(self)} slides: {self.how})'
+        return f'Selection({len(self)} slides{f", {len(self.photos)} photos" if self.photos else ""}: {self.how})'
 
     def names(self) -> List[str]:
         return [n for _, n in self.members]
 
+    def with_photos(self, photos: Iterable[PhotoRef], how: str) -> 'Selection':
+        """These slides with the photos drawn on them, the items a virtual dataset of photos lists (`how`: how they
+        were drawn). The last step of a draw: a selection with photos is not combined, narrowed, split or sampled."""
+        self._slides_only('with_photos')
+        return Selection(self.members, f'{self.how} photos {how}', photos)
+
+    def _slides_only(self, op: str) -> None:
+        if self.photos:
+            raise ValueError(f'{op} of a selection with photos ({self.how}): draw the photos last')
+
     def __or__(self, other: 'Selection') -> 'Selection':
+        self._slides_only('|')
+        other._slides_only('|')
         return Selection(self.members + other.members, f'({self.how}) | ({other.how})')
 
     def __and__(self, other: 'Selection') -> 'Selection':
+        self._slides_only('&')
+        other._slides_only('&')
         keep: set = set(other.members)
         return Selection([m for m in self.members if m in keep], f'({self.how}) & ({other.how})')
 
     def __sub__(self, other: 'Selection') -> 'Selection':
+        self._slides_only('-')
+        other._slides_only('-')
         drop: set = set(other.members)
         return Selection([m for m in self.members if m not in drop], f'({self.how}) - ({other.how})')
 
     def where(self, test: Callable[[SlideInfo], bool], label: str = '') -> 'Selection':
         """The slides whose catalog row passes `test`; `label` says what it tests, for the record (a lambda has
         no name worth keeping). A slide the catalog does not hold is an error: run the catalog first."""
+        self._slides_only('where')
         info: Dict[Member, SlideInfo] = {(s.dataset, s.name): s
                                          for s in catalog(sorted({d for d, _ in self.members}))}
         missing: List[Member] = [m for m in self.members if m not in info]
@@ -513,12 +586,14 @@ class Selection:
         return Selection([m for m in self.members if test(info[m])], f'{self.how} where {said}')
 
     def sorted(self) -> 'Selection':
+        self._slides_only('sorted')
         return Selection(sorted(self.members), f'{self.how} sorted')
 
     def split(self, *sizes: Size, seed: int) -> Tuple['Selection', ...]:
         """Disjoint parts, cut in the order given from the slides sorted and shuffled by `seed`. Each part keeps
         that shuffled order, so a prefix of it is a random sample of it too. Parts that leave slides over
         (no `'rest'`) leave them in no part."""
+        self._slides_only('split')
         pool: List[Member] = sorted(self.members)
         random.Random(seed).shuffle(pool)
         counts: List[int] = _resolve_sizes(sizes, len(pool))
@@ -599,8 +674,8 @@ def vdataset_entry() -> Entry:
 
 
 def vdataset_file(dataset_id: str) -> Path:
-    """`vdataset/list_<name>.csv` (`dataset,name`): where one virtual dataset's slides are. The only place that
-    path is spelled."""
+    """`vdataset/list_<name>.csv` (`dataset,name[,index,path,<meta>]`): where one virtual dataset's items are, one
+    row an item. The only place that path is spelled."""
     return vdataset_entry().path('list', _virtual_name(dataset_id), '.csv')
 
 
@@ -619,9 +694,22 @@ def virtual_record(dataset_id: str) -> Dict[str, Any]:
 
 
 @lru_cache(maxsize=None)
-def _read_members(path: str, mtime_ns: int) -> Tuple[Member, ...]:
+def _read_list(path: str, mtime_ns: int) -> Tuple[Tuple[Member, ...], Optional[Tuple[PhotoRef, ...]]]:
+    """A virtual dataset's list, ONE row an item: its slides (each row's `dataset,name`, once each, in first-seen
+    order -- for a list of slides, the rows themselves) and its photos (None when the list has no `index` column,
+    i.e. its items are slides)."""
     with open(path, newline='') as handle:
-        return tuple((r['dataset'], r['name']) for r in csv.DictReader(handle))
+        reader: csv.DictReader = csv.DictReader(handle)
+        cols: List[str] = list(reader.fieldnames or [])
+        rows: List[Dict[str, str]] = list(reader)
+    slides: Tuple[Member, ...] = tuple(dict.fromkeys((r['dataset'], r['name']) for r in rows))
+    if 'index' not in cols:
+        return slides, None
+    meta_cols: List[str] = [c for c in cols if c not in ITEM_COLUMNS + PHOTO_COLUMNS]
+    photos: Tuple[PhotoRef, ...] = tuple(
+        PhotoRef(r['dataset'], r['name'], int(r['index']), r['path'], tuple((c, r[c]) for c in meta_cols))
+        for r in rows)
+    return slides, photos
 
 
 def _virtual_members(dataset_id: str) -> Tuple[Member, ...]:
@@ -629,7 +717,7 @@ def _virtual_members(dataset_id: str) -> Tuple[Member, ...]:
     an error naming it, never a shorter list. One directory read per dataset it draws from."""
     virtual_record(dataset_id)
     path: Path = vdataset_file(dataset_id)
-    members: Tuple[Member, ...] = _read_members(str(path), path.stat().st_mtime_ns)
+    members: Tuple[Member, ...] = _read_list(str(path), path.stat().st_mtime_ns)[0]
     gone: List[str] = []
     for source in sorted({d for d, _ in members}):
         if source not in dataset_ids():
@@ -643,9 +731,52 @@ def _virtual_members(dataset_id: str) -> Tuple[Member, ...]:
     return members
 
 
+def _virtual_photos(dataset_id: str) -> Optional[Dict[str, Tuple[PhotoRef, ...]]]:
+    """name -> the photos a virtual dataset lists on that slide, by index; None when its items are slides."""
+    virtual_record(dataset_id)
+    path: Path = vdataset_file(dataset_id)
+    photos: Optional[Tuple[PhotoRef, ...]] = _read_list(str(path), path.stat().st_mtime_ns)[1]
+    if photos is None:
+        return None
+    out: Dict[str, List[PhotoRef]] = {}
+    for p in photos:
+        out.setdefault(p.name, []).append(p)
+    return {n: tuple(sorted(v, key=lambda p: p.index)) for n, v in out.items()}
+
+
+def _check_photos(dataset_id: str, selection: Selection) -> None:
+    """Refuse a selection whose photos are not a clean list of items, before anything is written: a photo on a
+    slide the selection does not hold, a slide without a photo, an (name, index) twice, an absolute path, a file
+    missing, meta columns that differ from photo to photo."""
+    photos: Tuple[PhotoRef, ...] = selection.photos
+    slides: set = set(selection.members)
+    outside: List[str] = [f'{p.dataset}:{p.name}' for p in photos if (p.dataset, p.name) not in slides]
+    if outside:
+        raise ValueError(f'{dataset_id}: photos on slides the selection does not hold: {outside[:5]}')
+    bare: List[str] = [f'{d}:{n}' for d, n in selection.members if not any(p.name == n for p in photos)]
+    if bare:
+        raise ValueError(f'{dataset_id}: slides without a photo: {bare[:5]}')
+    count: Counter = Counter((p.name, p.index) for p in photos)
+    twice: List[Tuple[str, int]] = sorted(k for k, c in count.items() if c > 1)
+    if twice:
+        raise ValueError(f'{dataset_id}: (name, index) twice: {twice[:5]}')
+    absolute: List[str] = [p.path for p in photos if os.path.isabs(p.path)]
+    if absolute:
+        raise ValueError(f'{dataset_id}: absolute photo paths (they must be relative to DATASETS_DIR): '
+                         f'{absolute[:5]}')
+    missing: List[str] = [p.path for p in photos if not p.file.is_file()]
+    if missing:
+        raise FileNotFoundError(f'{dataset_id}: {len(missing)} photo files are missing: {missing[:5]}')
+    columns: List[Tuple[str, ...]] = sorted({tuple(k for k, _ in p.meta) for p in photos})
+    if len(columns) > 1:
+        raise ValueError(f'{dataset_id}: the photos do not all have the same meta columns: {columns[:3]}')
+
+
 def save_virtual(dataset_id: str, selection: Selection, *, recipe: str = '') -> Path:
-    """Write `selection` as the virtual dataset `dataset_id` (`@<name>`): its slides in its order, and a record
-    of how they were drawn (`selection.how`, `recipe`). Written ONCE: one that exists is refused, never
+    """Write `selection` as the virtual dataset `dataset_id` (`@<name>`): its items in their order, one row an
+    item -- the slides, or the photos on them when the selection has photos (`with_photos`); every photo is
+    checked before anything is written -- and a record of how they were drawn (`selection.how`, `recipe`).
+    Written ONCE: one that exists is refused, never
     overwritten -- a checkpoint chosen on `@val` must not be scored on a `@val` that has changed since. Delete
     its entry to write another under that name. An empty selection, a slide not on disk, and one name from two
     datasets (`locate(name, dataset='@...')` could not tell them apart) are refused too."""
@@ -664,15 +795,25 @@ def save_virtual(dataset_id: str, selection: Selection, *, recipe: str = '') -> 
         absent: List[str] = [n for d, n in selection if d == source and n not in have]
         if absent:
             raise FileNotFoundError(f'{dataset_id}: {source} holds no {absent[:5]}')
+    photos: Tuple[PhotoRef, ...] = selection.photos
+    if photos:
+        _check_photos(dataset_id, selection)
     rec: Dict[str, Any] = dict(id=name, parts=[f'recipe={recipe}'] if recipe else [], versions={}, upstream={},
                                env={}, how=selection.how, recipe=recipe, n=len(selection),
                                sources=sorted({d for d, _ in selection}),
                                created_at=time.strftime('%Y-%m-%dT%H:%M:%S'))
+    if photos:
+        rec['photos'] = len(photos)            # only then: a slide list's record keeps exactly today's keys
     with entry.writing(name, rec) as put:
         with open(put('list', '.csv'), 'w', newline='') as handle:
             writer = csv.writer(handle)
-            writer.writerow(('dataset', 'name'))
-            writer.writerows(selection.members)
+            if photos:
+                meta_cols: List[str] = [k for k, _ in photos[0].meta]
+                writer.writerow(list(ITEM_COLUMNS + PHOTO_COLUMNS) + meta_cols)
+                writer.writerows([p.dataset, p.name, p.index, p.path] + [v for _, v in p.meta] for p in photos)
+            else:
+                writer.writerow(ITEM_COLUMNS)              # today's file, byte for byte
+                writer.writerows(selection.members)
     return vdataset_file(dataset_id)
 
 
@@ -753,6 +894,41 @@ def locate(name: str, *, dataset: Optional[str] = None, **kwargs) -> WsiEntry:
         raise KeyError(f'{name!r} exists in more than one dataset: {ids} '
                        f'-- pass dataset=<one of these> to locate() to pick')
     return matches[0][1]
+
+
+PHOTO_SUFFIXES: Tuple[str, ...] = ('.bmp', '.png', '.jpg', '.jpeg', '.tif', '.tiff')
+
+
+def photo_files(folder: str) -> List[Tuple[int, Path]]:
+    """`(index, path)` of every image in `folder`, by index. The index is the
+    number the file name ends in (`S1103520_ki67_100.bmp` -> 100), so it does
+    not move when a photo is added; a folder whose names do not give one
+    distinct number each is numbered in name order instead."""
+    files: List[Path] = sorted(p for p in Path(folder).iterdir()
+                               if p.is_file() and p.suffix.lower() in PHOTO_SUFFIXES)
+    numbers: List[Optional[re.Match]] = [re.search(r'(\d+)$', p.stem) for p in files]
+    if files and all(numbers) and len({m.group(1) for m in numbers if m}) == len(files):
+        return sorted(((int(m.group(1)), p) for m, p in zip(numbers, files) if m),
+                      key=lambda item: item[0])
+    return list(enumerate(files))
+
+
+def photos_of(name: str, *, dataset: str) -> List[Tuple[int, Path]]:
+    """`(index, file)` of slide `name`'s photos in `dataset`, by index: THE way to a slide's photos. A virtual
+    dataset whose items are photos gives the ones it lists; one whose items are slides, the photos of the dataset
+    the slide was drawn from; a registered dataset, its `photos` companion folder (`photo_files`), [] without one."""
+    if is_virtual(dataset):
+        listed: Optional[Dict[str, Tuple[PhotoRef, ...]]] = _virtual_photos(dataset)
+        if listed is None:
+            sources: List[str] = [d for d, n in _virtual_members(dataset) if n == name]
+            if not sources:
+                raise KeyError(f'{name!r} is not in {dataset!r}')
+            return photos_of(name, dataset=sources[0])
+        if name not in listed:
+            raise KeyError(f'{name!r} is not in {dataset!r}')
+        return [(p.index, p.file) for p in listed[name]]
+    folder: Optional[str] = locate(name, dataset=dataset).related.get('photos')
+    return photo_files(folder) if folder and os.path.isdir(folder) else []
 
 
 def dataset_ids() -> List[str]:

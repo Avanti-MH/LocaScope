@@ -8,12 +8,20 @@ realtest_task() {
   LIMIT="${LIMIT:-0}"
   SLIDES="${SLIDES:-}"
   PHOTO_LIST="${PHOTO_LIST:-}"
+  PHOTO_DATASET="${PHOTO_DATASET:-ki67_with_photo}"   # locate_photo --dataset; not DATASET: tests/suites.py:345 reads that name
 
-  # The 16 slides of ki67_with_photo in 8 groups by photo count: the big slides
-  # alone (the biggest, S1151088 = index 15, takes about 3 h), so the whole job
-  # fits one submission (QOSMaxSubmitJobPerUserLimit). Not 8 workers on one 8-GPU
-  # node: that ran about 9x slower.
-  GROUPS_=("15" "0" "14" "5" "3" "2" "1 9 11 13" "4 6 7 8 10 12")
+  # The 8 tasks' slide indices per dataset (index = the dataset's list_names order), ';' between tasks.
+  # ki67_with_photo: 16 slides in 8 groups by photo count, the big slides alone (S1151088 = index 15 takes about 3 h), so the whole job
+  # fits one submission (QOSMaxSubmitJobPerUserLimit). Not 8 workers on one 8-GPU node: that ran about 9x slower.
+  # @plism-photo780: 13 slides of 60 photos: 5 tasks of two slides, 3 of one.
+  declare -A GROUPS_OF=(
+    [ki67_with_photo]="15;0;14;5;3;2;1 9 11 13;4 6 7 8 10 12"
+    [@plism-photo780]="0 8;1 9;2 10;3 11;4 12;5;6;7"
+  )
+  if [ -z "${GROUPS_OF[$PHOTO_DATASET]+x}" ]; then
+    echo "PHOTO_DATASET=$PHOTO_DATASET has no slide groups (GROUPS_OF in _realtest.sh): add its row"; return 2
+  fi
+  IFS=';' read -r -a GROUPS_ <<< "${GROUPS_OF[$PHOTO_DATASET]}"
 
   # which stages
   STAGE1="${STAGE1:-knn:gigapath}"
@@ -42,7 +50,7 @@ realtest_task() {
   fi
   [ -n "$PHOTO_LIST" ] && PHOTO_LIST_ARG="--photo-list $PHOTO_LIST"
 
-  echo "======== real photos  task=$TASK  slides: $G  limit=$LIMIT  photo list: ${PHOTO_LIST:-none} ========"
+  echo "======== real photos  task=$TASK  slides: $G  limit=$LIMIT  photo list: ${PHOTO_LIST:-none}  dataset=$PHOTO_DATASET ========"
   echo "stages $STAGE1 | $STAGE2 | $STAGE3   seg $SEG"
   echo "stage 2: k=${STAGE2_K:-recipe}  batch=$STAGE2_BATCH   stage 3: topk=$STAGE3_TOPK"
 
@@ -50,7 +58,7 @@ realtest_task() {
   for s in $G; do
     echo ""; echo "======== slide index $s ========"
     python -m locascope.cli.locate_photo \
-      --slide-index "$s" \
+      --dataset "$PHOTO_DATASET" --slide-index "$s" \
       --stage1 "$STAGE1" --stage2 "$STAGE2" --stage3 "$STAGE3" \
       --seg "$SEG" --limit "$LIMIT" \
       $STAGE2_K_ARG $PHOTO_LIST_ARG --batch-size "$STAGE2_BATCH" \
@@ -103,7 +111,7 @@ realtest_pin() {
 # realtest_arm <label> <stage2> <stage3> <cache_job>: ONE arm on the GPUs the job has (SLURM_GPUS_ON_NODE, at most 8): the 8 tasks of RealTest.sh run over them, task t on
 # GPU t mod N, a GPU's tasks one after the other (8 GPUs: one task each, side by side; 4 GPUs: two each). Each GPU's worker is pinned to its own share of the job's cpus,
 # 12 or fewer (allowed / N); the code reads its budget from the affinity: locascope/host/cpu.py cpus_available. The knobs
-# (PHOTO_LIST STAGE1 SEG LIMIT SLIDES STAGE2_K STAGE2_BATCH STAGE3_TOPK EXTRA) are read from the environment; the children run as SLURM_JOB_NAME=<cache_job>
+# (PHOTO_DATASET PHOTO_LIST STAGE1 SEG LIMIT SLIDES STAGE2_K STAGE2_BATCH STAGE3_TOPK EXTRA) are read from the environment; the children run as SLURM_JOB_NAME=<cache_job>
 # (the cache is result/cache/<cache_job>/). Task logs: $LOCASCOPE_OUTPUT_ROOT/log/<this job>_<label>_g<t>, appended to the job's own log at the end and removed.
 # Returns 0, or 1 if a task failed.
 realtest_arm() {

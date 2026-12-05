@@ -6,6 +6,7 @@
     python -m locascope.cli.build_cache.make_dataset --recipe pure                # writes @pure-train, @pure-val, @pure-test
     python -m locascope.cli.build_cache.make_dataset --recipe pure-half           # @pure-val in two: @pure-half-val, @pure-half-test
     python -m locascope.cli.build_cache.make_dataset --catalog --recipe pure         # the catalog first, then that
+    python -m locascope.cli.build_cache.make_dataset --catalog --datasets plism --recipe plism-photo780
     python -m locascope.cli.build_cache.make_dataset --list                       # what is written, checked
     python -m locascope.cli.build_cache.make_dataset --bracs-prune                # what slimming BRACS deletes
 
@@ -18,26 +19,28 @@ a pixel -- so it is a Slurm job; a slide already in the catalog is not opened ag
 `select(..., where=...)` reads it and never opens a slide itself.
 
 A RECIPE is a function in `DATASET_DRAWS` that draws its virtual datasets with `AccessDatasets.select` and returns
-`{'@name': Selection}`. Running it writes them all or none: one already written is refused (a virtual dataset is
+`{'@name': Selection}`; a selection's items are its slides, or the photos on them (`Selection.with_photos`; a recipe
+that draws photos returns ONE `@` dataset). Running it writes them all or none: one already written is refused (a virtual dataset is
 written once, `save_virtual`), before anything is written. Recipes live here, in code, so how a dataset was drawn
 is read and reviewed like any other code, and its record says which recipe made it.
 '''
 from __future__ import annotations
 
 import argparse
+import csv
 import glob
 import os
 import random
 import re
 import sys
 from itertools import combinations
-from typing import Callable, Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Sequence, Set, Tuple
 
 from locascope.paths import DATASETS_DIR   # noqa: E402
 
-from locascope.core.slides.AccessDatasets import (DATASETS_JOB, Member, Selection, SlideInfo, build_catalog,  # noqa: E402
-                            dataset_ids, locate, save_virtual, select, vdataset_entry, virtual_ids,
-                            virtual_record)
+from locascope.core.slides.AccessDatasets import (DATASETS_JOB, PLISM_ROOT, Member, PhotoRef, Selection,  # noqa: E402
+                            SlideInfo, build_catalog, dataset_ids, list_names, locate, photos_of, save_virtual,
+                            select, vdataset_entry, virtual_ids, virtual_record)
 from locascope.core.slides import AccessDatasets                                               # noqa: E402
 
 
@@ -150,11 +153,78 @@ def pure_half() -> Dict[str, Selection]:
             '@pure-half-test': (test_ki67 | test_he).sample(20, seed=0)}
 
 
+PLISM_CSV: str = os.path.join(PLISM_ROOT, 'PLISM_sm_en.csv')
+PLISM_SM: str = os.path.join(PLISM_ROOT, 'PLISM_sm')
+PLISM_PHONES: Tuple[str, ...] = ('galaxy', 'iphone13', 'iphone6', 'itel', 'moto', 'redmi')   # the 6 smartphones (paper, Table 4)
+PLISM_SCREEN_DEVICE: str = 'AT2'      # blank places are screened on the scanner's image of the place, never on a phone photo
+PLISM_PLACES: int = 10
+PLISM_SEED: int = 0
+BLANK_SAT_MIN: int = 25               # HSV saturation (PIL, 0..255) at or above = a stained pixel
+BLANK_FRAC_MIN: float = 0.5           # a place is tissue when at least this share of its AT2 image is stained
+
+
+def stained_fraction(png: str) -> float:
+    """The share of `png`'s pixels whose HSV saturation is at least BLANK_SAT_MIN."""
+    import numpy as np                                    # noqa: PLC0415
+    from PIL import Image                                 # noqa: PLC0415
+    hsv: np.ndarray = np.asarray(Image.open(png).convert('RGB').convert('HSV'))
+    return float((hsv[..., 1] >= BLANK_SAT_MIN).mean())
+
+
+def plism_photo780() -> Dict[str, Selection]:
+    """@plism-photo780: on each of the 13 PLISM AT2 slides, 10 places drawn at random (seed 0, a draw per stain
+    condition) among those whose AT2 image is tissue (BLANK_*), each shot by the 6 phones: 780 photo items pointing
+    at PLISM_sm's own PNGs (nothing copied). Index = 1 + place * 6 + phone, so a place's 6 shots run on. The PLISM
+    CSV's coordinates ride along as meta (their frame is not settled: never a truth here). Real photos only
+    validate: nothing is chosen from a phone image or a result."""
+    places: Dict[str, Dict[str, str]] = {}           # condition -> {'x0_y0_x1_y1' -> tissue_type}
+    with open(PLISM_CSV, newline='') as handle:
+        for r in csv.DictReader(handle):
+            if r['device'] == PLISM_SCREEN_DEVICE:
+                places.setdefault(r['stain'], {})[r['coordinate']] = r['tissue_type']   # the CSV's `stain` is the condition
+    slides: Selection = select(dataset='plism')
+    photos: List[PhotoRef] = []
+    for name in slides.names():
+        condition: str = name.rsplit('_', 1)[0]
+        order: List[str] = sorted(places[condition])
+        random.Random(f'{PLISM_SEED}:{condition}').shuffle(order)   # a str seed: deterministic, independent of PYTHONHASHSEED
+        chosen: List[Tuple[str, float]] = []
+        blank: int = 0
+        for coord in order:
+            frac: float = stained_fraction(os.path.join(PLISM_SM, condition, PLISM_SCREEN_DEVICE, coord + '.png'))
+            if frac < BLANK_FRAC_MIN:
+                blank += 1
+                continue
+            chosen.append((coord, frac))
+            if len(chosen) == PLISM_PLACES:
+                break
+        if len(chosen) < PLISM_PLACES:
+            raise ValueError(f'{name}: {len(chosen)} tissue places of {len(order)} ({blank} blank)')
+        print(f'  {name:9s} {len(order):4d} places, {blank} blank skipped, {len(chosen)} drawn', flush=True)
+        for k, (coord, frac) in enumerate(chosen):
+            x0: str
+            y0: str
+            x1: str
+            y1: str
+            x0, y0, x1, y1 = coord.split('_')
+            for d, device in enumerate(PLISM_PHONES):
+                photos.append(PhotoRef(
+                    dataset='plism', name=name, index=1 + k * len(PLISM_PHONES) + d,
+                    path=os.path.relpath(os.path.join(PLISM_SM, condition, device, coord + '.png'), DATASETS_DIR),
+                    meta=(('device', device), ('place', str(k)), ('condition', condition),
+                          ('tissue_type', places[condition][coord]), ('x0', x0), ('y0', y0), ('x1', x1), ('y1', y1),
+                          ('at2_tissue_frac', f'{frac:.4f}'))))
+    how: str = (f'{PLISM_PLACES} places a slide (seed {PLISM_SEED} a condition; tissue: HSV S >= {BLANK_SAT_MIN} on '
+                f'>= {BLANK_FRAC_MIN} of the {PLISM_SCREEN_DEVICE} image) x phones {list(PLISM_PHONES)}')
+    return {'@plism-photo780': slides.with_photos(photos, how)}
+
+
 #: name -> the function that draws its virtual datasets.
 DATASET_DRAWS: Dict[str, Callable[[], Dict[str, Selection]]] = {
     'pure': pure,
     'legacy': legacy,
     'pure-half': pure_half,
+    'plism-photo780': plism_photo780,
 }
 
 
@@ -172,13 +242,19 @@ def run_recipe(name: str) -> int:
         by_source: Dict[str, int] = {}
         for d, _ in sel:
             by_source[d] = by_source.get(d, 0) + 1
-        print(f'{vid:12s} {len(sel):5d} slides  {by_source}\n{"":12s} {sel.how}', flush=True)
+        print(f'{vid:12s} {len(sel):5d} slides  {by_source}'
+              f'{f"  {len(sel.photos)} photos" if sel.photos else ""}\n{"":12s} {sel.how}', flush=True)
     for (a, sa), (b, sb) in combinations(drawn.items(), 2):
         shared: int = len(sa & sb)
         if shared:
             print(f'  {a} and {b} share {shared} slides', flush=True)
     for vid, sel in drawn.items():
         print(f'  written {save_virtual(vid, sel, recipe=name)}', flush=True)
+        if sel.photos:
+            back: Set[Tuple[str, int]] = {(n, i) for n in list_names(dataset=vid) for i, _ in photos_of(n, dataset=vid)}
+            if back != {(p.name, p.index) for p in sel.photos}:
+                raise RuntimeError(f'{vid}: the photos read back are not the ones written')
+            print(f'  {vid}: {len(back)} photos read back through photos_of', flush=True)
     return 0
 
 
@@ -192,7 +268,8 @@ def list_virtual() -> int:
             state: str = 'ok'
         except FileNotFoundError as e:
             n, state, worst = rec.get('n', 0), f'BROKEN: {e}', 1
-        print(f'{vid:12s} {n:5d} slides  recipe {rec.get("recipe") or "-":12s} {rec.get("created_at", "")}  '
+        photos: str = f'  {rec["photos"]} photos' if rec.get('photos') else ''
+        print(f'{vid:12s} {n:5d} slides{photos}  recipe {rec.get("recipe") or "-":12s} {rec.get("created_at", "")}  '
               f'{state}\n{"":12s} {rec.get("how", "")}', flush=True)
     if not virtual_ids():
         print(f'no virtual dataset in {vdataset_entry().dir}')
