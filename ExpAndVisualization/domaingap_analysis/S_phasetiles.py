@@ -51,8 +51,9 @@ RowKey = Tuple[str, str]                                           # (row, col) 
 PHASE: RowKey = ('phasetiles localphase (8, 24)', 'screening list')
 SLIDEWIN: RowKey = ('uni2 cls_avg (FM)', 'slidewin')
 CANDIDATE: RowKey = ('CoAE xP2 cls', 'WinViT vit1024')
+GREY: RowKey = ('phasetiles grey (control)', 'screening list')      # phasetiles:grey (2026-12-04): the grey image pooled on cells, the control of the local phase map
 #: the pairs whose found photos are counted (a, b): the same photos or complementary ones
-PAIRS: Tuple[Tuple[RowKey, RowKey], ...] = ((PHASE, CANDIDATE), (SLIDEWIN, CANDIDATE), (PHASE, SLIDEWIN))
+PAIRS: Tuple[Tuple[RowKey, RowKey], ...] = ((PHASE, CANDIDATE), (SLIDEWIN, CANDIDATE), (PHASE, SLIDEWIN), (PHASE, GREY))
 HARD_BAND: int = 10                       # photos: the allowed |only phasetiles - only candidate|, and the least gain over slidewin
 SLOW_VS_SLIDEWIN: float = 1.25            # the candidate's seconds a photo against slidewin's, at most
 SLOW_VS_PHASE: float = 0.5                # and against phasetiles', at most

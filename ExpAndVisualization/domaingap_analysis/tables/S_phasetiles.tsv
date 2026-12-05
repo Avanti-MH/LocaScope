@@ -1,5 +1,6 @@
 row	col	stage3	s2	s3	s1
 phasetiles localphase (8, 24)	screening list	cascade	phasetiles-raw-localphase-cf65f987a76f50ec	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
+phasetiles grey (control)	screening list	cascade	phasetiles-raw-grey-7097f6d90f74f01c	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
 uni2 cls_avg (FM)	slidewin	cascade	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
 uni2 cls_avg (FM)	WinViT vit1024	cascade	winembed-uni2-cls-avg-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
 CoAE xP2 cls	WinViT vit1024	cascade	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-
