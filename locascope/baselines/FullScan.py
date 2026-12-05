@@ -56,13 +56,13 @@ from PIL import Image
 
 from locascope.baselines import recipe as baseline_recipe
 from locascope.cli.bench.BenchCommon import Stage, Tables, placed_estimate, run_stage3, status
-from locascope.cli.locate_photo import (DATASET, ROLES_REAL, answer_row, photo_files, photo_set_id, write_shots)
+from locascope.cli.locate_photo import (DATASET, ROLES_REAL, answer_row, photo_set_id, write_shots)
 from locascope.core import stage3_localization
 from locascope.core.cache import Cache
 from locascope.core.config.ConfigArgs import add_config_args, config_from_args
 from locascope.core.config.ConfigIdentity import environment, short_id
 from locascope.core.pipeline import LocaScopePipeline
-from locascope.core.slides.AccessDatasets import list_names, locate
+from locascope.core.slides.AccessDatasets import list_names, locate, photos_of
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.stage1_estimation.StageInterface import EstMppResult
 from locascope.core.stage2_retrieval.StageInterface import Candidate, CandidateSet, Stage2Memory
@@ -76,6 +76,7 @@ from locascope.host.cpu import CpuBudget
 READ_PX: int = 256 * 8                          # a window's read crop side in px at every shrink (256 px tile x 8); the level-0 step is READ_PX * shrink
 STAGE3_SPEC: str = 'sift:magsac-ncc-stop'       # the default matcher: magsac homography, no ECC, ncc >= 0.6 stops
 STAGE3_TOPK: int = 1000                         # windows stage 3 verifies: at least a slide's windows (FullScanWindows.raw_topk is the same)
+SHRINK_TOL: float = 0.01                        # relative: how far a pyramid level's ds may be from the recipe's `shrink`
 CACHE_JOB: str = 'RealTest'                     # the cache the entries are written into (the arms the demo lists)
 ROLES_SCAN: Tuple[str, ...] = ('output', 'matches')                       # the tables `run_stage3` fills; `answer` is added by the runner
 ROLES_ENTRY: Dict[int, Tuple[str, ...]] = {1: ('output',), 2: ('output',), 3: ROLES_REAL[3]}   # the tables each entry must hold to be a hit
@@ -86,11 +87,12 @@ Box = Tuple[int, int, int, int]
 # ── the geometry ─────────────────────────────────────────────────────────────
 
 def level_of_shrink(level_downsamples: Sequence[float], shrink: float) -> int:
-    """The pyramid level whose downsample is `shrink` (a native read, no resampling); a slide without one is a stop for the caller to report."""
+    """The pyramid level whose downsample is `shrink` within SHRINK_TOL (a native read, no resampling; a pyramid's level is often a hair off the
+    round number, e.g. PLISM's 4.000137); the callers map coordinates with the level's own ds. A slide without one is a stop for the caller to report."""
     i: int
     d: float
     for i, d in enumerate(level_downsamples):
-        if abs(float(d) - float(shrink)) < 1e-6:
+        if abs(float(d) / float(shrink) - 1.0) < SHRINK_TOL:
             return i
     raise LookupError(f'no pyramid level with ds {shrink:g}: the slide has {[float(d) for d in level_downsamples]}')
 
@@ -556,26 +558,25 @@ def entry_states(entries: Dict[int, Tuple[Cache.Entry, str, Dict[str, Any]]]) ->
     return {n: status(e, i, r, ROLES_ENTRY[n]) for n, (e, i, r) in entries.items()}
 
 
-def slide_base(name: str, cache_job: str, mask_cfg: Any) -> Optional[Tuple[Cache.Address, str, List[Tuple[int, Path]]]]:
-    """`(address, slide path, every photo)` of a slide of ki67_with_photo as `locate_photo` addresses it, None where it has no photos folder."""
-    entry: Any = locate(name, dataset=DATASET)
-    folder: Optional[str] = entry.related.get('photos')
-    if not folder or not Path(folder).is_dir():
+def slide_base(name: str, dataset: str, cache_job: str, mask_cfg: Any) -> Optional[Tuple[Cache.Address, str, List[Tuple[int, Path]]]]:
+    """`(address, slide path, every photo)` of a slide of `dataset` as `locate_photo` addresses it (photos by `photos_of`), None where it has no photos."""
+    entry: Any = locate(name, dataset=dataset)
+    every: List[Tuple[int, Path]] = photos_of(name, dataset=dataset)
+    if not every:
         return None
-    every: List[Tuple[int, Path]] = photo_files(folder)
     path: str = str(entry.path)
     base: Cache.Address = Cache.Address(cache_job, slide=Cache.wsi_stem_of(path), seg=mask_cfg.seg_id(), region=mask_cfg.region_id(),
                                         photos=photo_set_id(every))
     return base, path, every
 
 
-def run_slide(name: str, cond1: FixedLevel, cond2: FullScanWindows, stage3: Stage, mask_cfg: Any, masks: MaskMaker,
+def run_slide(name: str, dataset: str, cond1: FixedLevel, cond2: FullScanWindows, stage3: Stage, mask_cfg: Any, masks: MaskMaker,
               cache_job: str, limit: int, dry_run: bool) -> int:
     """One slide: the state of its three entries, then (not a dry run, not all hits) every photo through Full Scan and the entries that are not hits
     written, stage 1, stage 2, stage 3 last (the demo lists an arm by its stage 3). Returns 0, or 1 when a photo failed (nothing is written then)."""
-    located: Optional[Tuple[Cache.Address, str, List[Tuple[int, Path]]]] = slide_base(name, cache_job, mask_cfg)
+    located: Optional[Tuple[Cache.Address, str, List[Tuple[int, Path]]]] = slide_base(name, dataset, cache_job, mask_cfg)
     if located is None:
-        print(f'== {name}: no photos folder -- skipped', flush=True)
+        print(f'== {name}: no photos in {dataset} -- skipped', flush=True)
         return 0
     base: Cache.Address
     path: str
@@ -641,7 +642,8 @@ def main() -> int:
     add_mask_args(ap)
     ap.add_argument('--mask-cache-job', default='Masks', help="whose mask cache the --seg mask is read from and written to")
     ap.add_argument('--cache-job', default=CACHE_JOB, help='the cache the three entries are read from and written to')
-    ap.add_argument('--slides', nargs='*', default=[], help=f'slide names; default every slide of {DATASET}')
+    ap.add_argument('--dataset', default=DATASET, help='the AccessDatasets id (registered or @<name>) whose slides and photos (photos_of) are scanned')
+    ap.add_argument('--slides', nargs='*', default=[], help='slide names; default every slide of --dataset')
     ap.add_argument('--slide-index', type=int, default=None, help='only the Nth slide of the list (a Slurm array task)')
     ap.add_argument('--limit', type=int, default=0, help='only the first N photos of each slide (a smoke run); recorded in the entries')
     ap.add_argument('--device', default='auto')
@@ -651,7 +653,7 @@ def main() -> int:
     ap.set_defaults(stage3_topk=STAGE3_TOPK)
     args: argparse.Namespace = ap.parse_args()
 
-    names: List[str] = list(args.slides) or list_names(dataset=DATASET)
+    names: List[str] = list(args.slides) or list_names(dataset=args.dataset)
     if args.slide_index is not None:
         if not 0 <= args.slide_index < len(names):
             print(f'[skip] --slide-index {args.slide_index} but {len(names)} slides')
@@ -681,12 +683,12 @@ def main() -> int:
     print(f'  device {device}   {budget.line()}', flush=True)
     print(f'  baseline {args.baseline}   stage 1 {cond1.id}   stage 2 {cond2.id(mask_cfg.seg_id(), mask_cfg.region_id())}   stage 3 {stage3.id}', flush=True)
     print(f'  stage 2 fields {cond2}   stage 3 {args.stage3} topk {int(c3.topk)}', flush=True)
-    print(f'  mask {args.seg} {mask_cfg.seg_id()}/{mask_cfg.region_id()}   cache job {args.cache_job}   slides {len(names)} of {DATASET}   '
+    print(f'  mask {args.seg} {mask_cfg.seg_id()}/{mask_cfg.region_id()}   cache job {args.cache_job}   slides {len(names)} of {args.dataset}   '
           f'limit {args.limit or "none"}   dry run {args.dry_run}', flush=True)
     masks: MaskMaker = MaskMaker(mask_cfg, args.mask_cache_job, device)
     status_code: int = 0
     for slide in names:
-        rc: int = run_slide(slide, cond1, cond2, stage3, mask_cfg, masks, args.cache_job, args.limit, args.dry_run)
+        rc: int = run_slide(slide, args.dataset, cond1, cond2, stage3, mask_cfg, masks, args.cache_job, args.limit, args.dry_run)
         status_code = status_code or rc
     return status_code
 

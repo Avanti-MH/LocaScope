@@ -15,7 +15,8 @@
 # 8 GPU workers, each pinned to its own GPU and its own 12 cpus (`realtest_cpusets` / `realtest_pin`, deploy/slurm/_realtest.sh: the pinning RealTestMulti.sh
 # uses), take the next unit from a flock-protected counter when their previous one ends: no barrier between recipes. A unit is one `fullscan_task` call
 # (deploy/slurm/_fullscan.sh, FullScan.sh's own code) for one slide, one --slide-index; a failed unit is logged and the worker moves on, the job exits 1 if any failed.
-# The knobs (STAGE3 STAGE3_TOPK SEG LIMIT DRY EXTRA) are FullScan.sh's, shared by all units; SLIDES, if set, is the slide list in the order given.
+# The knobs (STAGE3 STAGE3_TOPK SEG LIMIT PHOTO_DATASET DRY EXTRA) are FullScan.sh's, shared by all units; SLIDES, if set, is the slide list in the order given.
+# PHOTO_DATASET  the dataset (locate_photo --dataset); default ki67_with_photo; another dataset needs SLIDES (the group table is ki67's)
 # Logs: $LOCASCOPE_OUTPUT_ROOT/log/<job>_<recipe>_s<slide>, appended to the job's own log in queue order at the end and removed.
 # TIME: 64 units over 8 workers; a unit is one slide, ds4 regions about 1 h for the biggest; ds4-bbox reads the whole tissue box and can be several times that
 # for the biggest slides: if 12 h runs out, split RECIPES over two jobs.
@@ -56,7 +57,7 @@ mkdir -p "$QDIR" || exit 2
 echo 0 > "$QDIR/next"; : > "$QDIR/lock"
 
 echo "======== FullScanMulti  job=$JOB  recipes=$RECIPES  units=${#UNITS[@]} (recipe x slide)  workers=$NGPU  cache=result/cache/$CACHE_JOB/ ========"
-echo "stage 3 $STAGE3 topk ${STAGE3_TOPK:-module default}   seg ${SEG:-hest}   limit=${LIMIT:-0}   dry run ${DRY:-0}   extra: ${EXTRA:-none}"
+echo "stage 3 $STAGE3 topk ${STAGE3_TOPK:-module default}   seg ${SEG:-hest}   limit=${LIMIT:-0}   dataset ${PHOTO_DATASET:-ki67_with_photo}   dry run ${DRY:-0}   extra: ${EXTRA:-none}"
 echo "order: ${UNITS[*]}"
 
 realtest_cpusets "$NGPU" || exit 2

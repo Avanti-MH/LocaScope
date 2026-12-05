@@ -38,6 +38,7 @@ export TORCH_HOME=$LOCASCOPE_OUTPUT_ROOT/model_weights/torch     # the learned m
 #   SEG            the mask recipe (MASK_RECIPES); default hest
 #   LIMIT          first N photos of each slide (a smoke run); 0 = all
 #   SLIDES         slide indices to run, space separated; when set the group table is ignored
+#   PHOTO_DATASET  the dataset (locate_photo --dataset); default ki67_with_photo; another dataset needs SLIDES (the group table is ki67's)
 #   DRY            1 = --dry-run: print the state of the three entries of each slide, write nothing
 #   EXTRA          flags passed to the module as they are
 #
