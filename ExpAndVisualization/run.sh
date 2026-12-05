@@ -5,11 +5,13 @@
 #                                                                                         -> results/cache/scores/evalset=<set>-<set_id>/cell=<cell>/feature=<tag>/{scores,turns,twins}/ (STEP=score; RUN=resume fills the leaves that are not hits, a time-out loses one feature of one cell)
 #                                                                                         -> results/domaingap_analysis/<folder of EXP in domaingap_analysis/common/layout.py>/{per_query.tsv,long.tsv,table.md,*.png,run.json} (STEP=report)
 #   M1Real: MODE=analysis ANALYSIS=M1_real STEP=score|report RUN=resume
+#   X_stain: MODE=analysis ANALYSIS=X_stain STEP=score|report|score,report NAMES=X1_head_scan,X2_head_photo|all RUN=fresh   (score is always fresh)
 #   MODE=test TESTS=card,outside,datasets,queries,scorer,layout sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
+#   TESTS=heads: the head-fidelity measurement (core/heads/), CPU only
 #   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh scores the leaves this job asks for again; every other leaf stays. Two jobs may run at once when they score different features.
-#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders); S_phasetiles (not in the story).
+#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders); S_phasetiles (not in the story); X_stain (not in the story: the CoAE heads on H&E beside Ki67).
 #SBATCH --job-name=ExpEvalSet
 #SBATCH --partition=8gpus
 #SBATCH --time=01:00:00

@@ -107,6 +107,14 @@ def stage3_rows(stage3: Path, stage3_id: Optional[str]) -> pd.DataFrame:
     return answer.merge(output, on=['index', 'rank'], how='inner', suffixes=('', '_o'))
 
 
+def stage3_h_l0(r: pd.Series) -> np.ndarray:
+    """The homography (photo px -> level-0 px) of a merged answer row (`stage3_rows`): T(crop) S(ds) H, H = `h00 .. h22` (photo px -> px of the candidate crop at ds)."""
+    h: np.ndarray = np.array([[r['h00'], r['h01'], r['h02']], [r['h10'], r['h11'], r['h12']], [r['h20'], r['h21'], r['h22']]], dtype=np.float64)
+    ds: float = float(r['ds'])
+    to_l0: np.ndarray = np.array([[ds, 0.0, float(r['crop_x0'])], [0.0, ds, float(r['crop_y0'])], [0.0, 0.0, 1.0]])
+    return to_l0 @ h
+
+
 def confirmed_rows(ck_dir: str, slide: str) -> pd.DataFrame:
     """The checklist rows a person confirmed (`correct` == 1): index, x0, y0 (the level-0 centre of the confirmed place), level, ds, arm; empty where the slide has
     no checklist file."""
@@ -256,11 +264,7 @@ class Stage3Homography:
             hit: pd.DataFrame = table[(table['index'] == index) & (table['retrieval_only'] == 0) & table['h00'].notna()].sort_values('rank')
             if not len(hit):
                 continue
-            r: pd.Series = hit.iloc[0]
-            h: np.ndarray = np.array([[r['h00'], r['h01'], r['h02']], [r['h10'], r['h11'], r['h12']], [r['h20'], r['h21'], r['h22']]], dtype=np.float64)
-            ds: float = float(r['ds'])
-            to_l0: np.ndarray = np.array([[ds, 0.0, float(r['crop_x0'])], [0.0, ds, float(r['crop_y0'])], [0.0, 0.0, 1.0]])
-            out.append(HCandidate(to_l0 @ h, f'stage3:{s2}', self.cfg.min_ncc))
+            out.append(HCandidate(stage3_h_l0(hit.iloc[0]), f'stage3:{s2}', self.cfg.min_ncc))
         return out
 
     def fingerprint(self, slide: str, rows: pd.DataFrame) -> str:

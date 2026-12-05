@@ -6,7 +6,7 @@ import sys
 from pathlib import PurePosixPath
 from typing import Dict, List, Set, Tuple
 
-from ExpAndVisualization.domaingap_analysis import A_phenomenon, B_intervention, C_signals, D_coae, M1_real, N_numerics, S_phasetiles
+from ExpAndVisualization.domaingap_analysis import A_phenomenon, B_intervention, C_signals, D_coae, M1_real, N_numerics, S_phasetiles, X_stain
 from ExpAndVisualization.domaingap_analysis.common.layout import FOLDERS, OUT, report_dir
 from ExpAndVisualization.tests.harness import Checks
 
@@ -14,13 +14,13 @@ from ExpAndVisualization.tests.harness import Checks
 def report_names() -> Set[str]:
     """Every name a story program writes a report folder under (the experiments of each program, and the two reports of their own: B_intervention, S_phasetiles)."""
     return ({A_phenomenon.EXPERIMENT.name, M1_real.EXPERIMENT.name, B_intervention.NAME, B_intervention.CARD.name, S_phasetiles.NAME}
-            | set(C_signals.NAMED) | set(D_coae.NAMED) | set(N_numerics.EXPERIMENTS))
+            | set(C_signals.NAMED) | set(D_coae.NAMED) | set(N_numerics.EXPERIMENTS) | set(X_stain.NAMED))
 
 
 def programs() -> Dict[str, Set[str]]:
     """Step letter -> the report names its program writes (M1Real is not a step)."""
     return {'A': {A_phenomenon.EXPERIMENT.name}, 'B': {B_intervention.NAME, B_intervention.CARD.name}, 'C': set(C_signals.NAMED),
-            'D': set(D_coae.NAMED), 'S': {S_phasetiles.NAME}, 'N': set(N_numerics.EXPERIMENTS)}
+            'D': set(D_coae.NAMED), 'S': {S_phasetiles.NAME}, 'N': set(N_numerics.EXPERIMENTS), 'X': set(X_stain.NAMED)}
 
 
 def inside(a: str, b: str) -> bool:
