@@ -1050,6 +1050,53 @@ def t_weights_id_ignores_the_wrapper():
         'a changed weight under the same wrapper kept the id'
 
 
+def t_weights_id_reads_any_dtype_by_its_bytes() -> str:
+    """The digest is over name, shape, dtype and raw bytes: pinned on a hand-written module in float32 (the ids stored before bfloat16
+    could be read) and in bfloat16 (numpy has no such dtype, so the bytes are read through a uint8 view)."""
+    m: torch.nn.Linear = torch.nn.Linear(2, 1)
+    with torch.no_grad():
+        m.weight.copy_(torch.tensor([[1.0, 2.0]]))
+        m.bias.copy_(torch.tensor([3.0]))
+    assert CI.weights_id(m) == 'cdc8a87be59ffae7', CI.weights_id(m)
+    m = m.to(torch.bfloat16)
+    assert CI.weights_id(m) == '5ed9381d6ae8d87f', CI.weights_id(m)
+    return 'float32 and bfloat16 digests as pinned'
+
+
+# ── numerics ──────────────────────────────────────────────────────────────────
+
+def t_numerics_table() -> str:
+    from locascope.core.config.Numerics import NUMERICS, numerics
+    want: Dict[str, Tuple[torch.dtype, Optional[torch.dtype], bool, torch.dtype]] = {
+        'fp16': (torch.float32, torch.float16, False, torch.float16),
+        'fp32': (torch.float32, None, False, torch.float32),
+        'bf16': (torch.bfloat16, None, True, torch.bfloat16)}
+    got: Dict[str, Tuple[torch.dtype, Optional[torch.dtype], bool, torch.dtype]] = {
+        k: (n.weights, n.autocast, n.alone, n.computes) for k, n in NUMERICS.items()}
+    assert got == want, got
+    assert all(numerics(k) is NUMERICS[k] and NUMERICS[k].name == k for k in want)
+    rejects(lambda: numerics('fp8'), "'bf16'")
+    rejects(lambda: CI.ModelConfig(dtype='fp8').torch_dtype(), 'dtype must be one of')
+    assert CI.ModelConfig(dtype='bf16').torch_dtype() is torch.bfloat16
+    x: torch.Tensor = torch.zeros(2)
+    assert NUMERICS['fp16'].inputs(x) is x and NUMERICS['fp32'].inputs(x) is x and NUMERICS['bf16'].inputs(x).dtype is torch.bfloat16
+    return 'fp16 / fp32 / bf16'
+
+
+def t_dtype_is_identity_only_when_not_default() -> str:
+    from locascope.core.backbones.TileEncoder import encoder_config
+    from locascope.core.stage2_retrieval.Retriever import trunk_id
+    base: CI.IdentifiedConfig = encoder_config('uni2')
+    fp16: CI.IdentifiedConfig = encoder_config('uni2').with_model(dtype='fp16')
+    bf16: CI.IdentifiedConfig = encoder_config('uni2').with_model(dtype='bf16')
+    assert base.identity_parts() == fp16.identity_parts()
+    assert not any('dtype' in p for p in base.identity_parts()), base.identity_parts()
+    assert bf16.identity_id() != base.identity_id()
+    assert any('dtype' in p for p in bf16.identity_parts()), bf16.identity_parts()
+    assert trunk_id(bf16) != trunk_id(base)
+    return 'fp16: the old parts; bf16: its own id and trunk'
+
+
 def t_weights_id_of_nothing():
     assert CI.weights_id(None) == '', \
         "no model means no weights to record; '' is the honest answer"
@@ -1560,6 +1607,11 @@ def main() -> int:
     check('ignores device, not dtype',        t_weights_id_ignores_device_and_layout)
     check('ignores the wrapper, not a weight', t_weights_id_ignores_the_wrapper)
     check('empty when there is no model',     t_weights_id_of_nothing)
+    check('reads any dtype by its bytes',     t_weights_id_reads_any_dtype_by_its_bytes)
+
+    print('numerics')
+    check('the table, its refusals',          t_numerics_table)
+    check('dtype is identity only off the default', t_dtype_is_identity_only_when_not_default)
 
     print('registry')
     check('name -> config -> json -> config', t_registry_round_trip)

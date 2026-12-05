@@ -394,6 +394,48 @@ def t_variant_refuses_what_rebuilds():
     rejects(lambda: a.variant(model=ModelConfig()), 'model')
 
 
+def t_variant_cannot_cross_to_other_weights() -> None:
+    """variant() shares the loaded weights: fp16 <-> fp32 hold them in float32, bf16 does not."""
+    a: FakeEncoder = enc('tokens')
+    rejects(lambda: a.variant(dtype='bf16'), 'another dtype')
+    b: FakeEncoder = a.variant(dtype='fp16')
+    assert b.variant(dtype='fp32').cfg.model.dtype == 'fp32'
+    rejects(lambda: b.variant(dtype='bf16'), 'another dtype')
+
+
+class _Weighted(torch.nn.Module):
+    """[B, 3, H, W] -> [B, D] through parameters, so there is something to cast."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear: torch.nn.Linear = torch.nn.Linear(3, DIM)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.linear(x.mean(dim=(-2, -1)))
+
+
+class _WeightedEncoder(FakeEncoder):
+    def __init__(self, cfg: FakeConfig, device: torch.device) -> None:
+        self.cfg: FakeConfig = cfg
+        self.device: torch.device = device
+        self._set_model(_Weighted())
+        self._transform = cfg.transform.build()
+        self._weights_id = None
+
+
+def t_bf16_casts_the_weights() -> str:
+    device: torch.device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    cfg: FakeConfig = FakeConfig(kind='vector', model=ModelConfig(source='local', arch='x:Y', dtype='bf16'))
+    e: _WeightedEncoder = _WeightedEncoder(cfg, device)
+    assert all(p.dtype is torch.bfloat16 for p in e.model.parameters())
+    rejects(lambda: e.variant(dtype='fp16'), 'another dtype')
+    if not torch.cuda.is_available():
+        return 'weights cast (no GPU: no forward)'
+    out: torch.Tensor = e._run(tiles(3), None)
+    assert out.dtype is torch.float32 and bool(torch.isfinite(out).all()), (out.dtype, out)
+    return 'weights cast; the forward gives finite float32'
+
+
 # ── ModelOutputSpec ──────────────────────────────────────────────────────────
 
 def t_output_spec_refuses_nonsense():
@@ -1112,6 +1154,8 @@ def main() -> int:
     check('shares the loaded model',          t_variant_shares_the_model)
     check('dtype lands on ModelConfig',       t_variant_rewrites_dtype_on_the_nested_config)
     check('refuses what would rebuild',       t_variant_refuses_what_rebuilds)
+    check('cannot cross to other weights',    t_variant_cannot_cross_to_other_weights)
+    check('bf16 casts the weights',           t_bf16_casts_the_weights)
 
     print('transform on a uint8 batch')
     check('equals PIL when nothing is resized', t_tensor_transform_equals_pil_when_no_resize)

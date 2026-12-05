@@ -19,17 +19,17 @@
 '''
 from __future__ import annotations
 
-import contextlib
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as TF
 from torch.utils.checkpoint import checkpoint
 
-from locascope.core.backbones.TileEncoder import encoder_config
+from locascope.core.backbones.TileEncoder import TileEncoder, encoder_config
+from locascope.core.config.Numerics import Numerics, numerics
 from locascope.core.networks.Heads import resolve_encoder_layers
 from locascope.core.stage2_retrieval.Retriever import EncoderPool
 from locascope.training.CoAE.CoFigure import n_channels, n_dist_channels, n_moments
@@ -115,8 +115,9 @@ class FmTokens(nn.Module):
         if cfg.lora:
             for blk in self.vit.blocks:
                 blk.attn.qkv = LoRALinear(blk.attn.qkv, cfg.lora_rank, cfg.lora_alpha)
-        if cfg.weights_dtype == 'bf16':                                                       # the experiment arms: bfloat16 weights, no autocast in forward
-            self.vit.to(torch.bfloat16)
+        self.numerics: Numerics = numerics(cfg.weights_dtype)                                 # 'bf16': bfloat16 weights, no autocast in forward; 'fp32': float32 weights under the caller's autocast
+        self.numerics.cast(self.vit)
+        self.reader: Optional[Any] = None                                                     # a shared FM encoder whose trunk this reads (`share`); None: its own forward (`_run`)
         self.depth: int = len(self.vit.blocks)
         blocks: Tuple[int, ...] = resolve_encoder_layers(cfg.layers, self.depth)          # sorted, 0-based; refuses a bool, an index outside, two entries on one block
         each: Tuple[int, ...] = tuple(resolve_encoder_layers((x,), self.depth)[0] for x in cfg.layers)
@@ -131,20 +132,51 @@ class FmTokens(nn.Module):
             raise ValueError(f'the transform\'s crop {tr.crop_size} px is not a whole number of {patch} px patches')
         self.grid: int = int(tr.crop_size // patch)                                           # the patch-token grid side on the FM's own input
 
+    def share(self, pool: EncoderPool) -> bool:
+        """Read the trunk of `pool`'s encoder of this FM (the same encoder, the same numerics) instead of running an own forward; this FM's own weights are checked
+        equal to it bit for bit and let go. False (nothing changes) when the FM is not shareable: LoRA (its FM is its own), a layer mix that stops before the last
+        block (the trunk runs them all), an encoder without a trunk stage. For a frozen FM in inference: the shared weights take no gradient.
+        Nor is a numerics that is not `alone` (fp32): only the bf16 sharing is tested."""
+        if self.reader is not None:
+            return True
+        if not self.numerics.alone or self.cfg.lora or self.last != self.depth:
+            return False
+        enc: Any = pool.get(encoder_config(self.cfg.encoder, pooling='cls').with_model(dtype=self.cfg.weights_dtype))
+        if type(enc)._trunk_forward is TileEncoder._trunk_forward:
+            return False
+        own: Dict[str, torch.Tensor] = self.vit.state_dict()
+        held: Dict[str, torch.Tensor] = enc.model.state_dict()
+        if list(own) != list(held):
+            raise ValueError(f'the FM {self.cfg.encoder} has other parameters than the pool\'s encoder: the trunk cannot be shared')
+        k: str
+        for k in own:
+            if own[k].shape != held[k].shape or own[k].dtype != held[k].dtype or not torch.equal(own[k], held[k]):
+                raise ValueError(f'the FM {self.cfg.encoder} differs from the pool\'s encoder at {k}: the trunk cannot be shared')
+        enc.trunk_memory.want(self.blocks)
+        self.vit = enc.model
+        p: nn.Parameter
+        for p in self.vit.parameters():
+            p.requires_grad_(False)
+        self.reader = enc
+        return True
+
     def forward(self, tiles: torch.Tensor) -> Tuple[List[torch.Tensor], torch.Tensor, torch.Tensor]:
         """(the patch-token grids of the `blocks`, the FM's own CLS: the last block run's class token through the final norm, and the
         mean of the final norm's patch tokens), all float32. With `cfg.weights_dtype` 'bf16' the blocks run on bfloat16 weights with the
         caller's autocast switched off; with 'fp32' on float32 weights under the caller's autocast."""
-        bf16: bool = self.cfg.weights_dtype == 'bf16'
-        with torch.autocast('cuda', enabled=False) if bf16 else contextlib.nullcontext():
+        if self.reader is not None:                                                           # a shared trunk: the same blocks, the same numerics, run once a batch for every reader
+            t: Any = self.reader.trunk(tiles)
+            return ([t.layers[b].float() for b in self.blocks], t.tokens[:, 0].float(), t.tokens[:, self.n_prefix:].mean(1).float())
+        n: Numerics = self.numerics
+        with n.context('cuda'):
             out, cls_fm, avg_fm = self._run(tiles)
-        if bf16:
+        if n.alone:
             out = [t.float() for t in out]
         return out, cls_fm.float(), avg_fm.float()
 
     def _run(self, tiles: torch.Tensor) -> Tuple[List[torch.Tensor], torch.Tensor, torch.Tensor]:
         """`forward`'s blocks, in the FM's weight dtype (the input is cast to it)."""
-        x: torch.Tensor = self.prep(tiles).to(next(self.vit.parameters()).dtype)
+        x: torch.Tensor = self.numerics.inputs(self.prep(tiles))
         v: Any = self.vit
         x = v.norm_pre(v.patch_drop(v._pos_embed(v.patch_embed(x))))
         out: List[torch.Tensor] = []

@@ -55,7 +55,8 @@ import numpy as np                                               # noqa: E402
 
 from locascope.core.config.ConfigIdentity import weights_id                            # noqa: E402
 from locascope.core.networks.Features import check_layer_tokens                          # noqa: E402
-from locascope.core.backbones.TileEncoder import (admissible_poolings, encoder_config,  # noqa: E402
+from locascope.core.backbones.TileEncoder import (TileEncoder, TileEncoderConfig,    # noqa: E402
+                             admissible_poolings, encoder_config,
                              encoder_names, pool_slots, pooling_kinds)
 
 #: The same value the block above put into HF_HOME, read back rather than
@@ -555,6 +556,98 @@ def t_conch_attn_pool_refuses_a_token_pooling(dev, dtype):
     return 'refused at config time'
 
 
+def t_bf16_is_the_coae_fm(enc, dev: torch.device) -> str:
+    """The bf16 encoder's CLS token must BE the CoAE network's FM CLS, bit for bit.
+
+    Two forwards written by different code over the same weights in the same numerics: timm's `model(batch)` through
+    `TileEncoder._run`, and `FmTokens._run`'s hand-written blocks. Sharing one trunk between them rests on this, so there is
+    no tolerance: a difference is printed and fails.
+    """
+    from locascope.training.CoAE.Config import FmConfig        # noqa: PLC0415
+    from locascope.training.CoAE.Model import FmTokens         # noqa: PLC0415
+    fm: FmTokens = FmTokens(FmConfig(encoder='uni2', layers=(1.0,), weights_dtype='bf16'), dev, False, 256)
+    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, 256, 256, 3), dtype=np.uint8))
+    tok: torch.Tensor = enc.tokens(x)
+    with torch.no_grad():
+        _, cls_fm, _ = fm(x.to(dev))
+    worst: float = float((tok[:, 0] - cls_fm).abs().max())
+    assert torch.equal(tok[:, 0], cls_fm), f'the encoder CLS and the CoAE FM CLS differ: max |d| {worst:.6e}'
+    return f'{tuple(cls_fm.shape)} equal bit for bit'
+
+
+def t_trunk_is_the_forward(enc: TileEncoder, name: str) -> str:
+    """The two stages must BE the one forward, bit for bit: `trunk` + `features_of` against `tokens` / `features`, and the memory
+    must answer a second ask for the same batch and nothing after `release_trunk`.
+
+    The block-by-block forward is written by hand beside timm's `model(batch)`; a scorer that goes through it keeps its ids, so
+    there is no tolerance. An encoder without a trunk stage must refuse.
+    """
+    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, 256, 256, 3), dtype=np.uint8))
+    xd: torch.Tensor = x.to(enc.device)
+    if type(enc)._trunk_forward is TileEncoder._trunk_forward:
+        rejects(lambda: enc.trunk(xd), f'{name} has no trunk stage')
+        return 'no trunk stage: refused'
+    tok: torch.Tensor = enc.tokens(x)
+    got: torch.Tensor = enc.trunk(xd).tokens.float()
+    assert torch.equal(got, tok), f'trunk tokens differ from tokens(): max |d| {float((got - tok).abs().max()):.6e}'
+    want: torch.Tensor = enc.features(x)
+    staged: torch.Tensor = enc.batch_features(xd)
+    assert torch.equal(staged, want), f'batch_features differs from features: max |d| {float((staged - want).abs().max()):.6e}'
+    try:
+        enc.trunk_memory.on = True
+        enc.trunk(xd)
+        hits: int = enc.trunk_memory.hits
+        enc.trunk(xd[0:8])
+        assert enc.trunk_memory.hits == hits + 1, 'the same batch was not found again'
+        enc.release_trunk()
+        enc.trunk(xd)
+        assert enc.trunk_memory.hits == hits + 1, 'a released batch was found'
+    finally:
+        enc.trunk_memory.on = False
+        enc.trunk_memory.clear()
+    return f'{tuple(tok.shape)} tokens and features equal bit for bit; memory hit once, none after release'
+
+
+def t_shared_fm_is_the_fm(dev: torch.device) -> str:
+    """A CoAE FM that reads a shared trunk must hand its network what its own forward handed it, bit for bit; the FM encoder of
+    the same pool, asked outside the network's autocast (as the whole-photo scorer asks), must find the same run.
+    """
+    from locascope.core.stage2_retrieval.Retriever import EncoderPool  # noqa: PLC0415
+    from locascope.training.CoAE.Config import FmConfig                # noqa: PLC0415
+    from locascope.training.CoAE.Model import FmTokens                 # noqa: PLC0415
+    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, 256, 256, 3), dtype=np.uint8))
+    xd: torch.Tensor = x.to(dev)
+    fm: FmTokens = FmTokens(FmConfig(encoder='uni2', weights_dtype='bf16'), dev, False, 256)
+    a_layers: list
+    a_cls: torch.Tensor
+    a_avg: torch.Tensor
+    b_layers: list
+    b_cls: torch.Tensor
+    b_avg: torch.Tensor
+    with torch.no_grad(), torch.autocast('cuda', dtype=torch.bfloat16):
+        a_layers, a_cls, a_avg = fm(xd)
+    pool: EncoderPool = EncoderPool(dev, share_trunks=True)
+    assert fm.share(pool), 'a frozen uni2 FM was not shared'
+    with torch.no_grad(), torch.autocast('cuda', dtype=torch.bfloat16):
+        b_layers, b_cls, b_avg = fm(xd)
+    assert len(a_layers) == len(b_layers) == len(fm.blocks), 'another number of layers'
+    i: int
+    for i in range(len(a_layers)):
+        assert torch.equal(a_layers[i], b_layers[i]), f'layer {fm.blocks[i]} differs: max |d| {float((a_layers[i] - b_layers[i]).abs().max()):.6e}'
+    assert torch.equal(a_cls, b_cls), f'cls_fm differs: max |d| {float((a_cls - b_cls).abs().max()):.6e}'
+    assert torch.equal(a_avg, b_avg), f'avg_fm differs: max |d| {float((a_avg - b_avg).abs().max()):.6e}'
+    cfg: TileEncoderConfig = encoder_config('uni2', pooling='cls_avg').with_model(dtype='bf16')
+    enc: TileEncoder = pool.get(cfg)
+    hits: int = enc.trunk_memory.hits
+    shared: torch.Tensor = enc.batch_features(xd)
+    assert enc.trunk_memory.hits == hits + 1, 'the encoder did not find the run the network made'
+    own: torch.Tensor = EncoderPool(dev).get(cfg).features(x)
+    assert torch.equal(shared, own), f'the shared encoder differs from a private one: max |d| {float((shared - own).abs().max()):.6e}'
+    lora: FmTokens = FmTokens(FmConfig(encoder='uni2', lora=True), dev, False, 256)
+    assert not lora.share(pool), 'a LoRA FM was shared'
+    return f'{len(a_layers)} layers, cls_fm, avg_fm equal bit for bit; the encoder reused the run; LoRA kept its own'
+
+
 def t_conch_prefixes_and_decoys():
     """The three strict=True prefixes match, and wrong ones raise.
 
@@ -632,6 +725,10 @@ def run_encoder(name, dev, dtype, dual_load: bool):
     enc = encoder_config(name, **spec['over']).with_model(dtype=dtype).build(dev)
     for label, fn in _MODEL_CHECKS:
         check(f'{name}: {label}', lambda f=fn: f(enc, name, spec))
+    check(f'{name}: trunk is the forward', lambda: t_trunk_is_the_forward(enc, name))
+    if name == 'uni2' and dtype == 'bf16':
+        check(f'{name}: bf16 is the CoAE FM', lambda: t_bf16_is_the_coae_fm(enc, dev))
+        check(f'{name}: a shared FM is the FM', lambda: t_shared_fm_is_the_fm(dev))
     _free(enc)
 
     if name == 'conch_vit':
@@ -659,7 +756,7 @@ def main():
                     help='which to check (default: all three)')
     ap.add_argument('--no-dual-load', action='store_true',
                     help='skip building each model twice to compare weights_id')
-    ap.add_argument('--dtype', choices=['fp16', 'fp32'], default=None,
+    ap.add_argument('--dtype', choices=['fp16', 'fp32', 'bf16'], default=None,
                     help='default: fp16 on a GPU, fp32 on the CPU')
     args = ap.parse_args()
 

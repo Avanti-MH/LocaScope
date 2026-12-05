@@ -82,10 +82,12 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Type
 # torch is imported where a model is BUILT, not here. Every config in the repo
 # goes through this module -- the mask recipe, the sampler's, query_sim's -- and
 # a module that only names and hashes configs has no reason to make all of them
-# unimportable without torch. weights_id needs no import: it calls methods on
-# the module it is handed.
+# unimportable without torch. weights_id imports it where it hashes: no module,
+# no torch.
 if TYPE_CHECKING:
     import torch
+
+    from locascope.core.config.Numerics import Numerics
 
 
 # ── encoding ──────────────────────────────────────────────────────────────────
@@ -420,10 +422,12 @@ def weights_id(module: Optional[torch.nn.Module]) -> str:
     (`unwrapped`): the same parameters on four cards are the same parameters.
 
     memoryview and not .tobytes(): the latter copies every tensor a second time,
-    and the largest in a foundation model is hundreds of MB.
+    and the largest in a foundation model is hundreds of MB. The bytes are read
+    through a uint8 view of the tensor, because numpy has no bfloat16.
     """
     if module is None:
         return ''
+    import torch                                                  # noqa: PLC0415
     h = hashlib.sha256()
     state = unwrapped(module).state_dict()
     for name in sorted(state):
@@ -431,7 +435,7 @@ def weights_id(module: Optional[torch.nn.Module]) -> str:
         h.update(name.encode())
         h.update(str(tuple(t.shape)).encode())
         h.update(str(t.dtype).encode())
-        h.update(memoryview(t.numpy()).cast('B'))
+        h.update(memoryview(t.reshape(-1).view(torch.uint8).numpy()).cast('B'))
     return h.hexdigest()[:ID_HEX]
 
 
@@ -576,13 +580,14 @@ class ModelConfig(IdentifiedConfig):
     BASELINE = {'source': 'timm', 'arch': '', 'dtype': 'fp16'}
     NOT_IDENTITY = ('weights',)
 
+    def numerics(self) -> 'Numerics':
+        """How the forward computes (`Numerics.NUMERICS[self.dtype]`); ValueError for a name the table does not have."""
+        from locascope.core.config.Numerics import numerics   # noqa: PLC0415
+        return numerics(self.dtype)
+
     def torch_dtype(self) -> torch.dtype:
-        import torch                                          # noqa: PLC0415
-        try:
-            return {'fp16': torch.float16, 'fp32': torch.float32}[self.dtype]
-        except KeyError:
-            raise ValueError(
-                f"dtype must be 'fp16' or 'fp32', got {self.dtype!r}") from None
+        """The dtype the forward computes in: float16, float32 or bfloat16."""
+        return self.numerics().computes
 
     def build(self, **factory_kwargs) -> torch.nn.Module:
         """Construct on the CPU. Moving to a device is the caller's, because

@@ -84,7 +84,7 @@ import torch.nn.functional as F  # noqa: E402
 
 from locascope.core.config.ConfigIdentity import ModelConfig, register  # noqa: E402
 from locascope.core.backbones.TileEncoder import (ModelOutputSpec, TileEncoder,  # noqa: E402
-                             TileEncoderConfig, TransformConfig)
+                             TileEncoderConfig, TransformConfig, TrunkOut)
 # Re-exported, not owned -- see the "Tokens and pooling" section below for why
 # they moved and why this line has to stay.
 from locascope.core.backbones.TileEncoder import (SUMMARY_SLOT, _ring_bins,  # noqa: E402,F401
@@ -186,3 +186,7 @@ class GigaPathEncoder(TileEncoder):
     def _spatial_forward(self, batch):
         """Same reason: a timm ViT answers forward_intermediates."""
         return self._vit_spatial_forward(batch)
+
+    def _trunk_forward(self, x: torch.Tensor, blocks: Tuple[int, ...]) -> TrunkOut:
+        """A plain timm ViT: the base's block-by-block forward."""
+        return self._vit_trunk(x, blocks)

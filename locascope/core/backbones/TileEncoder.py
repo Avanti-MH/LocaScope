@@ -37,11 +37,11 @@ model rather than a mistake.
 
 from __future__ import annotations
 
+import math
 import sys
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 
 import numpy as np                                          # noqa: E402
@@ -678,6 +678,63 @@ class TileEncoderConfig(IdentifiedConfig):
         return ()
 
 
+# ── the trunk stage: what one forward hands to every reader ───────────────────
+
+ViewKey = Tuple[int, Tuple[int, ...], Tuple[int, ...], torch.dtype, torch.device, int]
+
+
+def view_key(t: torch.Tensor) -> ViewKey:
+    """What memory a tensor views and in which state: where it starts, its shape and strides, its dtype and device, the version of its storage (an in-place write moves it).
+    Two tensors with one key hold the same values as long as one of them is alive (its storage cannot be given to another tensor)."""
+    return (int(t.data_ptr()), tuple(t.shape), tuple(t.stride()), t.dtype, t.device, int(t._version))
+
+
+@dataclass(frozen=True)
+class TrunkOut:
+    """One batch through a trunk, in the dtype it computes in: `layers` block index (0-based) -> that block's patch tokens as a grid [B, g, g, D], BEFORE the final norm
+    (the blocks `TrunkMemory.blocks` names); `tokens` [B, T, D] after the final norm, prefix tokens first (what the model's own forward returns)."""
+    layers: Dict[int, torch.Tensor]
+    tokens: torch.Tensor
+
+
+class TrunkMemory:
+    """What the readers of ONE loaded trunk share: the blocks they want kept (`want`) and, when `on`, the last batch's `TrunkOut`, found again by the memory the batch views
+    (`view_key`) and the reader's tag (its numerics, its transform, and the caller's autocast when the numerics lets it in: `TileEncoder.trunk`). One object per loaded
+    model (`_set_model`): every view of the encoder (`pooling_view`, `variant`) holds the same one. Off by default: a pipeline or a training run never keeps a batch."""
+
+    def __init__(self) -> None:
+        self.on: bool = False
+        self.blocks: Tuple[int, ...] = ()
+        self.key: Optional[Tuple[Any, ...]] = None
+        self.held: Optional[torch.Tensor] = None        # the batch itself: while it is held its memory cannot be reused
+        self.out: Optional[TrunkOut] = None
+        self.calls: int = 0
+        self.hits: int = 0
+
+    def want(self, blocks: Tuple[int, ...]) -> None:
+        """Keep these blocks too (the union of what every reader asked for); what is held is let go."""
+        self.blocks = tuple(sorted(set(self.blocks) | set(int(b) for b in blocks)))
+        self.clear()
+
+    @staticmethod
+    def key_of(tiles: torch.Tensor, tag: Tuple[Any, ...]) -> Tuple[Any, ...]:
+        return (view_key(tiles), tag)
+
+    def find(self, tiles: torch.Tensor, tag: Tuple[Any, ...]) -> Optional[TrunkOut]:
+        self.calls += 1
+        if self.on and self.key is not None and self.key == self.key_of(tiles, tag):
+            self.hits += 1
+            return self.out
+        return None
+
+    def keep(self, tiles: torch.Tensor, tag: Tuple[Any, ...], out: TrunkOut) -> None:
+        if self.on:
+            self.key, self.held, self.out = self.key_of(tiles, tag), tiles, out
+
+    def clear(self) -> None:
+        self.key, self.held, self.out = None, None, None
+
+
 # ── the encoder ───────────────────────────────────────────────────────────────
 
 class TileEncoder(IdentifiedBuild):
@@ -723,9 +780,14 @@ class TileEncoder(IdentifiedBuild):
         so the feature cache) the same on one card and on four.
         forward_intermediates is not forward, and DataParallel replicates only
         forward, so a ViT's spatial and layer exits run on self.model -- one
-        card -- whatever `runner` is."""
+        card -- whatever `runner` is.
+
+        The dtype the weights are held in comes from `cfg.model.numerics()`, so
+        `self.cfg` is set before this is called."""
         model = model.to(self.device).eval()
+        model = self.cfg.model.numerics().cast(model)       # bf16: the weights themselves are cast (the forward then runs with autocast off); fp16 / fp32: untouched
         self.model = model
+        self.trunk_memory: TrunkMemory = TrunkMemory()      # shared by every view of this encoder (`pooling_view` / `variant` copy the reference)
         runner = torch.compile(model, mode='reduce-overhead') if compile else model
         self._compiled: bool = bool(compile)       # CUDA graphs: `_run` feeds the runner full batches and copies its outputs out
         if multi_gpu and torch.cuda.device_count() > 1:
@@ -873,11 +935,13 @@ class TileEncoder(IdentifiedBuild):
         the device as uint8 and transformed there (`TransformConfig.
         build_tensor`), so the transform does not take the CPU the DataLoader
         workers need.
+
+        The numerics (the autocast context, the dtype the input is handed to
+        the model in) come from `cfg.model.numerics()`.
         """
         forward = forward or self.runner
-        dtype = self.cfg.model.torch_dtype()
-        ctx = (torch.autocast(device_type=self.device.type, dtype=dtype)
-               if dtype is not torch.float32 else nullcontext())
+        numerics = self.cfg.model.numerics()
+        ctx = numerics.context(self.device.type)
         prep = self._tensor_transform()
         # A compiled runner replays one CUDA graph per input shape: every batch it sees is a full one (the last is padded with copies of its
         # own last tile, the padded rows dropped after), and its outputs live in the graph's static buffers, so they are copied out before
@@ -886,7 +950,7 @@ class TileEncoder(IdentifiedBuild):
         size = self.cfg.batch_size
         out = []
         for start in range(0, len(images), size):
-            batch = prep(self._uint8_batch(images[start:start + size]))
+            batch = numerics.inputs(prep(self._uint8_batch(images[start:start + size])))
             n = len(batch)
             if graphed and n < size:
                 batch = torch.cat([batch, batch[-1:].expand(size - n, *batch.shape[1:])])
@@ -1230,12 +1294,77 @@ class TileEncoder(IdentifiedBuild):
                 f"a token sequence to one vector is differentiable arithmetic "
                 f"the caller can do itself")
 
-        dtype = self.cfg.model.torch_dtype()
-        ctx = (torch.autocast(device_type=batch.device.type, dtype=dtype)
-               if dtype is not torch.float32 else nullcontext())
-        with ctx:
-            out = forward(batch)
+        numerics = self.cfg.model.numerics()
+        with numerics.context(batch.device.type):
+            out = forward(numerics.inputs(batch))
         return out.float()
+
+    # ── the two stages: the trunk, and what is read off it ───────────────────
+
+    def _trunk_forward(self, x: torch.Tensor, blocks: Tuple[int, ...]) -> TrunkOut:
+        """One prepared batch [B, 3, S, S] through the trunk. The base cannot know how; a timm ViT returns `self._vit_trunk(x, blocks)`."""
+        raise NotImplementedError(f'{type(self).__name__} has no trunk stage')
+
+    def _vit_trunk(self, x: torch.Tensor, blocks: Tuple[int, ...]) -> TrunkOut:
+        """A timm VisionTransformer block by block: what its own forward computes (patch_embed, _pos_embed, patch_drop, norm_pre, the blocks, norm), with the patch
+        tokens of `blocks` kept on the way. The same operations in the same order as `training/CoAE/Model.FmTokens._run` (test_encoders holds the two equal bit for bit)."""
+        v: Any = self.model
+        x = v.norm_pre(v.patch_drop(v._pos_embed(v.patch_embed(x))))
+        p: int = int(v.num_prefix_tokens)
+        layers: Dict[int, torch.Tensor] = {}
+        i: int
+        blk: Any
+        for i, blk in enumerate(v.blocks):
+            x = blk(x)
+            if i in blocks:
+                q: torch.Tensor = x[:, p:]
+                g: int = int(round(math.sqrt(q.shape[1])))
+                layers[i] = q.reshape(q.shape[0], g, g, q.shape[2])
+        return TrunkOut(layers, v.norm(x))
+
+    @torch.no_grad()
+    def trunk(self, tiles: torch.Tensor) -> TrunkOut:
+        """ONE batch, uint8 [B, H, W, 3], through the trunk (no batching here: the caller hands a batch). With the memory on, the same batch (the same memory, read with
+        the same numerics and transform, under the same caller's autocast where the numerics lets it in) is run once however many readers ask. A numerics that is
+        `alone` switches the caller's autocast off, so a reader inside one and a reader outside find the same output. Runs on `self.model` (never the compiled runner)."""
+        numerics: Any = self.cfg.model.numerics()
+        memory: TrunkMemory = self.trunk_memory
+        tiles = tiles.to(self.device)
+        cast: Optional[torch.dtype] = None if numerics.alone or not torch.is_autocast_enabled() else torch.get_autocast_gpu_dtype()
+        tag: Tuple[Any, ...] = (self.cfg.model.dtype, self.cfg.transform, cast)
+        found: Optional[TrunkOut] = memory.find(tiles, tag)
+        if found is not None:
+            return found
+        with numerics.prepares(self.device.type):
+            x: torch.Tensor = numerics.inputs(self._tensor_transform()(tiles))
+        with numerics.context(self.device.type):
+            out: TrunkOut = self._trunk_forward(x, memory.blocks)
+        memory.keep(tiles, tag, out)
+        return out
+
+    def features_of(self, out: TrunkOut) -> torch.Tensor:
+        """[B, D] unit vectors read off a trunk's output: what `features` returns for that batch (`vector_from` of the tokens, float32 first as in `_run`)."""
+        return self.vector_from(out.tokens.float())
+
+    def batch_features(self, tiles: torch.Tensor) -> torch.Tensor:
+        """`features` of ONE batch already on the device, through the trunk stage when this encoder has one (so readers of one trunk share it), else `features` itself.
+        A compiled encoder keeps its runner (the eager trunk is equal to it only to float rounding)."""
+        if type(self)._trunk_forward is TileEncoder._trunk_forward or self._compiled:
+            return self.features(tiles)
+        return self.features_of(self.trunk(tiles))
+
+    def share_trunk(self, pool: Any) -> None:
+        """Called by an `EncoderPool` that shares trunks, once, when it builds this encoder: its trunk remembers the last batch."""
+        self.trunk_memory.on = True
+
+    def release_trunk(self) -> None:
+        """Let the held batch and its output go (every reader has read it)."""
+        self.trunk_memory.clear()
+
+    def trunk_line(self) -> str:
+        """How often the trunk was asked and how often the held batch answered ('' when never asked)."""
+        m: TrunkMemory = self.trunk_memory
+        return (f'trunk {self.cfg.arm_name} {self.cfg.model.dtype} (blocks kept {len(m.blocks)}): {m.calls} asked, {m.hits} reused') if m.calls else ''
 
     def _spatial_forward(self, batch: torch.Tensor) -> torch.Tensor:
         """One batch to [N, C, H, W]. The base cannot know how.
@@ -1405,6 +1534,10 @@ class TileEncoder(IdentifiedBuild):
 
         cfg = self.cfg
         if 'dtype' in over:
+            from locascope.core.config.Numerics import numerics as _numerics   # noqa: PLC0415
+            if _numerics(over['dtype']).weights is not cfg.model.numerics().weights:
+                raise ValueError(f"variant() cannot change dtype {cfg.model.dtype!r} to {over['dtype']!r}: the weights are held in another dtype. "
+                                 f'Construct a config instead (`cfg.with_model(dtype=...)`).')
             cfg = _dc.replace(cfg, model=_dc.replace(cfg.model,
                                                      dtype=over.pop('dtype')))
         cfg = _dc.replace(cfg, **over) if over else cfg

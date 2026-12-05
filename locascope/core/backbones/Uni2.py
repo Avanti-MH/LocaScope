@@ -79,6 +79,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Tuple
 
 _HERE = Path(__file__).resolve().parent
 
@@ -113,7 +114,7 @@ import torch.nn.functional as F  # noqa: E402
 from locascope.core.config.ConfigIdentity import ModelConfig, enc, register  # noqa: E402
 from locascope.core.backbones.TileEncoder import (TileEncoder,  # noqa: E402
                              TileEncoderConfig, TransformConfig,
-                             pooling_kinds)
+                             TrunkOut, pooling_kinds)
 
 
 UNI2_ARCH = 'hf-hub:MahmoodLab/UNI2-h'
@@ -367,6 +368,10 @@ class Uni2Encoder(TileEncoder):
         """Same reason. forward_intermediates drops all nine prefix tokens
         itself, which is the part a hand-rolled reshape gets wrong here."""
         return self._vit_spatial_forward(batch)
+
+    def _trunk_forward(self, x: torch.Tensor, blocks: Tuple[int, ...]) -> TrunkOut:
+        """A plain timm ViT: the base's block-by-block forward."""
+        return self._vit_trunk(x, blocks)
 
     def identity_parts(self):
         '''Config, weights, and the recipe the weights were built into.

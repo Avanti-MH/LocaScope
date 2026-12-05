@@ -8,7 +8,7 @@ a library here: the arm text is parsed by `stage2_retrieval.recipe`, the encoder
 
 `FovScorer` (`scorer.SCORERS['fov']`) writes the same leaves as the tile scorer (`core/scorecache.py`); a cell's tile features (the pool's windows' tiles, the positives'
 and the soft positives' windows' tiles) are encoded once per encoder, in memory only, and shared by every window scorer that uses that encoder. A tile that does not read gives a window
-with no score (NaN).
+with no score (NaN). Encoders that read one trunk run it once a batch (`features/trunks.shared_pool`).
 """
 from __future__ import annotations
 
@@ -35,6 +35,7 @@ from ExpAndVisualization.core.contract import ID_SOURCE, FeatureIdentity
 from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool
 from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, each_query, read_tiles
 from ExpAndVisualization.core.evalsets.queries import fov_queries
+from ExpAndVisualization.core.features.trunks import shared_pool
 from ExpAndVisualization.core.slides.reading import open_slide
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, FillOptions, Leaves, Row, Wanted
@@ -62,27 +63,34 @@ class WindowScorer(Protocol):
 WINDOW_SCORERS: Dict[str, Type[WindowScorer]] = {}       # 'winembed' | 'slidewin': the arm text of the repo's ArmSpec
 
 
-def phase_config(arm: str) -> Any:
-    """The first phase's config of the repo's arm text (`uni2:WinEmbed::cls_avg-edge1024+vit1024-RankInfoNCE+SubJitter@300`)."""
-    return stage2_retrieval.recipe('arm:' + arm)[2].phases[0]
+def phase_config(arm: str, name: str = '') -> Any:
+    """The first phase's config of the repo's arm text (`uni2:WinEmbed::cls_avg-edge1024+vit1024-RankInfoNCE+SubJitter@300`); `name`: the numerics of an FM encoder
+    ('' = the arm's own). A CoAE encoder does not read it: its FM has its own (the checkpoint's)."""
+    cfg: Any = stage2_retrieval.recipe('arm:' + arm)[2].phases[0]
+    return cfg if not name else replace(cfg, encoder=cfg.encoder.with_model(dtype=name))
 
 
-def split_spec(spec: str) -> Tuple[str, str]:
-    prefix: str
+def split_spec(spec: str) -> Tuple[str, str, str]:
+    """`(prefix, numerics, arm)` of `<prefix>[@<numerics>]:<arm>`; no `@`: '' (the arm's own encoder, as it is)."""
+    head: str
     arm: str
-    prefix, _, arm = spec.partition(':')
+    head, _, arm = spec.partition(':')
+    prefix: str
+    name: str
+    prefix, _, name = head.partition('@')
     if prefix not in WINDOW_SCORERS or not arm:
-        raise ValueError(f'window scorer {spec!r}: it is <prefix>:<arm>, prefix one of {tuple(WINDOW_SCORERS)}')
-    return prefix, arm
+        raise ValueError(f'window scorer {spec!r}: it is <prefix>[@<numerics>]:<arm>, prefix one of {tuple(WINDOW_SCORERS)}')
+    return prefix, name, arm
 
 
 def window_identity(spec: str) -> FeatureIdentity:
     """What a window scorer's scores depend on, without building it: the phase config's id with the content of its checkpoint, and the code's version. A checkpoint that is not there is an
     error: its id would be another one and every score file would read as stale."""
     prefix: str
+    name: str
     arm: str
-    prefix, arm = split_spec(spec)
-    cfg: Any = phase_config(arm)
+    prefix, name, arm = split_spec(spec)
+    cfg: Any = phase_config(arm, name)
     absent: List[str] = [key[len('weights['):-1] for key, value in weights_prints(cfg).items() if value == 'missing']
     if absent:
         raise FileNotFoundError(f'window scorer {spec!r}: missing checkpoint files: ' + ', '.join(f'{name} ({weights_path(name)})' for name in absent))
@@ -112,10 +120,10 @@ class WinEmbedScorer:
     VERSION: ClassVar[int] = 1
     SELF_SCORE: ClassVar[Optional[float]] = None
 
-    def __init__(self, arm: str, device: torch.device) -> None:
-        self.name: str = f'winembed:{arm}'
+    def __init__(self, arm: str, numerics: str, device: torch.device) -> None:
+        self.name: str = f'winembed{"@" + numerics if numerics else ""}:{arm}'
         self.measures: Tuple[str, ...] = (MEASURE,)
-        self.cfg: Any = phase_config(arm)
+        self.cfg: Any = phase_config(arm, numerics)
         self.encoder_cfg: Any = self.cfg.encoder
         self.device: torch.device = device
         self.embeddings: WindowEmbeddings = WindowEmbeddings(self.cfg.weights, self.cfg.band, self.cfg.embedder)
@@ -142,10 +150,10 @@ class SlidingWindowScorer:
     VERSION: ClassVar[int] = 1
     SELF_SCORE: ClassVar[Optional[float]] = 1.0
 
-    def __init__(self, arm: str, device: torch.device) -> None:
-        self.name: str = f'slidewin:{arm}'
+    def __init__(self, arm: str, numerics: str, device: torch.device) -> None:
+        self.name: str = f'slidewin{"@" + numerics if numerics else ""}:{arm}'
         self.measures: Tuple[str, ...] = (MEASURE,)
-        self.cfg: Any = phase_config(arm)
+        self.cfg: Any = phase_config(arm, numerics)
         self.encoder_cfg: Any = self.cfg.encoder
         self.device: torch.device = device
         self.kind: str = str(self.cfg.score)
@@ -200,6 +208,24 @@ def overlaps(box: np.ndarray, others: np.ndarray, pad: float) -> np.ndarray:
     return ((box[0] - pad < others[:, 2]) & (others[:, 0] < box[2] + pad) & (box[1] - pad < others[:, 3]) & (others[:, 1] < box[3] + pad))
 
 
+def encode_tiles(pool: EncoderPool, encoders: Dict[str, Any], rgb: np.ndarray, device: torch.device, clock: StageClock) -> Dict[str, torch.Tensor]:
+    """The features of uint8 tiles [n, T, T, 3] by every encoder: float16 [n, D] on the device, per encoder key. The tiles go to the device once and are handed to every
+    encoder ENCODE_BATCH at a time (the batch every encoder is built with: a piece is one batch of each), so the encoders of one trunk run it once a piece
+    (`TileEncoder.batch_features`); the piece's trunk output is let go before the next one."""
+    x: torch.Tensor = torch.from_numpy(rgb).to(device)
+    parts: Dict[str, List[torch.Tensor]] = {e: [] for e in encoders}
+    s: int
+    e: str
+    enc: Any
+    for s in range(0, len(x), ENCODE_BATCH):
+        piece: torch.Tensor = x[s:s + ENCODE_BATCH]
+        for e, enc in encoders.items():
+            with clock.time(STAGE_ENCODE, n=len(piece)):
+                parts[e].append(enc.batch_features(piece).half())
+        pool.release_trunks()
+    return {e: torch.cat(p) for e, p in parts.items()}
+
+
 @dataclass(frozen=True)
 class FovJob:
     """What the whole-photo scorer loads ahead of a cell: nothing. Its query photos are encoded as they are made and its candidate tiles as they are read (neither is held in
@@ -242,14 +268,15 @@ class FovScorer(CellScorer):
     def __init__(self, device: torch.device) -> None:
         self.device: torch.device = device
         self.scorers: Dict[str, WindowScorer] = {}
-        self.encoders: EncoderPool = EncoderPool(device)
+        self.encoders: EncoderPool = shared_pool(device)
 
     def scorer(self, spec: str) -> WindowScorer:
         if spec not in self.scorers:
             prefix: str
+            name: str
             arm: str
-            prefix, arm = split_spec(spec)
-            self.scorers[spec] = WINDOW_SCORERS[prefix](arm, self.device)
+            prefix, name, arm = split_spec(spec)
+            self.scorers[spec] = WINDOW_SCORERS[prefix](arm, name, self.device)
         return self.scorers[spec]
 
     def identity_of(self, feature: str) -> FeatureIdentity:
@@ -257,7 +284,7 @@ class FovScorer(CellScorer):
 
     @staticmethod
     def self_score(feature: str) -> Optional[float]:
-        return WINDOW_SCORERS[feature.partition(':')[0]].SELF_SCORE
+        return WINDOW_SCORERS[split_spec(feature)[0]].SELF_SCORE
 
     @staticmethod
     def pool_rankable(feature: str) -> bool:
@@ -333,10 +360,8 @@ class FovScorer(CellScorer):
                     clock.add(STAGE_QUERY, '', 0.0, len(tiles))
                     shape_of[(i, s, turn)] = shape
                     e: str
-                    enc: Any
-                    for e, enc in encoders.items():
-                        with clock.time(STAGE_ENCODE, n=len(tiles)):    # the query tiles encoded
-                            d: torch.Tensor = enc.features(torch.from_numpy(tiles)).half()
+                    d: torch.Tensor
+                    for e, d in encode_tiles(self.encoders, encoders, tiles, self.device, clock).items():      # the query tiles encoded
                         qgrid[e][(i, s, turn)] = d.reshape(shape[0], shape[1], -1)
         print(f'cell {cell}: {len(shape_of)} query grids of {n_q} queries x {len(sources)} sources; missing {missing}', flush=True)
         # 2. the windows: per shape, the pool's, every place's own positive (centred), every place's soft positives; the tiles they are made of
@@ -366,13 +391,14 @@ class FovScorer(CellScorer):
             start, rgb, ok = chunk
             clock.add(STAGE_READ, '', perf_counter() - t_read, len(ok))
             tile_ok[start:start + len(ok)] = ok
-            for e, enc in encoders.items():
-                with clock.time(STAGE_ENCODE, n=len(rgb)):
-                    d = enc.features(torch.from_numpy(rgb)).half()
-                    if e not in feats:
-                        feats[e] = torch.zeros(len(unique), d.shape[1], dtype=torch.float16, device=d.device)
-                    feats[e][start:start + len(d)] = d
+            for e, d in encode_tiles(self.encoders, encoders, rgb, self.device, clock).items():
+                if e not in feats:
+                    feats[e] = torch.zeros(len(unique), d.shape[1], dtype=torch.float16, device=d.device)
+                feats[e][start:start + len(d)] = d
         print(f'cell {cell}: {len(unique)} tiles read and encoded by {len(encoders)} encoders in {time.time() - t0:.0f} s', flush=True)
+        line: str
+        for line in self.encoders.trunk_lines():
+            print(f'cell {cell}: {line}', flush=True)
         return FovCell(es, cell, qs, pool, n_q, n_pool, n_r, n_d, tile, centre, raw_shape, pool_tops, enc_of, qgrid, shape_of, shapes, keys_by_shape, unique, feats, tile_ok, clock)
 
     def frame(self, ctx: FovCell) -> Dict[str, np.ndarray]:

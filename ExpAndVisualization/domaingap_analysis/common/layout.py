@@ -1,6 +1,6 @@
 """Where each report of the domain-gap analyses is written: the one table experiment name -> folder under results/domaingap_analysis/ (the story step's letter, then
 `<place in the story>_<what it shows>`; M1Real is not in the story and keeps its own top-level folder). An experiment's name starts with its folder's step and number (`C/2_tolerance/sim` -> `C2_tolerance_sim`), and it is written by the program of that step letter (A_phenomenon,
-B_intervention, C_signals, D_coae; tests/test_layout.py checks it). Every writer
+B_intervention, C_signals, D_coae, and outside the story N_numerics; tests/test_layout.py checks it). Every writer
 and every reader of a report folder asks `report_dir`; no other file names a report folder. Score files, caches and experiment names do not depend on it. Registers nothing."""
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ FOLDERS: Dict[str, str] = {
     'D2_transfer': 'D/2_transfer',
     'D3_offset': 'D/3_offset',
     'S_phasetiles': 'S/1_phasetiles_search',                    # not in the story
+    'N1_numerics_tile': 'N/1_numerics_tile',                    # not in the story, uni2 bf16 against fp16: N_numerics.py
+    'N2_numerics_fov': 'N/2_numerics_fov',
     'M1Real': 'M1Real',
 }
 

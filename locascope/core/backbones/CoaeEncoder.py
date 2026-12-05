@@ -100,6 +100,18 @@ class CoaeEncoder(TileEncoder):
         if self.tile_px != int(tile_size):
             raise ValueError(f'{self.cfg.weights} reads tiles of {self.tile_px} px and the search cuts {tile_size} px')
 
+    def share_trunk(self, pool: Any) -> None:
+        """The network's FM reads the pool's FM encoder's trunk (`FmTokens.share`): one forward a batch for every CoAE network of that FM and for the FM encoder itself.
+        A compiled network keeps its own FM (its graph was traced with it)."""
+        if not self.cfg.compile and self.net.fm.share(pool):
+            self.model = self.net.fm.vit                    # the same weights (checked equal): `weights_id` is what it was; the own copy is let go
+
+    def release_trunk(self) -> None:
+        """Nothing is held here: the trunk is the FM encoder's."""
+
+    def trunk_line(self) -> str:
+        return ''
+
     def _usage(self, op: str) -> Any:
         """The `Validate.CoaeTileEncoder` of the usage `op` (a key of `COAE_PARTS`), made on first use."""
         if op not in self._usages:

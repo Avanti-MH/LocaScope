@@ -192,11 +192,14 @@ def check_encoder(built: Any, wanted: Any) -> None:
 class EncoderPool:
     """Loaded encoders by trunk. `get(cfg)` hands back the encoder `cfg` describes, read through its pooling:
     the one already loaded when the trunk is, built once otherwise. `offer(built)` adds one built elsewhere;
-    two different loaded models under one trunk (a finetune loaded into one) are refused."""
+    two different loaded models under one trunk (a finetune loaded into one) are refused. With `share_trunks` the encoders built here also share the runs of
+    their trunks (a scorer's switch; off for the pipeline, training and the benches)."""
 
-    def __init__(self, device: Any, multi_gpu: bool = False) -> None:
+    def __init__(self, device: Any, multi_gpu: bool = False, share_trunks: bool = False) -> None:
         self.device: Any = device
         self.multi_gpu: bool = multi_gpu
+        #: the encoders built here share their trunks (`TileEncoder.share_trunk`): a batch goes through a trunk once however many readers ask. Off: every encoder runs alone
+        self.share_trunks: bool = share_trunks
         self._built: Dict[str, Any] = {}
 
     def offer(self, built: Any) -> None:
@@ -212,9 +215,21 @@ class EncoderPool:
         key: str = trunk_id(cfg)
         if key not in self._built:
             self._built[key] = cfg.build(self.device, multi_gpu=self.multi_gpu)
+            if self.share_trunks:
+                self._built[key].share_trunk(self)          # may `get` the trunk it reads (a CoAE encoder: its FM)
         built: Any = self._built[key]
         check_encoder(built, cfg)
         return pooling_view(built, cfg.pooling)
+
+    def release_trunks(self) -> None:
+        """Every encoder lets its trunk's held batch go."""
+        built: Any
+        for built in self._built.values():
+            built.release_trunk()
+
+    def trunk_lines(self) -> List[str]:
+        """A line a trunk that was asked (`TileEncoder.trunk_line`)."""
+        return [line for line in (built.trunk_line() for built in self._built.values()) if line]
 
 
 # ══════════════════════════════════════════════════════════════════════════════

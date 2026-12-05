@@ -1,6 +1,7 @@
 """The CoAE feature provider: `coae:<run directory>[@e<k>]:<usage>`, the cosine of the unit vectors of usage `usage` (`coae_usages`:
 `ArmSpec.COAE_PARTS` and the `cofig_desc`, `fm_head_cofig_desc` that live here only) of the run's last checkpoint (`CoaeConfig.last_checkpoint`), or of its
-epoch `k` (`weights/epoch<k>.pt`). The runs that read ONE FM share it (`CoaeGroup`): a batch goes through the FM once however many networks read it.
+epoch `k` (`weights/epoch<k>.pt`). The runs that read ONE FM read the shared FM encoder's trunk (`trunks.shared_pool`, `FmTokens.share`; `CoaeGroup`): a batch goes through
+the FM once however many networks read it.
 The heavy CoAE modules are imported where they are used, so that importing the features package does not load the training code."""
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from locascope.paths import RESULT_DIR
 
 from ExpAndVisualization.core.contract import FeatureIdentity, ScoreKind
 from ExpAndVisualization.core.features.registry import FEATURES, Memo
+from ExpAndVisualization.core.features.trunks import shared_pool
 from ExpAndVisualization.core.registry import register
 
 COAE_RUNS: Path = Path(RESULT_DIR) / 'CoaeTrain'                                    # <dir>/weights/<checkpoint>.pt: a CoAE run's checkpoint
@@ -31,7 +33,7 @@ class CoaeRun:
     dirname: str
     path: Path
     fingerprint: str              # `file_fingerprint(path)`: the checkpoint's content
-    net: Any                      # CoaeNet, eval; its `fm` is its group's
+    net: Any                      # CoaeNet, eval; its `fm` reads the shared FM encoder's trunk (a LoRA run's is its own)
     cfg: Any                      # CoaeConfig
     scale: Any                    # ChannelScale
 
@@ -79,17 +81,16 @@ def coae_usages() -> Dict[str, Tuple[str, ...]]:
 
 
 class CoaeGroup:
-    """The CoAE networks of this process that read ONE FM (equal FmConfig, no LoRA). They hold the same FmTokens object, whose forward is a
-    `Memo` on the batch: a batch goes through the FM once however many networks read it. `cand` / `many`: every run's parts of a
+    """The CoAE networks of this process that read ONE FM (equal FmConfig, no LoRA). Their FMs read the shared FM encoder's trunk (`trunks.shared_pool`,
+    `FmTokens.share`): a batch goes through the FM once however many networks read it. `cand` / `many`: every run's parts of a
     tile set (`coae_parts`), made once however many usages and runs ask. Only the parts a registered usage reads (`want`) are made. The
     candidates' parts are held on the CPU (they grow with the slide); the queries' (a chunk) stay on the device."""
 
     def __init__(self, device: torch.device) -> None:
         self.device: torch.device = device
         self.want: Dict[str, Tuple[str, ...]] = {}          # run key -> the parts its registered usages read
-        self.fm: Optional[Any] = None                       # the first run's FmTokens
         self.runs: Dict[str, CoaeRun] = {}
-        self.seconds: Dict[str, float] = {'fm': 0.0}        # 'fm' and a run's key -> seconds (cuda synchronised at each boundary)
+        self.seconds: Dict[str, float] = {}                 # a run's key -> seconds (cuda synchronised at each boundary)
         self.diag: List[str] = []                           # the runs that print the cofig_desc diagnostic of each candidate set
         self.cand: Memo = Memo(self._cand)
         self.many: Memo = Memo(self._query_parts)           # the parts of a chunk of queries (`score_many`): one forward however many usages ask
@@ -100,34 +101,19 @@ class CoaeGroup:
         return next(iter(self.runs))
 
     def add(self, run: CoaeRun) -> None:
-        if self.fm is None:
-            self.fm = run.net.fm
-            self.fm.forward = Memo(self.fm.forward)         # an instance attribute: Module.__call__ finds it before the class's forward
-        else:
-            side: int = int(run.cfg.cofig.tile)
-            x: torch.Tensor = torch.randint(0, 256, (8, side, side, 3), dtype=torch.uint8, generator=torch.Generator().manual_seed(0)).to(self.device)
-            with torch.no_grad(), torch.autocast('cuda', dtype=torch.bfloat16):
-                own: torch.Tensor = run.net.fm(x)[1]        # its own FM's CLS, BEFORE the swap
-                held: torch.Tensor = self.fm(x)[1]
-            if float((own - held).abs().max()) > 1e-3 * float(held.abs().max()):
-                raise ValueError(f'{run.dirname}: its FM differs from the group\'s (same FmConfig): the FM cannot be shared')
-            run.net.fm = self.fm                            # the run's own copy is freed
+        run.net.fm.share(shared_pool(self.device))          # the run's FM reads the shared FM encoder's trunk (checked equal bit for bit); a LoRA run keeps its own
         self.runs[run.dirname] = run
         self.seconds[run.dirname] = 0.0
 
     @torch.no_grad()
     def outs(self, t: torch.Tensor) -> List[Tuple[CoaeRun, Any]]:
-        """t uint8 [b, T, T, 3] on the device -> (run, its CoaeOut) for every run. The FM is called first, alone (timed); each net(t) then finds
-        the memo (the same tensor object) and runs only its own modules."""
+        """t uint8 [b, T, T, 3] on the device -> (run, its CoaeOut) for every run. Each net(t) reads the shared trunk: the first runs it, the
+        others find it (so the first run's seconds hold the FM's)."""
         out: List[Tuple[CoaeRun, Any]] = []
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            t0: float = time.time()
-            self.fm(t)
-            torch.cuda.synchronize()
-            self.seconds['fm'] += time.time() - t0
             run: CoaeRun
             for run in self.runs.values():
-                t0 = time.time()
+                t0: float = time.time()
                 o: Any = run.net(t)
                 torch.cuda.synchronize()
                 self.seconds[run.dirname] += time.time() - t0
@@ -153,6 +139,7 @@ class CoaeGroup:
             for run, o in self.outs(arr[s:s + COAE_BATCH].to(self.device)):
                 parts: Dict[str, torch.Tensor] = coae_parts(o, run, self.want[run.dirname])
                 chunks[run.dirname].append({k: v.to(held) for k, v in parts.items()})
+            shared_pool(self.device).release_trunks()
         return {d: {k: torch.cat([c[k] for c in cs]) for k in cs[0]} for d, cs in chunks.items()}
 
     def _query_parts(self, tiles: np.ndarray) -> Dict[str, Dict[str, torch.Tensor]]:
