@@ -40,8 +40,7 @@ glass loses on its own merits and the tissue mask there is an optimisation, not
 a correctness requirement. One region also buys back what the optimisation
 costs -- find_best takes a global maximum over every placement in every region,
 so a region with an order of magnitude more placements wins comparisons on
-sample count alone. Measured at about 0.016 of uniform uplift on S1137178,
-enough to displace fifteen matches SIFT had verified with 218 to 915 inliers.
+sample count alone, enough to displace matches SIFT has verified.
 With one region there is nothing to compare across.
 """
 
@@ -171,8 +170,8 @@ def tiled_apply(method: Callable[[np.ndarray], np.ndarray], H: int, W: int,
     Slicing an array already in memory is one implementation of that; reading
     the rect straight off the WSI is the other, and the second is what makes
     mask_ds=1 affordable: materialising the level whole first would scale the
-    peak with the slide (16 bytes per level-0 pixel measured, 299 GB on the
-    largest MRXS here) no matter how small the segmentation budget is.
+    peak with the slide (about 16 bytes per level-0 pixel, hundreds of GB on a
+    large MRXS) no matter how small the segmentation budget is.
 
     The grid halves the longer side until every tile fits `budget_px`. Each
     tile is read `stitch_overlap` px wider on every side and trimmed after the
@@ -184,9 +183,8 @@ def tiled_apply(method: Callable[[np.ndarray], np.ndarray], H: int, W: int,
 
       `read_workers` (int)  threads that call `get_tile` ahead of the method,
                             at most `2 * read_workers + batch` tiles in flight,
-                            so the reading hides behind the GPU (measured on
-                            S1100333 at ds 1, before: read 237 s + method 477 s
-                            one after the other). `get_tile` must then be safe
+                            so the reading hides behind the GPU instead of
+                            running before it. `get_tile` must then be safe
                             to call from several threads.
       `segment_batch` and   tiles of the SAME expanded shape go to the method
       `batch_tiles` (int)   together, up to `batch_tiles` at a time. The grid
@@ -341,8 +339,8 @@ class PlaneSegConfig(TissueSegConfig):
     tile boundaries fall and therefore what a non-per-pixel method produces at
     the seams. `read_chunk_px` bounds HOST memory (the level is never held
     whole) and `seg_chunk_px` bounds one forward pass; None switches that bound
-    off. Bounded by default: unbounded, BRACS_1844's level was 27.5 GB of RGB
-    in one array (job 349425, OOM at 400G).
+    off. Bounded by default: unbounded, a large level is tens of GB of RGB
+    in one array, past the job's host memory.
     """
     method: str = 'hsv'
     ds: float = 4.0

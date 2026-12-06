@@ -2,7 +2,7 @@
 `locascope.training.Resume`'s (the same for every trainer: the file, the architecture check, the warnings of a fine-tune, the optimiser's and the generators'
 restore); what is WinViT's is the fields it keeps (the network, the optimiser, the scheduler, the best epoch) and the file's name.
 
-    <out>/state/<data>--<encoder>--<pooling>--vit-<code>--resume.pt      (not in `weights/`: no arm reads it; not a cache)
+    <out>/state/WinViT/<data>--<encoder>--<pooling>--vit-<code>--resume.pt      (not in `weights/`: no arm reads it; not a cache)
 '''
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ from typing import Any, Dict
 
 import torch
 
+from locascope.core.weights import WINVIT
 from locascope.training import Resume as shared
-from locascope.training.Resume import IGNORED, ResumeReport, RunCore, compare_run, restore_optimizer, restore_rng, rng_state, save, state_file
+from locascope.training.Resume import IGNORED, ResumeReport, RunCore, compare_run, restore_optimizer, restore_rng, resume_or_refuse, rng_state, save, state_file
 from locascope.training.WinEmbed import train as base
 
-__all__ = ['IGNORED', 'ResumeReport', 'RunState', 'compare_run', 'load', 'restore_optimizer', 'restore_rng', 'rng_state', 'save', 'state_path']
+__all__ = ['IGNORED', 'ResumeReport', 'RunState', 'compare_run', 'load', 'restore_optimizer', 'restore_rng', 'resume_or_refuse', 'rng_state', 'save', 'state_path']
 
 
 @dataclass
@@ -31,8 +32,8 @@ class RunState(RunCore):
 
 
 def state_path(args: argparse.Namespace, encoder: str, pooling: str, code: str) -> str:
-    '''`<out>/state/<data>--<encoder>--<pooling>--vit-<code>--resume.pt`: the name of the weights file of the run (`WinEmbed.train.weights_path`), in `state/`.'''
-    return state_file(base.weights_path(args, encoder, pooling, f'vit-{code}', 'resume'))
+    '''`<out>/state/WinViT/<data>--<encoder>--<pooling>--vit-<code>--resume.pt`: the name of the weights file of the run (`WinEmbed.train.weights_path`), in `state/`.'''
+    return state_file(base.weights_path(args, WINVIT, encoder, pooling, f'vit-{code}', 'resume'))
 
 
 def run_state(**saved: Any) -> RunState:

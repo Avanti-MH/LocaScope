@@ -1,12 +1,14 @@
 '''Stage 1 (mpp estimation) by a trained `training/PrototypicalRoutingHead`
 metric-based checkpoint, in the shape `StageInterface.MppEstimator` describes.
 
-    cfg = PrototypeEstMppConfig.from_checkpoint(
-        '$LOCASCOPE_OUTPUT_ROOT/result/PrototypicalRoutingHead/weights/'
-        'pure-train_Ki67--gigapath--cls--G_identity--F_identity--set_transformer--'
-        'cosine_tau--cross_off--hold_q_k5--bal--6rung.pt')
+    cfg = PrototypeEstMppConfig.from_checkpoint(resolve_weights(
+        'Prototype/pure-train_Ki67--gigapath--cls--G_identity--F_identity--set_transformer--'
+        'cosine_tau--cross_off--hold_q_k5--bal--6rung.pt'))
     est = PrototypeEstMpp(cfg).build(wsi)
     result = est.estimate(query_img)   # query_img: RGB uint8 np.ndarray
+
+A config's `weights` is a logical name `<Family>/<file>` (or an absolute path), resolved by
+`locascope.core.weights.resolve_weights` under `model_weights/{deploy,ablation}/stage<N>/`.
 
 Loading the model (`__init__`) is cheap; binding a WSI (`build`) is the
 EXPENSIVE step here, same reason as `KnnEstMpp.build`, not `ClassifierEstMpp.
@@ -88,7 +90,7 @@ from __future__ import annotations
 import os
 import sys
 from dataclasses import dataclass, field, replace
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import openslide
@@ -105,8 +107,9 @@ from locascope.core.networks.Checkpoints import build_prototype_from_checkpoint 
 from locascope.core.networks.Features import encode_raw, trunk_raw                              # noqa: E402
 
 from locascope.core.stage1_estimation.StageInterface import (EstMppResult, reference_bank,  # noqa: E402
-                                              routed_level, weights_path)
+                                              routed_level)
 from locascope.core.stage1_estimation.FoVVote import vote as fov_vote                                     # noqa: E402
+from locascope.core.weights import resolve_weights                                            # noqa: E402
 from locascope.core.slides.ReadGeometry import ReadSpec                                        # noqa: E402
 from locascope.core.slides.SlideReader import SlideReader                                     # noqa: E402
 
@@ -170,6 +173,9 @@ class PrototypeEstMppConfig(IdentifiedConfig):
 
     `weights` is NOT_IDENTITY, same reasoning `ClassifierEstMppConfig` gives:
     `IdentifiedBuild.weights_id` hashes the loaded state dicts directly.
+
+    `encoder` is an FM name or a CoAE encoder name (`<Fm>CoAE+<arm>`, `TileEncoder.encoder_config`): a CoAE encoder is a vector model,
+    read with `cls` pooling (its cls'); its checkpoint's content is in the id through `weights_files()`.
     '''
     encoder: str
     pooling: str
@@ -214,6 +220,12 @@ class PrototypeEstMppConfig(IdentifiedConfig):
                         else _default_sampler_cfg()),
             levels=levels, vote=vote)
 
+    def weights_files(self) -> Tuple[str, ...]:
+        """The checkpoints the ENCODER reads beyond its FM (a CoAE encoder's run file, `TileEncoderConfig.checkpoints()`), so their
+        CONTENT is in the stage's id (`BenchCommon.checkpoints_of_config` reads `weights_files()`). () for an FM: an FM recipe keeps its id."""
+        from locascope.core.backbones.TileEncoder import encoder_config     # noqa: PLC0415
+        return tuple(encoder_config(self.encoder).checkpoints())
+
 
 # ── result ───────────────────────────────────────────────────────────────────
 
@@ -251,7 +263,8 @@ class PrototypeEstMpp(IdentifiedBuild):
         self.device = torch.device(device)
         (self.pooling, self.support_context, self.query_context, self.collapse,
         self.head, self.encoder, self._ckpt) = build_prototype_from_checkpoint(
-            weights_path(cfg.weights), self.device)
+            resolve_weights(cfg.weights), self.device)
+        self.encoder.check_tile(cfg.tile_size)          # a learned encoder (CoAE) reads one tile size; an FM: no-op
 
         # A config built BY HAND (not via from_checkpoint) can name an
         # architecture that disagrees with what `weights` actually holds --
@@ -461,19 +474,13 @@ class PrototypeEstMpp(IdentifiedBuild):
 #: and building refuses a field the checkpoint disagrees with
 #: (`PrototypeEstMpp.__init__`).
 PROTOTYPE_RECIPES: Dict[str, PrototypeEstMppConfig] = {
-    # The best of PrototypicalRoutingHead's combinations (job 614352): uni2, `attn` pooling, set_transformer +
-    # attn_score, trained with --cross-domain (Ki67 on one side, HE on the other), 40 epochs; test K x K 0.8916 (Ki67 0.9095,
-    # BRACS 0.8736). The same combination WITHOUT --cross-domain (`...cross_off...`, job 614553) is what to set this against,
-    # on Ki67 above all.
-    # vote: `sum_log_probability` -- picked on val for the checkpoint this recipe replaced (uni2, `cls`, cross off, 20 epochs:
-    # of the 8 rules the best mean of the two datasets' level accuracy, 0.916, and the best worse-of-two; the runners-up
-    # patch_class_median:lower 0.913 and quality_weighted:tissue 0.911 are within the CI: a tie broken on val, not a
-    # finding) and NOT picked again for this one.
+    # uni2 tokens, `attn` pooling, a set_transformer collapse and the attn_score head, trained with --cross-domain
+    # (Ki67 on one side, HE on the other); the vote rule is `sum_log_probability`.
     'uni2-attn-set-transformer-attn-score-cross-on': PrototypeEstMppConfig(
         encoder='uni2', pooling='attn', support_context='identity',
         query_context='identity', collapse='set_transformer', routing_head='attn_score',
         tile_size=256,
-        weights=('PrototypicalRoutingHead/weights/pure-train_Ki67--uni2--attn--G_identity--'
+        weights=('Prototype/pure-train_Ki67--uni2--attn--G_identity--'
                  'F_identity--set_transformer--attn_score--cross_on--none_k5--bal--6rung.pt'),
         mask_cfg=MASK_RECIPES['hest'],
         sampler_cfg=replace(SAMPLER_RECIPES['reference-bank'], n_per_rung=5),

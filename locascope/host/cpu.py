@@ -35,7 +35,7 @@ class CpuBudget:
     `share` is cpus // processes. `workers` DataLoader workers come out of it,
     and what is left -- at least one -- is the process's own torch threads. A
     worker count larger than the share is not refused: rendering workers block
-    on reads and the measured best for training is 8 workers and 1 thread on
+    on reads, and training runs best with 8 workers and 1 thread on
     8 cpus. It is reported, so a run says what it was given."""
     cpus: int
     processes: int
@@ -45,7 +45,7 @@ class CpuBudget:
     def for_job(cls, processes: int = 1, workers: Optional[int] = None,
                 cpus: Optional[int] = None) -> 'CpuBudget':
         """`workers=None` gives the share minus one thread to the workers --
-        the reader configuration measured for the window bench (2 shards on 8
+        the reader configuration of the window bench (e.g. 2 shards on 8
         cpus: 3 workers and 1 thread each)."""
         cpus = cpus or cpus_available()
         processes = max(1, int(processes))

@@ -219,12 +219,9 @@ def read_rows(paths, quiet: bool = False) -> list:
 # ══════════════════════════════════════════════════════════════════════════════
 
 #: K_FIXED and K_FRACTIONS are imported from RetrievalReport, which owns them
-#: along with every statistic computed from them. What the pools look like HERE,
-#: which is what decides whether @0.01% means anything on a given row:
-#:
-#:     L0   pool 18,296..183,833   k = 2..19    a real 0.01% criterion
-#:     L1   pool  3,432.. 10,495   k = 1..2     partly floored
-#:     L2   pool    311..    499   k = 1        truth@1, null 0.20..0.32%
+#: along with every statistic computed from them. @0.01% is a real 0.01%
+#: criterion only where the pool is at least 10,000; on a coarse level's
+#: smaller pool k floors to 1 and it reads truth@1.
 #:
 #: Read @0.01% in 單片單層 and in the L0 row of 同層跨片; in 全部 it averages a
 #: genuine 0.01% at L0 with truth@1 at L2, which is not one criterion.

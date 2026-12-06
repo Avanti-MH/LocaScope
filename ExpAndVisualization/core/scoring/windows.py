@@ -22,11 +22,10 @@ import pandas as pd
 import torch
 import torch.nn.functional as F
 
-from locascope.cli.bench.BenchCommon import stage_hexid, weights_prints
+from locascope.cli.bench.BenchCommon import stage_hexid
 from locascope.core import stage2_retrieval
 from locascope.core.config.ConfigIdentity import versions_of
 from locascope.core.slides.SlideReader import SlideReader
-from locascope.core.stage1_estimation.StageInterface import weights_path
 from locascope.core.stage2_retrieval.Retriever import EncoderPool
 from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import window_score
 from locascope.core.stage2_retrieval.RetrieverWinEmbed import WindowEmbeddings
@@ -84,16 +83,13 @@ def split_spec(spec: str) -> Tuple[str, str, str]:
 
 
 def window_identity(spec: str) -> FeatureIdentity:
-    """What a window scorer's scores depend on, without building it: the phase config's id with the content of its checkpoint, and the code's version. A checkpoint that is not there is an
-    error: its id would be another one and every score file would read as stale."""
+    """What a window scorer's scores depend on, without building it: the phase config's id with the content of its checkpoint, and the code's version. A checkpoint that is not there raises
+    MissingWeights (`stage_hexid`)."""
     prefix: str
     name: str
     arm: str
     prefix, name, arm = split_spec(spec)
     cfg: Any = phase_config(arm, name)
-    absent: List[str] = [key[len('weights['):-1] for key, value in weights_prints(cfg).items() if value == 'missing']
-    if absent:
-        raise FileNotFoundError(f'window scorer {spec!r}: missing checkpoint files: ' + ', '.join(f'{name} ({weights_path(name)})' for name in absent))
     return FeatureIdentity(stage_hexid(cfg), versions_of(WINDOW_SCORERS[prefix]))
 
 

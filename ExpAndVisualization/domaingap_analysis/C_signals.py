@@ -253,7 +253,7 @@ def signal_r100(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 # C4: where the true place and the confusers overlap per signal, and what the confusers look like (report only, from the existing score files)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-CONFUSION_ROWS: Tuple[str, ...] = tuple(row_of(f, s) for f in R100_ORDER for s in R100_SOURCES)      # C3's lines (2026-12-04: pc, bp1-8-wimg and the P group too)
+CONFUSION_ROWS: Tuple[str, ...] = tuple(row_of(f, s) for f in R100_ORDER for s in R100_SOURCES)      # C3's lines (pc, bp1-8-wimg and the P group too)
 CLAIMS['confusion'] = (
     'CONTEXT. C3 gives R@100 of each signal; this shows why: the score of the true place against the scores of everything else, per signal, aligned by H (`photo:H`, '
     '`turn-known`: a ceiling) and as the photo is (`photo:raw`, `realistic`: the conclusion). The more the two distributions overlap above the rank-100 line, the more places are '

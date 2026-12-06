@@ -3,8 +3,8 @@
 #SBATCH --partition=16gpus                # Partition: 2 nodes x 8 GPUs by default
 #SBATCH --time=48:00:00                   # partition 16gpus caps at 2 days
 #SBATCH --account=MST114560               # Account
-#SBATCH --nodes=2                         # Number of nodes: on 1 node x 8 GPUs every rank holds twice the levels; job 810920 ran
-                                          # out of host memory in the precompute (24 levels skipped, Errno 12 at the loaders' fork)
+#SBATCH --nodes=2                         # Number of nodes: on 1 node x 8 GPUs every rank holds twice the levels; the precompute
+                                          # then runs out of host memory (Errno 12 at the loaders' fork)
 #SBATCH --gpus-per-node=8                 # one process per card, training one model together; fewer: see below
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads and photo renders
 #SBATCH --mem=1600G                       # 200G per GPU, the H200 cap
@@ -37,8 +37,10 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 #    DRY_RUN=1 bash deploy/slurm/WinEmbed/WinEmbed.sh                # the plan; opens nothing
 #    SMOKE=1 sbatch deploy/slurm/WinEmbed/WinEmbed.sh                # 2 slides a dataset, 3 visits, 1 epoch
 #
-#  The weights are written to <results>/WinEmbed/weights/ and read from there by
-#  a recipe (WinEmbed/weights/<file>.pt). One checkpoint per head: `_best` (the
+#  The weights are written to <out>/weights/WinConv/ (<out> is result/<job name>/ for an Exp* or
+#  Smoke* job, result/WinEmbed/ for any other name); a run that is not resumed is refused when a file
+#  of the same name is there. A recipe reads them as WinConv/<file>.pt from
+#  model_weights/<tier>/stage2/WinConv/ (the user copies them). One checkpoint per head: `_best` (the
 #  epoch best at SELECT_K on the held-out FoVs) and `_last`.
 #
 #  Every flag of cli/train.py can be given in EXTRA, e.g.
@@ -47,18 +49,17 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 HEADS="${HEADS:-winembed}"
 ENCODER="${ENCODER:-uni2}"              # the sliding window's encoder: uni2 | gigapath | GigaCoAE+<arm> (POOLING a usage; winembed only)
 POOLING="${POOLING:-cls_avg}"
-EPOCHS="${EPOCHS:-5}"                   # defaults = the Uni2CoAE+RN3 latent winembed (job 812791, its checkpoint's saved args)
+EPOCHS="${EPOCHS:-5}"                   # defaults = the saved args of the Uni2CoAE+RN3 latent winembed checkpoint
 TAG="${TAG:-}"
 SELECT_K="${SELECT_K:-30}"
 N_TRAIN_WSI="${N_TRAIN_WSI:-50}"         # slides per training dataset (@pure-train: 2 datasets -> 100 slides); 0 = all
 N_VAL_WSI="${N_VAL_WSI:-10}"            # slides of each dataset @pure-half-val draws from
-READ_WORKERS="${READ_WORKERS:-5}"        # slide-read workers a process; 0 = all its CPUs. Job 605745 (4 nodes x 4 GPUs x 11 workers): CPUs
-                                         # peaked at 26-51% of 48, and /dev/shm (the blocks the workers hand over) ran out on a node
+READ_WORKERS="${READ_WORKERS:-5}"        # slide-read workers a process; 0 = all its CPUs. More workers do not raise the CPU use and fill /dev/shm (the blocks the workers hand over)
 REAL_VAL="${REAL_VAL-auto}"   # a list of real photos (result/WinEmbed/real_val/<name>.tsv) scored every epoch beside the validation; observed only, auto = the list of the encoder's FM (uni2, Uni2CoAE+<arm> -> uni2-slidewin-inregion_found50_missed50; gigapath, GigaCoAE+<arm> -> gigapath-winembed-inregion_found50_missed50), '' = off; not there yet: made first (once) by train.py
 REAL_VAL_BUILD_ONLY="${REAL_VAL_BUILD_ONLY:-0}"   # 1 = only make the list of REAL_VAL (when it is not there) and stop: no training (train.py --real-val-build-only)
 FOV_PER_VISIT="${FOV_PER_VISIT:-19}"     # synthetic FoVs a slide visit (train.py --fov-per-visit; ~60 a slide an epoch)
-FOVS_PER_STEP="${FOVS_PER_STEP:-16}"     # FoVs a process takes a step on (train.py --fovs-per-step); the learning rate follows sqrt(processes x this / 8). Runs compared with the earlier ones: 8
-STEPS_PER_VISIT="${STEPS_PER_VISIT:-8}"  # steps on one visit's FoVs (train.py --steps-per-visit); earlier runs: 16
+FOVS_PER_STEP="${FOVS_PER_STEP:-16}"     # FoVs a process takes a step on (train.py --fovs-per-step); the learning rate follows sqrt(processes x this / 8)
+STEPS_PER_VISIT="${STEPS_PER_VISIT:-8}"  # steps on one visit's FoVs (train.py --steps-per-visit)
 RESUME="${RESUME:-auto}"                 # auto: continue from the state the last finished epoch of this job's output folder left (a fine-tune when settings differ, with warnings); off: start from nothing
 EXTRA="${EXTRA:-}"
 SMOKE="${SMOKE:-0}"
@@ -67,20 +68,24 @@ DRY_RUN="${DRY_RUN:-0}"
 if [ "$SMOKE" = "1" ]; then
   EPOCHS=1; N_TRAIN_WSI=2; N_VAL_WSI=2; RESUME=off
   # A smoke run's weights go under result/<job name>/ with the log (log/<job name>) and the caches, so that every trace
-  # of it starts with `Smoke` and `make clean-smoke` takes it away. They used to go to result/WinEmbed/weights/ under
-  # the very names of a real run's (no tag): a smoke run would have written over them.
+  # of it starts with `Smoke` and `make clean-smoke` takes it away; its own weights/ and state/ are cleared first, or
+  # it would be refused as taken.
   if [ "$DRY_RUN" != "1" ]; then
     case "${SLURM_JOB_NAME:-}" in
       Smoke*) ;;
       *) echo "SMOKE=1 needs a job name that starts with Smoke: sbatch -J SmokeWinEmbed ..."; exit 2 ;;
+    esac
+    case "$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME" in
+      */result/Smoke*) rm -rf "$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME/weights" "$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME/state" ;;
+      *) echo "smoke clear: not a Smoke folder"; exit 2 ;;
     esac
     EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME $EXTRA"
   fi
   EXTRA="--max-visits 3 --fov-per-visit 8 --val-fov-per-visit 4 --steps-per-visit 4 $EXTRA"
 fi
 
-# An experiment (job name Exp*) keeps its weights with its log, under result/<job name>/, as a smoke run does: they never
-# sit in result/WinEmbed/weights/, where an arm reads the real ones. There is no `make clean-exp`: rm -rf the directory.
+# An experiment (job name Exp*) keeps its weights with its log, under result/<job name>/weights/WinConv/, as a smoke run does:
+# they never sit in result/WinEmbed/weights/WinConv/, where the other job names write. There is no `make clean-exp`: rm -rf the directory.
 case "${SLURM_JOB_NAME:-}" in
   Exp*) [ "$DRY_RUN" != "1" ] && EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME $EXTRA" ;;
 esac
@@ -101,9 +106,6 @@ NODES="${SLURM_NNODES:-1}"
 LAUNCH="python -u"
 if [ "$NODES" -gt 1 ]; then
   HEAD_NODE=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
-  # NOT ACTIVE, candidates for job 592907's death (see the comment block above `split_output` in cli/train.py):
-  #   (2) the step gets less memory than the job:   srun --mem=0 --ntasks=$NODES ...
-  #   (3) too many memory maps per process:         export MALLOC_ARENA_MAX=2
   # --kill-on-bad-exit=1: a node's torchrun that ends non-zero (one of its processes failed: training/Ranks.run_ranked) ends the other nodes' at once
   LAUNCH="srun --kill-on-bad-exit=1 --ntasks=$NODES --ntasks-per-node=1 torchrun --nnodes=$NODES --nproc_per_node=$GPUS --rdzv_backend=c10d --rdzv_endpoint=$HEAD_NODE:29500 --rdzv_id=$SLURM_JOB_ID"
 elif [ "$GPUS" -gt 1 ]; then

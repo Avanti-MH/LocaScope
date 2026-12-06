@@ -38,11 +38,11 @@ Z_LINTHRESH: float = 3.0                # the z axis is linear within +-this, lo
 BAND_ALPHA: float = 0.12
 SPAN_ALPHA: float = 0.6                  # the searched span's shade (GRID colour)
 BAR_ALPHA: float = 0.45                  # a lattice-weight bar
-BAR_COLOUR: str = '#9e9ac8'              # the lattice-weight bars: a light violet, apart from the grey of the negatives' band (user 2026-12-04: the two greys were confused)
+BAR_COLOUR: str = '#9e9ac8'              # the lattice-weight bars: a light violet, apart from the grey of the negatives' band so the two do not read as one
 P_BAR_PX: float = 5.0                    # width of a lattice-weight bar, level px
 P_BAR_ROOM: float = 4.0                  # the bars' axis runs to this x the largest p (bars stay in the lower quarter)
-PANEL_IN: Tuple[float, float, float] = (3.4, 3.4, 2.8)      # width, height of the z row, height of the share row (inches; 2026-12-04: larger, user)
-OFFSET_DPI: int = 220                    # this figure's resolution (2026-12-04: higher than core.figures.DPI, user)
+PANEL_IN: Tuple[float, float, float] = (3.4, 3.4, 2.8)      # width, height of the z row, height of the share row (inches)
+OFFSET_DPI: int = 220                    # this figure's resolution (higher than core.figures.DPI)
 X_TICKS: Tuple[int, ...] = (0, 16, 32, 48, 64, 80, 96)
 RANDOM_PX: float = 1.5                   # width of the z = 0 line (output px)
 RANDOM_LABEL: str = 'random place'       # written on the z = 0 line of every z panel
@@ -157,7 +157,7 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 top.axhline(float(g['t'].iloc[0]), color=colour, ls='--', lw=1.0, zorder=1)
                 curve(top, x, g, 'z', colour, marker, filled)
                 curve(bot, x, g, 'share', colour, marker, filled)
-                # below the panel, under the x label: inside it the numbers lay over the curves (2026-12-04)
+                # below the panel, under the x label: inside it the numbers lay over the curves
                 bot.text(0.0, SUM_TEXT_Y - SUM_TEXT_STEP * li, f'Σp·R@{OFFSET_K} = {float(g["lattice_sum"].iloc[0]):.3f}  n = {int(g["n_queries"].iloc[0])}',
                          transform=bot.transAxes, ha='left', va='top', fontsize=7, color=colour)
                 if not p_drawn:                    # the lattice weights of the feature (one set: lattice_by_feature checked they agree)
@@ -183,7 +183,7 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             bot.set_xlabel('centre offset (level px)', fontsize=7)
             style_axes(top)
             style_axes(bot)
-            for ax in (top, bot):            # every panel its own x and y tick labels (shared axes hide the inner ones; user 2026-12-04)
+            for ax in (top, bot):            # every panel its own x and y tick labels (shared axes hide the inner ones)
                 ax.tick_params(labelleft=True, labelbottom=True, labelsize=7)
         top_ax: plt.Axes
         for top_ax in axes[0]:              # labelled z ticks within the drawn range (symlog's own leave the upper decade unlabelled when it is short)

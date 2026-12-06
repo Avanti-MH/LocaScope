@@ -77,12 +77,12 @@ _INTEGRAL_DECIMATE_ABOVE_PX = 1 << 28
 
 # ── how the raster is stored ──────────────────────────────────────────────────
 #
-# A tissue mask is large flat areas: one byte per mask pixel was 400 MB for a
-# 12376 x 32370 mask and 195 GB for the 273 masks of the cache. The raster is
+# A tissue mask is large flat areas: one byte per mask pixel is hundreds of MB
+# for a large mask. The raster is
 # stored as its bits, deflated, and the file says so in its metadata. The array
 # that comes back is the same array either way (uint8, 0 or 1), so nothing keyed
-# on the mask -- ids, records, regions -- moves, and a file written the old way
-# (no `mask_encoding`) still loads.
+# on the mask -- ids, records, regions -- moves, and a file without
+# `mask_encoding` (one byte a pixel) still loads.
 
 #: `mask_encoding` of a file whose `mask` tensor is the raster itself, uint8.
 MASK_RAW: str = 'raw'
@@ -645,17 +645,16 @@ class TissueMask:
 
         Decimated first when the mask is too large for cv2 to index (see
         _CC_DECIMATE_ABOVE_PX). The stride is derived, not fixed: a mask_ds=32 mask is
-        a few megapixels and gets stride 1, which is every caller that existed
-        before mask_ds=1, so their results do not move at all. At mask_ds=1 the
+        a few megapixels and gets stride 1. At mask_ds=1 the
         stride lands on 2 or 4, and a box then quantises to that many level-0
         pixels -- against a required_region_side_l0 of 1602 to 51320 that is
         four orders of magnitude below anything that reads these boxes.
 
         Nothing is lost by it. The decomposition at mask_ds=1 is already far
-        finer than it is used at: HEST found 18035 raw blobs on BRACS_1228 and
-        `filtered` kept 15. Decimating also drops the int32 label plane
-        cv2 allocates from 4 bytes per pixel to 4/stride**2, which was the last
-        thing in mask building still scaling with the slide.
+        finer than it is used at: HEST finds thousands of raw blobs on a slide
+        and `filtered` keeps a handful. Decimating also drops the int32 label
+        plane cv2 allocates from 4 bytes per pixel to 4/stride**2, the last
+        thing in mask building that scales with the slide.
         """
         step = 1
         while (mask.shape[0] // step) * (mask.shape[1] // step) > _CC_DECIMATE_ABOVE_PX:

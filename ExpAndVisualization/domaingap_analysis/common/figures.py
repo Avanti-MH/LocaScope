@@ -251,7 +251,7 @@ GAIN_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ('unseen simulations', ('sim-ad-chroma4:raw', 'sim-ad-chroma4:invH', 'sim-ood-soft:raw', 'sim-ood-soft:invH', 'sim-ood-heavy:raw', 'sim-ood-heavy:invH')),
     ('real photo', ('photo:raw',)))
 GAIN_SOURCES: Tuple[str, ...] = tuple(s for _, group in GAIN_GROUPS for s in group)
-GAIN_YLIM: Tuple[float, float] = (-0.6, 0.6)        # the y range of gain_by_domain that A, B and D share, so their panels compare (widened 2026-12-03: B's data reach 0.516)
+GAIN_YLIM: Tuple[float, float] = (-0.6, 0.6)        # the y range of gain_by_domain that A, B and D share, so their panels compare (wide enough for B's gains)
 GAIN_MEASURE: str = 'window score'
 GAIN_K: int = 100
 

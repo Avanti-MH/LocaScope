@@ -328,7 +328,7 @@ class PointLocalizerConfig(IdentifiedConfig):
     topk:      int = 100
     coarsen:   int = 1
     workers:   int = 12
-    schedule:  str = 'flat'    # flat beat ramp on found and on unfound photos (848901: 2.44 vs 2.57 s, 10.84 vs 12.85 s)
+    schedule:  str = 'flat'    # a key of SCHEDULES: 'flat' runs every rank in one wave of `workers` threads
 
     BASELINE = {'finder': 'ExtractMatchConfig', 'fitter': 'FitterConfig', 'confirmer': 'ConfirmerConfig', 'ops': (),
                 'padding': 2, 'topk': 100, 'coarsen': 1}
@@ -375,9 +375,8 @@ class PointLocalizationResult(LocalizationResult):
 
     `confidence` is reported as the config's `confirmer.kind` says, of an
     accepted fit. 'ratio': `inlier_count / match_count`, the share of the
-    matches the fit explains, which log/TODO.log (2026-08-08) measured to
-    separate right from wrong where the absolute inlier count does not (that
-    measurement is of 'ratio' only). 'ncc': the grey correlation of the fit on
+    matches the fit explains, which separates right from wrong where the
+    absolute inlier count does not. 'ncc': the grey correlation of the fit on
     the slide, negative or nan where it is. `success` is not changed by the
     confidence; `localized` is `success`.
 
@@ -473,9 +472,8 @@ class PointLocalizer:
     1 (`cv2.setNumThreads`, process-wide): the candidates already run
     `workers` at a time and OpenCV's inner threads on top only fight them. This
     is a deliberate exception to host/cpu.py's "a library does not set the
-    thread count" (the user agreed): job 793019 measured 12 workers with 1
-    OpenCV thread at 9.87 s a photo against 12.34 s for 8 workers with the
-    default, with the same candidate results.
+    thread count": 12 workers with 1 OpenCV thread are faster than 8 workers
+    with OpenCV's default, with the same candidate results.
     '''
 
     CONFIG: ClassVar[type] = PointLocalizerConfig

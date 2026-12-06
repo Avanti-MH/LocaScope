@@ -343,7 +343,7 @@ def t_a_call_for_more_tiles_than_the_cache_holds_still_gets_them_all() -> str:
     reader, enc = _Reader(), _Encoder()
     tiles: OnDemandTiles = OnDemandTiles(reader, enc, level=0, ds=1.0, tile_size=TILE, capacity=3)
     origins: List[Tuple[int, int]] = [(100 * i, 0) for i in range(10)]
-    got: torch.Tensor = tiles.vectors(origins, 'cls')                       # used to raise KeyError
+    got: torch.Tensor = tiles.vectors(origins, 'cls')                       # 10 origins through a cache of 3: no KeyError
     assert got.shape == (10, 3) and tiles.encoded == 10
     again: torch.Tensor = tiles.vectors(origins[-2:] + origins[:1], 'cls')  # the last two are kept, the first is not
     assert torch.equal(again[0], got[8]) and torch.equal(again[1], got[9]) and torch.equal(again[2], got[0])

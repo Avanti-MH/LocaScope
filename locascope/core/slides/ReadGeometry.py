@@ -92,10 +92,9 @@ def nearest_level(level_downsamples: Sequence[float], ds: float) -> int:
 
 def coarser_level(level_downsamples: Sequence[float], ds: float) -> int:
     """The finest level at least as coarse as `ds` (within `LEVEL_REL_TOL`):
-    where a query is routed. The two directions are not symmetric -- one level
-    COARSE, the window covers more than the FoV and stage 3 still recovers
-    91.1%; one level FINE, retrieval cannot frame it, 15.7% (1398 shots) --
-    so it rounds up. The coarsest level when `ds` is coarser than the pyramid."""
+    where a query is routed. The two directions are not symmetric: one level
+    too coarse, the window covers more than the FoV and stage 3 still finds
+    it; one level too fine, the window cannot hold the FoV. So it rounds up. The coarsest level when `ds` is coarser than the pyramid."""
     ds = _positive(ds)
     downsamples = [float(d) for d in level_downsamples]
     threshold = ds * (1.0 - LEVEL_REL_TOL)

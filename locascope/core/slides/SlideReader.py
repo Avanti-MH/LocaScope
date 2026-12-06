@@ -31,11 +31,10 @@ pyramid's levels) a block is `block_rows` main rows of one region read in ONE
 call, with the offset rows inside it cut from the same pixels. At any other
 (BRACS's 4.00014, 16.001) each region is read once and cut into the same
 blocks: a read's level origin is `origin / ds`, and reads with their own
-origins would each sit at their own sub-pixel phase -- features up to 0.079
-apart at BRACS level 1. Regions are the unit of work there, so different
+origins would each sit at their own sub-pixel phase and their features
+would differ. Regions are the unit of work there, so different
 regions of one level are read by different workers in parallel; one region
-is one call, which is what bounds a level made of a few large regions
-(BRACS_1228 level 1: 313 tiles/s against 3,780 at level 0).
+is one call, which is what bounds a level made of a few large regions.
 
 A grid read is NOT `read` in a loop, for both reasons above: speed (one call
 per tile was ~270 tiles/s, blocks over 7 workers ~1,060) and phase.
@@ -257,7 +256,7 @@ def _identity(item):
 
 # Seconds a DataLoader waits for its next block before it raises. A block is a few seconds' read; one a worker lost (its
 # feeder thread failed writing to /dev/shm: "No space left on device") never comes, and without a limit the process
-# waits for it for ever while the others wait in a collective (job 605745: 3 hours, until NCCL's timeout).
+# waits for it for ever while the others wait in a collective (until NCCL's timeout).
 READ_TIMEOUT_S = 600
 
 

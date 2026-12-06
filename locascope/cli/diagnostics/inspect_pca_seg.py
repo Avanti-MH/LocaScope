@@ -11,10 +11,9 @@ Outputs (in result/<SLURM_JOB_NAME or InspectPcaSeg>/):
 WHAT THIS DECIDES
 -----------------
 `Uni2PcaSegConfig.larger_pca_as_fg`. The sign of a principal component is
-arbitrary, so the flag exists and nothing in the fit chooses it. On BRACS_1228
-the fit reported a foreground fraction of 68.0 percent where the slide's
-measured tissue is 20.8 -- and 100 - 68 = 32, which lands inside the 23-38
-percent range the three BRACS slides cover. That arithmetic is a hypothesis,
+arbitrary, so the flag exists and nothing in the fit chooses it. A foreground
+fraction near 100 minus the slide's tissue fraction suggests the flag is
+backwards. That arithmetic is a hypothesis,
 not a finding: the mechanism it assumes is "PC1 separates tissue from glass with
 an arbitrary sign", and the thing that decides it is the mask, which is what
 this draws.

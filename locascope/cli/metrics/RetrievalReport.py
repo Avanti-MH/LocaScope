@@ -84,7 +84,7 @@ K_FIXED = (1, 5, 10, 20, 30, 50, 100)
 #: max(1, ceil(f * pool)), so the floor of 1 bites as soon as the pool is under
 #: 10,000 and the column stops meaning what its name says. It is here because
 #: the largest level is where the pool is big enough for the other three to
-#: saturate -- @0.1% already sits near 78% there, so it separates nothing.
+#: saturate -- @0.1% already saturates there, so it separates nothing.
 #: Read it per (slide, level); aggregated over levels it averages a genuine
 #: 0.01% criterion with truth@1, which is not one criterion.
 K_FRACTIONS = (0.0001, 0.001, 0.01, 0.10)

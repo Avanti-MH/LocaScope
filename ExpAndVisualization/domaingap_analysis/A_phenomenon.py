@@ -8,7 +8,7 @@ does not show the gap. B asks for the cause. Its result (even simulators that ma
 2. THE TEST THAT CAN FAIL (the three rules below, fixed before any number; the measures are R@30_lattice, R@100_lattice and -log10 rank, `realistic`). d(source) = y(WinViT) -
    y(slidewin) per query. Holds = on each of the three unseen simulators the lower end of the 95 % interval over slides of d is >= 0 and on `photo:raw` the upper end is < 0 (a crossing).
    Does not hold = the interval of d on `photo:raw` reaches 0, or d is below 0 on the unseen simulators (then it is "not seen", not something of the real photo).
-   THE VERDICT LINE (2026-12-02; replaces the one above: per measure and unseen simulators only; the numbers of the `gain_by_domain` figure were seen before this rule was written). Per
+   THE VERDICT LINE (it decides over the one above: per measure and unseen simulators only; the numbers of the `gain_by_domain` figure were seen before this rule was written). Per
    stratum (hard, easy), on d = R@100_lattice(WinViT) - R@100_lattice(slidewin), paired per query (the `paired` tables, the numbers of `gain_by_domain`): condition 1 `gain on simulations`:
    every simulated source of the figure (`sim-*:invH`, and `sim-*:raw` once scored; a missing row is not read and is named) has the lower end of its interval > 0; condition 2 `gain gone on
    the real photo`: `photo:raw` has the upper end of its interval <= 0. Both in both strata: `holds`; both in one stratum: `holds on <stratum> only`; else `does not hold`, with the
@@ -30,7 +30,7 @@ alone), `photo`; `wsi:raw` (the scan window itself) is the baseline of the self 
 bench-real / ad-chroma4.
 `<sim>:raw` (RAW_SIMS) is the simulator's OWN FoV (rotation, scale, stage shift and lens drawn as WinViT's training FoVs are drawn, one draw a query): it is scored beside each simulator's
 `invH` (scorer difference and the `gain_by_domain` figure) and is not pixel-paired with `photo:raw`, so it enters no photo-against-simulation pairing and no verdict.
-EXAMPLES (2026-12-04, the rule written before the places it picks were seen): the example images of `gain_examples` (per stratum, hard and easy, two places: one where WinViT finds the place within rank 100 on `photo:raw` and slidewin does not, one the other way; the images of every source of `gain_by_domain` at that place) are descriptive: each is a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses that qualify, no verdict reads them.
+EXAMPLES (the rule written before the places it picks were seen): the example images of `gain_examples` (per stratum, hard and easy, two places: one where WinViT finds the place within rank 100 on `photo:raw` and slidewin does not, one the other way; the images of every source of `gain_by_domain` at that place) are descriptive: each is a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses that qualify, no verdict reads them.
 
 THE READING RULES, fixed before any number is seen (the report starts with them and does not change them):
   1. crossing: d = y(WinViT) - y(slidewin) per query, per domain (see 2 above). z is secondary: the two scorers' z have other units.

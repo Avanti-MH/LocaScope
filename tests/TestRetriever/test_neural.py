@@ -140,7 +140,7 @@ def t_pair_features() -> str:
 # ── the network ──────────────────────────────────────────────────────────────
 
 def t_a_model_in_training_passes_the_checks_a_saved_file_passes() -> str:
-    # 848935: the faked checkpoint of the training's validation lacked `extra`, which WindowEmbeddings.loaded reads
+    # the faked checkpoint of the training's validation must carry `extra`, which WindowEmbeddings.loaded reads
     from locascope.training.WinEmbed.Embed import seeded_state                       # noqa: PLC0415
     emb = build_rerank('winembed', dict(in_dim=DIM, dim=24, shapes=((4, 5), (5, 4))))
     with tempfile.TemporaryDirectory() as d:
@@ -820,7 +820,7 @@ def t_a_saved_state_restores_the_heads_and_a_changed_setting_is_a_fine_tune() ->
                                                              scheduler=run.sched.state_dict(), best=0.3, best_epoch=1)}))
         assert not os.path.exists(path + '.tmp')
         state: HeadsState = Resume.load(path, HeadsState)
-    assert Resume.state_file('/o/weights/n.pt') == '/o/state/n.pt'
+    assert Resume.state_file('/o/weights/WinConv/n.pt') == '/o/state/WinConv/n.pt'
     # the same run: a pure resume, everything back
     again: HeadRun = build(16)
     assert again.model is not None and again.opt is not None and again.sched is not None

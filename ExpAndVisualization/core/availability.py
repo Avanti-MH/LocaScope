@@ -9,7 +9,7 @@ from ExpAndVisualization.core.card.cells import row_feature
 from ExpAndVisualization.core.card.tables import TABLE_WHOLE, TableSpec
 from ExpAndVisualization.core.figures import FigureSpec
 
-MIN_GROUPS: int = 3       # a report with a group missing is written only when at least this many groups are left (user, 2026-12-03)
+MIN_GROUPS: int = 3       # a report with a group missing is written only when at least this many groups are left
 PARTIAL_RC: int = 3       # the exit code of a report written from partial data (0 = complete, 1 = failed, 2 = usage)
 #: the `Lack.short` texts that are counted (one a file); every other short text is listed once
 COUNTED: Tuple[str, ...] = ('score file', 'twin score file')

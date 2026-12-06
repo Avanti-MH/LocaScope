@@ -28,7 +28,7 @@ from ExpAndVisualization.core.slides.homographies import confirmed_rows, stage3_
 
 CACHE_JOB: str = 'RealTest'
 STAGE1_GLOB: str = 'prototype-uni2-attn-set-transformer-attn-score-cross-on-*'
-STAGE2_GLOB: str = 'phasetiles-raw-localphase-cf65f987a76f50ec'           # the entry of LocalizationReport's phasetiles row (1805 found)
+STAGE2_GLOB: str = 'phasetiles-raw-localphase-cf65f987a76f50ec'           # the entry of LocalizationReport's phasetiles row
 STAGE3_ID: str = 'sift-nn-ratio-magsac-ncc-stop-b98e8f7c9605ab00'         # its stage 3 (sift ncc-stop)
 CK_DIR: str = str(CHECKLISTS)
 TOL_PX: float = 24.0                                                      # found = the answer within 24 level-0 px of the checklist's place

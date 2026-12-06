@@ -3,8 +3,8 @@
 two ways, into two pairs of CSVs:
 
     original   test_scores_per_combo.csv / _per_rung.csv -- random full 6-way
-               episodes, accuracy pooled over their query tiles. Unchanged, so
-               its numbers stay comparable with every earlier run and, tile by
+               episodes, accuracy pooled over their query tiles, so
+               its numbers stay comparable across runs and, tile by
                tile, with ClassifyingRoutingHead's.
     K x K      test_scores_kxk_per_combo.csv / _per_rung.csv -- the same
                definition training's val uses (`train.kxk_report`): every

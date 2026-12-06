@@ -15,7 +15,7 @@ WinViT does it) is explained by D2.
 4. NOT SHOWN. This cell was chosen after the real results were seen and the hard photos have no held-out part (all 531 are on the screening list); the order quality differs (R@1 86 against
    97); photos outside the region; the level comes from stage 1; one training seed.
 5. IF IT DOES NOT HOLD. Both "only" counts large: "equally many are found but not the same ones: the two are complementary", and the main line is rewritten to combine them. Not fast
-   enough: "the found rate is the same and the time a photo lies between the two". The chain: D2 is not affected. Replaced now: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
+   enough: "the found rate is the same and the time a photo lies between the two". The chain: D2 is not affected. Not claimed: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
    photo, below FullScan: it is the benchmark for accuracy, not an infeasible method).
 
 Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (not changed) reads them. This file is the table file
@@ -51,7 +51,7 @@ RowKey = Tuple[str, str]                                           # (row, col) 
 PHASE: RowKey = ('phasetiles localphase (8, 24)', 'screening list')
 SLIDEWIN: RowKey = ('uni2 cls_avg (FM)', 'slidewin')
 CANDIDATE: RowKey = ('CoAE xP2 cls', 'WinViT vit1024')
-GREY: RowKey = ('phasetiles grey (control)', 'screening list')      # phasetiles:grey (2026-12-04): the grey image pooled on cells, the control of the local phase map
+GREY: RowKey = ('phasetiles grey (control)', 'screening list')      # phasetiles:grey: the grey image pooled on cells, the control of the local phase map
 #: the pairs whose found photos are counted (a, b): the same photos or complementary ones
 PAIRS: Tuple[Tuple[RowKey, RowKey], ...] = ((PHASE, CANDIDATE), (SLIDEWIN, CANDIDATE), (PHASE, SLIDEWIN), (PHASE, GREY))
 HARD_BAND: int = 10                       # photos: the allowed |only phasetiles - only candidate|, and the least gain over slidewin

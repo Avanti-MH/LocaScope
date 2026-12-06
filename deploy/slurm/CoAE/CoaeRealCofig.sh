@@ -23,7 +23,7 @@ ml load cuda/12.6
 conda activate locascope
 cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
-CKPT=$LOCASCOPE_OUTPUT_ROOT/result/CoaeTrain/large-mix-vref/weights/epoch2.pt
+CKPT=$(python -m locascope.core.weights where CoAE/large-mix-vref/epoch2.pt) || exit 2
 FOVS=$LOCASCOPE_OUTPUT_ROOT/result/CoaeTrain/val_fovs.csv
 OUT=$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME
 echo "======== the recipe of this job ========"

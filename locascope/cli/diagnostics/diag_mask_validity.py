@@ -19,14 +19,10 @@ Three questions in one pass:
   2. Does the alpha channel at the mask level predict level-0 readability?
   3. Which mask op removes which regions?
 
-On (2) the answer for S1103037 is already in: no. Over 2291 probes alpha and
-level-0 readability agreed 51.3% of the time, missing all 17 real holes while
-calling 1104 readable points empty. The reason is the opposite of what was
-assumed -- alpha at level 4 covers 8.4% of the canvas while bounds covers
-15.9%, so the COARSE level is sparser than level 0. `mask &= (alpha > 0)` would
-delete about half the real tissue. Validity has to come from attempting the
-read, not from alpha. The panel stays because the comparison is worth
-re-running per slide before trusting either source.
+On (2): alpha at a coarse level can be sparser than level 0, so
+`mask &= (alpha > 0)` can delete real tissue. Validity has to come from
+attempting the read, not from alpha; the panel compares the two per slide
+before either source is trusted.
 
 Layout (2 rows x 5):
   row 1  slide / alpha / mask after [1]->[2] / level-0 probe map

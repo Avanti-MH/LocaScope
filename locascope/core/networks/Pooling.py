@@ -7,9 +7,8 @@
 spec.md's Stage 2 is explicit about why this is ONE class called twice
 rather than two: support and query must go through the SAME pooling choice
 with the SAME weights, or they land in two different embedding spaces and
-no distance computed after that means anything. That was a real gap in the
-first draft of the whole design (caught in review before any code existed)
--- one `Pooling` instance, held by whichever generator/estimator builds it
+no distance computed after that means anything. One `Pooling` instance, held
+by whichever generator/estimator builds it
 and passed both a support batch and a query batch, is what makes "the same
 f_theta" true by construction instead of by two call sites remembering to
 agree.
@@ -61,6 +60,7 @@ class Pooling(nn.Module):
         attn          -> [N, D]    AttentionPoolHead, one learned query
         passthrough   -> [N, L, D] CLS/registers dropped, nothing pooled --
                                    for a generator that wants the whole grid
+        cls           -> [N, D]    raw[:, 0]; a vector model's [N, D] as it is
 
     `avg` is NOT `common.Head.pooled_view`'s CLS shortcut. `pooled_view`
     returns `tokens[:, 0]` (the backbone's OWN pretrained summary token)
@@ -119,7 +119,15 @@ class Pooling(nn.Module):
         With `cfg.encoder_layers`, `raw` is `encode_raw(..., layers=...)`'s
         `LayerTokens` and the grid pooled is their mix; without, a
         `LayerTokens` is read at its last block.
+
+        For a vector model (`raw` [N, D]) `cls` is that vector, as it is.
         '''
+        if isinstance(raw, torch.Tensor) and raw.dim() == 2:
+            # a vector model's exit (`encode_raw`): already the tile's one summary, no grid under it
+            if self.cfg.kind != 'cls':
+                raise ValueError(f'{self.cfg.kind} pooling reads a grid of patches and this encoder gives one vector a tile '
+                                 f'(a vector model): use cls')
+            return raw
         if self.cfg.encoder_layers:
             grid = mix_grid(raw, self.cfg.encoder_layers, self.mix_norms, self.layer_weights, num_prefix)
         else:

@@ -27,12 +27,11 @@ def is_invertible(H) -> bool:
     exists. `cv2.warpPerspective` does NOT say so: it inverts M internally and
     ignores invert()'s return code, so it paints black instead of failing.
 
-    This catches only the exact half of the problem. log/TODO.log:476 records
-    the other half as failure mode B: an H degenerate enough to map every match
-    to one place, scoring 233-278 inliers with a ratio near 1, because every
-    point passes a geometric check made with the broken H itself. Those are
-    near-singular rather than singular, so LU still inverts them and this
-    returns True.
+    This catches only the exact half of the problem. The other half: an H
+    degenerate enough to map every match to one place scores many inliers with
+    a ratio near 1, because every point passes a geometric check made with the
+    broken H itself. Those are near-singular rather than singular, so LU still
+    inverts them and this returns True.
     """
     ok, _ = cv2.invert(np.asarray(H, dtype=np.float64), flags=cv2.DECOMP_LU)
     return bool(ok)

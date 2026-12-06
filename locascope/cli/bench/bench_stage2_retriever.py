@@ -55,10 +55,9 @@ carries its encoder, so the CSVs of two runs (`--encoder uni2`,
 The streamed sliding window: stage 2 as it actually runs -- mask, regions, sliding window -- with two axes
 laid over it. GigaPath emits 197 tokens per tile and production keeps one, the
 CLS; `SlidingWindowSimilarity` then turns the query's per-tile cosines into one
-window score with an arithmetic mean. Both of those are choices, neither has
-been measured against an alternative at the window level, and retrieval's
-largest failure bucket is "the truth was never proposed" (32.3% of 1404 shots,
-result/BenchLocaScope).
+window score with an arithmetic mean. Both of those are choices; this bench
+sets each against alternatives at the window level, where retrieval fails most
+(the truth never proposed).
 
     pooling   cls  cls_avg  cls_std  rings3  grid2x2      (locascope.core pooling_kinds)
     score     mean  geomean  min                          (how R_q x C_q cosines
@@ -329,7 +328,7 @@ window is effectively random, and this is what says so.
 
 Rotated FoVs are scored as the stage scores them: the query turned to each of
 four rotations, the truth at the shot's matching rotation (see "rotation" above),
-so a rotated shot no longer fails for a reason that has nothing to do with
+so a rotated shot does not fail for a reason that has nothing to do with
 pooling. A fifth check, `truth centre`, pins that placement to the pipeline's.
 """
 
@@ -845,9 +844,8 @@ def gate_tiles(path: str, n: int = 32, mask=None) -> list:
 
     The gates need pixels the encoder will actually see, and on a slide whose
     tissue is sparse the middle can be blank glass. They must not pay for them
-    either: reading a whole tissue region is, on a level-0 BRACS slide, the
-    4083-second case in log/TODO.log. One
-    2048x1024 read is enough and costs nothing.
+    either: reading a whole tissue region of a level-0 BRACS slide takes over
+    an hour. One 2048x1024 read is enough and costs nothing.
     """
     slide = SafeSlide(path)
     try:

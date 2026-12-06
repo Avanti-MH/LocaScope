@@ -5,7 +5,7 @@ A CoAE checkpoint (`training/CoAE`) is a tile encoder (`CoaeEncoder.py`), like g
     <Fm>      `Giga` | `Uni2` (`COAE_FMS`): the FM the checkpoint reads
     <arm>     the training arm's code (`CoaeConfig.arm`: `RP3`, `RN3`, `RP3.pool512.epochs12`, ...)
 
-and the checkpoint is `CoaeTrain/<dir>/weights/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<dir>` being the run's
+and the checkpoint is `CoAE/<dir>/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<dir>` being the run's
 directory (`CoaeConfig.dir_name`; it does say the FM). A usage is the encoder's pooling: a key of `COAE_PARTS` (one unit vector a tile) or of
 `COAE_CELL_MAPS` (the tile's cells, which the sliding window stitches into a map).
 """
@@ -16,6 +16,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from locascope.core.weights.Registry import COAE
 from locascope.training.CoAE.Config import CoaeConfig, config_of_arm as coae_config_of_arm, config_of_dir as coae_config_of_dir      # the names of a CoAE run: pure dataclasses, no torch
 
 
@@ -48,7 +49,6 @@ COAE_TAG: str = 'CoAE'
 COAE_TRAIN: str = 'CoaeTrain'                         # result/<this>/<dir>/weights/epoch<k>.pt: where the training writes a run
 COAE_ARM: str = r'[A-Za-z0-9._+-]+'                   # what an arm's code (CoaeConfig.arm) is made of
 COAE_DIR: str = r'[A-Za-z0-9._+-]+'                   # what a run's directory name (CoaeConfig.dir_name) is made of
-COAE_WEIGHTS_DIR: str = '/weights/'                   # <run dir>/weights/<CoaeConfig.last_checkpoint>: where a run's checkpoints are
 
 
 @dataclass(frozen=True)
@@ -67,11 +67,15 @@ class CoaeCellMap:
 COAE_CELL_MAPS: Dict[str, CoaeCellMap] = {
     'latent-map': CoaeCellMap(part='latent', cell_px=32, grid_stride=128, merge='tent', norm='block-cosine')}
 
+#: The usage a CoAE TRUNK (pooling '') hands out as its one vector a tile (`CoaeEncoder.__call__`, `features`): cls', the
+#: network's summary of the tile, read the way the sliding window and the window embedder read the usage of this name.
+COAE_TRUNK_USAGE: str = 'cls'
+
 
 def coae_encoder(name: str) -> Optional[Tuple[str, str]]:
     """(the FM, the training arm) of a CoAE encoder name `<Fm>CoAE+<arm>`, None for any other encoder name.
     A name of that shape with an unknown `<Fm>`, with no `+<arm>`, or an arm with a character outside [A-Za-z0-9._+-] raises
-    ArmSyntaxError. The names reach the arm's directory under `CoaeTrain/`, its last epoch, and no other FM."""
+    ArmSyntaxError. The names reach the arm's directory `CoAE/<dir>/epoch<k>.pt`, its last epoch, and no other FM."""
     head, plus, arm = name.partition('+')
     if not head.endswith(COAE_TAG):
         return None
@@ -87,12 +91,17 @@ def coae_encoder(name: str) -> Optional[Tuple[str, str]]:
     return COAE_FMS[fm], arm
 
 
+def coae_checkpoint_name(dirname: str, checkpoint: str) -> str:
+    """`CoAE/<dir>/<checkpoint>`: the logical name of a CoAE run's checkpoint (`locascope.core.weights`), whatever folder holds it."""
+    return f'{COAE}/{dirname}/{checkpoint}'
+
+
 def coae_weights(arm: str, fm: str) -> str:
-    """`CoaeTrain/<dir>/weights/epoch<k>.pt`: the last epoch of the run of the arm `arm` (a code, `CoaeConfig.arm`) on the FM `fm` (`gigapath`,
+    """`CoAE/<dir>/epoch<k>.pt`: the last epoch of the run of the arm `arm` (a code, `CoaeConfig.arm`) on the FM `fm` (`gigapath`,
     `uni2`: the value of `COAE_FMS`); `<dir>` is the run's directory name (`CoaeConfig.dir_name`) and `epoch<k>.pt` its `last_checkpoint`, of the
     config the code and the FM name (`config_of_arm`): one table makes both names and reads both."""
     cfg: CoaeConfig = coae_config_of_arm(arm, fm)
-    return f'{COAE_TRAIN}/{cfg.dir_name}{COAE_WEIGHTS_DIR}{cfg.last_checkpoint}'
+    return coae_checkpoint_name(cfg.dir_name, cfg.last_checkpoint)
 
 
 def coae_encoder_name(fm: str, weights: str) -> str:
@@ -101,9 +110,9 @@ def coae_encoder_name(fm: str, weights: str) -> str:
     tags: List[str] = [tag for tag, name in COAE_FMS.items() if name == fm]
     if not tags:
         raise ValueError(f'no CoAE encoder name for the FM {fm!r}; they are {", ".join(COAE_FMS.values())}')
-    found: Optional[re.Match[str]] = re.fullmatch(re.escape(COAE_TRAIN) + r'/(' + COAE_DIR + r')' + re.escape(COAE_WEIGHTS_DIR) + r'(epoch\d+\.pt)', weights)
+    found: Optional[re.Match[str]] = re.fullmatch(re.escape(COAE) + r'/(' + COAE_DIR + r')/(epoch\d+\.pt)', weights)
     if found is None:
-        raise ValueError(f'{weights!r} is not a checkpoint `coae_weights` names ({COAE_TRAIN}/<dir>{COAE_WEIGHTS_DIR}epoch<k>.pt)')
+        raise ValueError(f'{weights!r} is not a checkpoint `coae_weights` names ({COAE}/<dir>/epoch<k>.pt)')
     cfg: CoaeConfig = coae_config_of_dir(found.group(1))
     if cfg.fm.encoder != fm:
         raise ValueError(f'{weights!r} is a run of another FM ({cfg.fm.encoder}), not {fm}')
@@ -112,5 +121,5 @@ def coae_encoder_name(fm: str, weights: str) -> str:
     return f'{tags[0]}{COAE_TAG}+{cfg.arm}'
 
 
-__all__ = ['ArmSyntaxError', 'COAE_ARM', 'COAE_CELL_MAPS', 'COAE_DIR', 'COAE_FMS', 'COAE_MAP_BATCH', 'COAE_PARTS', 'COAE_TAG', 'COAE_TRAIN',
-           'COAE_WEIGHTS_DIR', 'CoaeCellMap', 'coae_encoder', 'coae_encoder_name', 'coae_weights']
+__all__ = ['ArmSyntaxError', 'COAE_ARM', 'COAE_CELL_MAPS', 'COAE_DIR', 'COAE_FMS', 'COAE_MAP_BATCH', 'COAE_PARTS', 'COAE_TAG', 'COAE_TRAIN', 'COAE_TRUNK_USAGE',
+           'CoaeCellMap', 'coae_checkpoint_name', 'coae_encoder', 'coae_encoder_name', 'coae_weights']

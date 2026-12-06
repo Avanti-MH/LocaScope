@@ -86,7 +86,8 @@ from locascope.core.networks.Pooling import Pooling, PoolingConfig              
 from locascope.training.PrototypicalRoutingHead.Runtime import (               # noqa: E402
     COLLAPSE_CHOICES, ROUTING_HEAD_CHOICES, SUPPORT_CONTEXT_CHOICES,
     QUERY_CONTEXT_CHOICES, wandb_init, wandb_log, wandb_finish, rescore)
-from locascope.core.networks.Checkpoints import data_tag, save_prototype_checkpoint, weights_name   # noqa: E402
+from locascope.core.backbones.TileEncoder import encoder_config                              # noqa: E402
+from locascope.core.networks.Checkpoints import data_tag, encoder_prints, save_prototype_checkpoint, weights_name   # noqa: E402
 from locascope.core.networks.Features import cat_tokens, encode_raw                          # noqa: E402
 from locascope.core.networks.Heads import resolve_encoder_layers                             # noqa: E402
 from locascope.training.ClassifyingRoutingHead.Runtime import MIX_LAYERS               # noqa: E402
@@ -97,9 +98,9 @@ def build_encoder(name: str, dtype: str, device):
     '''Same pattern `ClassifyingRoutingHead/train.py`'s `run_baseline2` uses --
     `dtype` lives on the nested `ModelConfig`, so it has to go in as a
     `dataclasses.replace` on the CONFIG, not a kwarg `encoder_config` itself
-    would raise on.'''
+    would raise on. `dtype` is an FM's; a CoAE encoder's FM runs at its checkpoint's own
+    dtype under bf16 autocast and hands out float32, so `--dtype` does not reach it.'''
     from dataclasses import replace                                 # noqa: PLC0415
-    from locascope.core.backbones.TileEncoder import encoder_config                       # noqa: PLC0415
     base_cfg = encoder_config(name)
     cfg = replace(base_cfg, model=replace(base_cfg.model, dtype=dtype))
     return cfg.build(device)
@@ -663,7 +664,8 @@ def save_tagged(weights_dir: Path, modules, cfgs, encoder, args, in_dim: int,
                            by_dataset=summary['by_dataset']),
                   run_args=vars(args),
                   extra=dict(cross_domain=args.cross_domain,
-                             data=data_record(args.tile, args.seg), **run))
+                             data=data_record(args.tile, args.seg),
+                             encoder_checkpoints=encoder_prints(encoder.cfg), **run))
 
     def fname(tag: str) -> str:
         return _prototype_weight_filename(args, tag, run['episode_reuse'], run['reuse_k'])
@@ -701,6 +703,16 @@ def _share(text: str) -> float:
     if not 0.0 <= value <= 1.0:
         raise argparse.ArgumentTypeError(f'{text!r} is not a probability in [0, 1]')
     return value
+
+
+def _encoder_name(text: str) -> str:
+    """`--encoder`: a name `TileEncoder.encoder_config` builds: an FM (gigapath, uni2, conch_vit, ...) or a CoAE checkpoint
+    (`<Fm>CoAE+<arm>`, a vector model: its cls', read with --pooling cls)."""
+    try:
+        encoder_config(text)
+    except (KeyError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return text
 
 
 def val_support_native(share: float) -> bool:
@@ -888,11 +900,12 @@ def main() -> int:
                          'puts --train-dataset\'s slides of the other stains (HE) on '
                          'one side and its --train-stain ones on the other; off, '
                          'both sides are --train-stain')
-    ap.add_argument('--encoder', default='uni2',
-                    choices=('gigapath', 'uni2', 'conch_vit'))
+    ap.add_argument('--encoder', default='uni2', type=_encoder_name,
+                    help='an FM name or a CoAE encoder <Fm>CoAE+<arm> (TileEncoder.encoder_config); '
+                         'a CoAE encoder takes --pooling cls')
     ap.add_argument('--dtype', choices=('fp16', 'fp32'), default='fp32',
-                    help='frozen encoder inference precision; everything '
-                         'that trains is fp32')
+                    help="frozen encoder inference precision (an FM's; a CoAE encoder runs at its "
+                         "checkpoint's own); everything that trains is fp32")
     ap.add_argument('--pooling',
                     choices=('cls', 'avg', 'max', 'attn', 'passthrough'),
                     default='cls',
@@ -1090,6 +1103,7 @@ def main() -> int:
     pairs = reuse_pairs(ks, kq)
 
     encoder = build_encoder(args.encoder, args.dtype, device)
+    encoder.check_tile(args.tile)
     spec = encoder.model_spec
     in_dim, num_prefix = int(spec.dim), int(spec.num_prefix)
     print(f'\nmodel\n  encoder    {args.encoder}  (frozen)   dim {in_dim}   '

@@ -29,12 +29,9 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 # live, and this deliberately is not part of it.
 #
 # THE QUESTION. `Uni2PcaSegConfig.larger_pca_as_fg`. The sign of a principal
-# component is arbitrary, nothing in the fit chooses it, and the run of
-# 2026-08-25 reported a foreground fraction of 68.0 percent on BRACS_1003694 where
-# that slide's measured tissue is 20.8 (SlideWinTest log, hsv mask at ds 32).
-# 100 - 68 = 32 lands inside the 23-38 percent the three BRACS slides cover, so
-# the flag being backwards is the hypothesis with the most explanatory power --
-# and a hypothesis is not a finding. The mask decides it.
+# component is arbitrary and nothing in the fit chooses it. A foreground fraction
+# near 100 minus the slide's tissue fraction (hsv mask at ds 32) says the flag is
+# backwards -- and a hypothesis is not a finding. The mask decides it.
 #
 # TWO OUTCOMES, and the second is why the histogram panel exists:
 #
@@ -60,7 +57,7 @@ BRACS=$LOCASCOPE_DATA_ROOT/datasets/histoimage.na.icar.cnr.it/BRACS_WSI/test
 KI67=$LOCASCOPE_DATA_ROOT/datasets/Ki67_with_photo
 
 SLIDES=(
-  "$BRACS/Group_AT/Type_ADH/BRACS_1003694.svs"     # stands in for BRACS_1228 (20.8% tissue, the 68.0% one), no longer on disk
+  "$BRACS/Group_AT/Type_ADH/BRACS_1003694.svs"     # H&E pink, and a 4x pyramid
   "$KI67/S1104233_G7E_110208_mrxs/S1104233,G7E,110208.mrxs"              # DAB brown, and a 2x pyramid
 )
 
@@ -69,7 +66,7 @@ SLIDES=(
 # production run correctly get different identity ids.
 FIT_TILES=200
 
-# The reading is the cost, not the model. Measured: 86,940 tiles at ~410/s and 270,570 at ~783/s, whole slide, level 0.
+# The reading is the cost, not the model: the tile loader gets 8 workers.
 WORKERS=8
 
 echo "======== InspectPcaSeg ========"

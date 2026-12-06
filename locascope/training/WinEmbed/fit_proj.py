@@ -15,8 +15,8 @@ covariance of `u` over windows of slides (`WinProjector`: `v = P (u - mu)`), `ra
     <Fm>CoAE+<arm>:WinEmbed::cls+pca<dim>all    one PCA per window shape over the windows of every level: the control
     <Fm>CoAE+<arm>:WinEmbed::cls+rand<dim>      a seeded random matrix per window shape (the same for every level)
 
-to `<out>/weights/<data>--<encoder>--<pooling>--<arch>--best.pt` (`train.weights_path`), and the cumulative share of
-the variance each fit explains to `result/<job>/explained.tsv`.
+to `<out>/weights/<Family>/<data>--<encoder>--<pooling>--<arch>--best.pt` (`train.weights_path`, family WinConv), and the cumulative share of
+the variance each fit explains to `result/<job>/explained.tsv`. A run refuses to start when one of its files is there (`Resume.refuse_taken`).
 
 THE DATA. The slides are the `--stain` (Ki67) slides of `--train-datasets` (`@pure-train`), the first `--n-train-wsi`
 of each dataset: the slides `training/WinEmbed` trains on, never a slide of the real photos. The levels of a slide are
@@ -56,9 +56,11 @@ from locascope.core.query_sim.FovSupply import fov_from_args                    
 from locascope.core.networks.Checkpoints import save_rerank_checkpoint                       # noqa: E402
 from locascope.core.networks.WinEmbedNet import ProjCfg, WinProjector                        # noqa: E402
 from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, phase_configs        # noqa: E402
+from locascope.core.weights import WINCONV                                                  # noqa: E402
 from locascope.core.stage2_retrieval.Context import LevelNotPrepared, SlideLevels         # noqa: E402
 from locascope.host.cpu import CpuBudget                                                    # noqa: E402
 from locascope.cli.bench.BenchCommon import require_gpu_if_allocated                        # noqa: E402
+from locascope.training import Resume                                                        # noqa: E402
 from locascope.training.WinEmbed import train                                               # noqa: E402
 from locascope.training.WinEmbed.RealPhotos import DATASET as REAL_PHOTO_DATASET             # noqa: E402
 from locascope.training.WinEmbed.Runtime import dist_done, dist_init, gather_objects, plain_args   # noqa: E402
@@ -358,6 +360,9 @@ def main() -> int:
     world: int
     local: int
     rank, world, local = dist_init()
+    # before the fit: a run never writes over weights
+    kinds: Tuple[str, ...] = ('rand',) if own.rand_only else ('pca', 'pca-all', 'rand')
+    Resume.refuse_taken([train.weights_path(args, WINCONV, args.encoder, args.pooling, archs_of(d)[kind], 'best') for d in dims for kind in kinds])
     cuda: str = f'cuda:{local}' if world > 1 else 'cuda'
     device: torch.device = torch.device((cuda if torch.cuda.is_available() else 'cpu') if args.device == 'auto' else args.device)
     require_gpu_if_allocated(device, args.device)
@@ -393,10 +398,13 @@ def main() -> int:
     job: str = os.environ.get('SLURM_JOB_NAME', 'WinProjFit')
     out_dir: str = os.path.join(RESULT_DIR, job)
 
+    wrote: List[Tuple[str, str]] = []                 # (embedder, path) of each file written, for `--written`
+
     def write(model: WinProjector, embedder: str, extra: Dict[str, Any]) -> None:
-        path: str = train.weights_path(args, args.encoder, args.pooling, embedder, 'best')
+        path: str = train.weights_path(args, WINCONV, args.encoder, args.pooling, embedder, 'best')
         save_rerank_checkpoint(path, model=model, arch='winproj', pooling=args.pooling, encoder=args.encoder, epoch=0, val={},
                                run_args={**plain_args(args), **plain_args(own)}, extra={'embedder': embedder, **extra})
+        wrote.append((embedder, path))
         say(f'wrote {path}')
 
     if own.rand_only:
@@ -406,6 +414,7 @@ def main() -> int:
                 for shape in shapes:
                     model.set_basis(shape, random_rows(dim, width[shape], own.seed, shape), None)
                 write(model, archs_of(dim)['rand'], {'shapes': [list(s) for s in shapes], 'seed': own.seed})
+            train.write_written(args, [('best', e, p) for e, p in wrote])
         dist_done()
         return 0
 
@@ -536,6 +545,7 @@ def main() -> int:
             write(per_level, names['pca'], {**base, 'explained': explained_of(False)})
             write(pooled_model, names['pca-all'], {**base, 'explained': explained_of(True)})
             write(rand, names['rand'], dict(base))
+        train.write_written(args, [('best', e, p) for e, p in wrote])
     dist_done()
     return 0
 

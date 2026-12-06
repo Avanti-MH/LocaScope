@@ -63,19 +63,18 @@ RESULT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result"
 # ONE RUN IS ONE ENCODER (ENCODER=uni2 and ENCODER=gigapath are two runs); a reranker may name another
 # encoder. The CSVs of several runs are reported together: MODE=report with the other runs in REPORT_ALSO.
 #
-# Runs made under the old name (WindowRetrievalBench) are untouched. Their CSV is window_retrieval.csv
-# (ranked mode only), read in the same grammar, and MODE=report finds it when the job is submitted under the
-# old name; the output directory follows the job name. Their parts cannot be resumed: the streamed arms now
-# also write listed rows, so a new run streams the level again.
+# A run of job name WindowRetrievalBench holds window_retrieval.csv (ranked mode only); MODE=report reads it in
+# the same grammar when the job is submitted under that name (the output directory follows the job name). Its
+# parts cannot be resumed: the streamed arms also write listed rows, so a run streams the level again.
 #
 # ---------------- pooling x window score, through stage 2 --------------------
 #
 # Production keeps one of GigaPath's 197 tokens (the CLS) and turns the query's
-# per-tile cosines into a window score with an arithmetic mean. Neither choice
-# has been measured against an alternative AT THE WINDOW LEVEL, and retrieval's
-# largest failure bucket is "the truth was never proposed" -- 32.3% of 1404
-# shots. Five poolings x three scores = 15 arms; cls+mean IS production and is
-# the baseline every other arm is paired against, query by query.
+# per-tile cosines into a window score with an arithmetic mean. This bench sets
+# both choices against alternatives AT THE WINDOW LEVEL, where retrieval fails
+# most (the truth never proposed). Five poolings x three scores = 15 arms;
+# cls+mean IS production and is the baseline every other arm is paired against,
+# query by query.
 #
 # SMOKE FIRST. The full run is 21 (slide, level) combinations and reads whole
 # tissue regions; a level-0 BRACS region is 6.58 Gpx, which is 19.7 GB of uint8
@@ -88,10 +87,7 @@ RESULT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result"
 # levels: an H&E slide on a 4x pyramid and a Ki67 one on a 2x pyramid; a slide with
 # no mask in the Masks cache yet is segmented first.
 # Levels 1 and 2 walk every code path in minutes -- level 0 adds read time and
-# memory, not logic, so it stays out of the smoke test. (It used to name
-# BRACS_1228 and S1104233 for their 1 and 23 regions; neither is the first of
-# the recut split, and a slide with one region does not exercise `rank_of`
-# pooling candidates across regions.)
+# memory, not logic, so it stays out of the smoke test.
 #
 # GATES RUN FIRST, on 32 tiles read straight from the middle of the first
 # slide, before the model has been asked for anything expensive:
@@ -102,8 +98,7 @@ RESULT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result"
 #                            multi-slot poolings run through an unmodified
 #                            SlidingWindowSimilarity
 #   grid geometry            d(nearest main) <= 181.02, d(closer of the two)
-#                            <= 128.00 -- and the second bound caught its own
-#                            first version, which said 90.51
+#                            <= 128.00
 #
 # Then per (slide, level) the log prints `truth_pctile`, the truth window's
 # mean percentile. A uniformly random window sits at 0.5000; if this is near
@@ -283,7 +278,7 @@ ANALYZE=locascope.cli.metrics.analyze_stage2_metrics         # reads them: rows,
 # PER_SLIDE=1 adds the one-slide-across-levels tables.
 if [ "$MODE" = "report" ]; then
   CSV="$OUT/$TAG/stage2_retriever.csv"
-  [ -f "$CSV" ] || CSV="$OUT/$TAG/window_retrieval.csv"     # a run made under the old name
+  [ -f "$CSV" ] || CSV="$OUT/$TAG/window_retrieval.csv"     # the CSV name of a WindowRetrievalBench run
   python -m $ANALYZE ${PER_SLIDE:+--per-slide} ${BASELINE:+--baseline $BASELINE} --csv "$CSV" $REPORT_ALSO
   exit $?
 fi

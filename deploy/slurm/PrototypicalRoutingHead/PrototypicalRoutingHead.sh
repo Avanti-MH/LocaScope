@@ -97,8 +97,7 @@ SEED="${SEED:-42}"
 # Cap on the WSIs each training manifest draws from (--max-wsi): N chosen at
 # random with --seed, the same N every time, of each dataset the train and
 # cross-domain pools draw from. 121 is ki67_pure's whole size, and @pure-train holds 100 of
-# each of its datasets, so by default the cap changes nothing (it once capped
-# the cross-domain bracs/train to the 121 slides 366274 trained on). Unset uses
+# each of its datasets, so by default the cap changes nothing. Unset uses
 # 121; set but empty (MAX_WSI=) drops the cap.
 MAX_WSI_GIVEN="${MAX_WSI-__unset__}"
 MAX_WSI="${MAX_WSI-121}"
@@ -128,7 +127,7 @@ EVAL_ONLY="${EVAL_ONLY:-0}"
 EVAL_SUPPORT_NATIVE="${EVAL_SUPPORT_NATIVE:-checkpoint}"
 # SUPPORT_NATIVE (training): the probability, per episode, that the SUPPORT is rendered
 # routing-support-native (rotation only) rather than routing-query. Unset: train.py's default, 0.5
-# (a coin per support batch); 1: always; 0: never (the runs before it existed). Val then uses native support
+# (a coin per support batch); 1: always; 0: never. Val then uses native support
 # whenever it is above 0. A run with another value writes the SAME weight files, so a run that
 # should keep the old ones goes to another OUT.
 
@@ -208,6 +207,11 @@ RUNS=(
     "combo-nocross-attn_score|$LOSS|$BASE_REUSE||attn|set_transformer:identity:identity:attn_score|uni2"
     "combo-nocross-shared_mlp|$LOSS|$BASE_REUSE||attn|shared_mlp:identity:identity:attn_score|uni2"
     "combo-nocross-matching-net|$LOSS|$BASE_REUSE||attn|off:bilstm:attnlstm:cosine_logsumexp|uni2"
+    # 21-22: combo-attn_score (15) read through each encoder's ONE vector a tile (--pooling cls, no learned pooling): 21 the CoAE
+    # xP2 checkpoint (its cls'), 22 uni2 (its CLS), the same code and flags, so that the encoder is the only difference.
+    #   ONLY="21 22" EPOCHS=40 SUPPORT_NATIVE=0.5 PARALLEL=2 sbatch -J ExpPrototypicalRoutingHead --gpus-per-node=2 --cpus-per-task=24 --mem=400G ...
+    "coae-xP2-cls-attn_score|$LOSS|$BASE_REUSE|$CROSS_DOMAIN|cls|set_transformer:identity:identity:attn_score|Uni2CoAE+xP2"
+    "combo-cls-attn_score|$LOSS|$BASE_REUSE|$CROSS_DOMAIN|cls|set_transformer:identity:identity:attn_score|uni2"
 )
 # CROSS_DOMAIN= drops the cross-domain run rather than training a second baseline
 if [ -z "$CROSS_DOMAIN" ]; then

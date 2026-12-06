@@ -58,7 +58,7 @@ VARIANTS: Dict[str, Feature] = {f.name: f for f in (
     Feature('RP2', 'Uni2CoAE+RP2', 'cls', True, False, COAE_RP2),
     Feature('RV2', 'Uni2CoAE+RV2', 'cls', False, True, COAE_RV2),
     Feature('RPV2', 'Uni2CoAE+RPV2', 'cls', True, True, COAE_RPV2))}
-#: the variants of the whole-photo (`fov`) factor table, in B2's order: user 2026-12-03, the full 2 x 2 of P and V (neither, V only, P only, P and V); D2's L1 / L2 pairs and B1's grid
+#: the variants of the whole-photo (`fov`) factor table, in B2's order: the full 2 x 2 of P and V (neither, V only, P only, P and V); D2's L1 / L2 pairs and B1's grid
 #: follow from it
 FOV_FEATURES: Tuple[str, ...] = ('uni2', 'xV', 'xP2', 'RPV2')
 FEATURES: Dict[str, Feature] = {n: VARIANTS[n] for n in FOV_FEATURES}

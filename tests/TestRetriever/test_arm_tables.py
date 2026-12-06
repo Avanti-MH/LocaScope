@@ -45,6 +45,7 @@ import numpy as np                                               # noqa: E402
 import torch                                                     # noqa: E402
 
 from locascope.core.cache import Cache                                                     # noqa: E402
+from locascope.core.weights import OVERLAY_ENV, MissingWeights                               # noqa: E402
 from locascope.cli.bench.ArmTables import SlideTables, entries_complete, entry_levels   # noqa: E402
 from locascope.cli.bench.BenchCommon import (Stage, Tables, Truth, phase_ids, phase_record, phase_roles,   # noqa: E402
                          stage_hexid, weights_of_config, write_phase)
@@ -270,10 +271,31 @@ def t_e_a_checkpoint_is_in_the_id_by_its_content() -> str:
         after = phase_ids(cfg_a, ('s', 'r'))
         assert after != before, 'the same name with other bytes is another entry'
         gone = dataclasses.replace(base.phases[0], weights=os.path.join(root, 'x.pt'))
-        stage_hexid(gone, ('s', 'r'))                 # a missing file does not raise
+        try:
+            stage_hexid(gone, ('s', 'r'))
+        except MissingWeights:
+            pass
+        else:
+            raise AssertionError('a missing file did not raise')
+        # the arm's default name and `{<absolute path>}` of the same bytes: one entry (where the file is, is not identity)
+        name: str = base.phases[0].weights
+        overlay: Optional[str] = os.environ.get(OVERLAY_ENV)
+        os.environ[OVERLAY_ENV] = os.path.join(root, 'overlay')
+        try:
+            held: str = os.path.join(root, 'overlay', name)
+            os.makedirs(os.path.dirname(held))
+            shutil.copy(b, held)
+            by_path = config_of_arm(parse_arm('uni2:WinEmbed::cls_avg{' + b + '}'))
+            assert by_path.phases[0].weights == b, by_path.phases[0].weights
+            assert phase_ids(by_path, ('s', 'r')) == phase_ids(base, ('s', 'r'))
+        finally:
+            if overlay is None:
+                del os.environ[OVERLAY_ENV]
+            else:
+                os.environ[OVERLAY_ENV] = overlay
     plain = config_of_arm(parse_arm('uni2:SlidingWindow::cls_avg+mean')).phases[0]
     assert weights_of_config(plain) == [] and stage_hexid(plain) == plain.identity_id()
-    return 'rename: same; new bytes: another; no weights: unchanged'
+    return 'rename: same; new bytes: another; gone: MissingWeights; no weights: unchanged'
 
 
 # ── a slide's entries ─────────────────────────────────────────────────────────

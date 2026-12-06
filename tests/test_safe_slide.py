@@ -122,10 +122,10 @@ def validate_bad_read(path, bad):
 
     reopens is NOT asserted equal to the number of holes. Subdivision fails at
     every node of the descent and heals at each one, so reopens counts the cost
-    of finding the hole while holes counts the damage. Asserting one from the
-    other is what the previous version of this test did.
+    of finding the hole while holes counts the damage; neither is asserted from
+    the other.
     """
-    # ── the decoy: subdivision off, which is what cfbef2d replaced ──────────
+    # ── the decoy: subdivision off ──────────
     w0 = SafeSlide(path, min_chunk=0, warn=False)
     img0 = w0.read_region((bad[0], bad[1]), 0, (bad[2], bad[3]))
     alpha0 = np.array(img0.getchannel('A'))

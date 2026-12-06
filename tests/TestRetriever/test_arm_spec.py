@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import tempfile
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,6 +36,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 from locascope.core.stage2_retrieval.ArmSpec import (ArmSpec, ArmSyntaxError, MethodInfo, Segment, expand,  # noqa: E402
                                       is_arm_text, parse_arm, parse_segment)
+from locascope.core.weights import OVERLAY_ENV                                                       # noqa: E402
 
 _RESULTS: List[Tuple[str, Optional[BaseException]]] = []
 
@@ -239,7 +241,7 @@ def t_the_window_embedder_reads_a_coae_encoder_as_the_first_part_and_its_config_
     refused('GigaCoAE+RN3:PhaseTiles::raw+localphase')                           # no other method reads a CoAE encoder
     cfg: RetrieverWinEmbedConfig = phase_configs(parse_arm(text))[0]
     assert isinstance(cfg, RetrieverWinEmbedConfig), type(cfg).__name__
-    assert cfg.weights == 'WinEmbed/weights/pure-train--GigaCoAE+RN3--latent--winembed--best.pt', cfg.weights
+    assert cfg.weights == 'WinConv/pure-train--GigaCoAE+RN3--latent--winembed--best.pt', cfg.weights
     assert type(cfg.encoder).__name__ == 'CoaeEncoderConfig', type(cfg.encoder).__name__
     assert cfg.encoder.weights == coae_weights('RN3', 'gigapath') and cfg.encoder.pooling == 'latent' and cfg.encoder.fm == 'gigapath'
     assert weights_of_config(cfg) == sorted([cfg.weights, coae_weights('RN3', 'gigapath')]), weights_of_config(cfg)
@@ -251,7 +253,7 @@ def t_the_window_embedder_reads_a_coae_encoder_as_the_first_part_and_its_config_
 
 
 def t_the_window_embedder_takes_an_optional_embedder_as_its_operation_and_the_old_arms_keep_their_ids() -> str:
-    from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, phase_configs          # noqa: PLC0415
+    from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, embedder_family, phase_configs   # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig          # noqa: PLC0415
     base: str = 'Uni2CoAE+RPV2:WinEmbed::cls'
     for op in (k for k in WINEMBED_EMBEDDERS if k):
@@ -259,25 +261,25 @@ def t_the_window_embedder_takes_an_optional_embedder_as_its_operation_and_the_ol
         assert arm.retriever.op == op and arm.text() == f'{base}+{op}', arm.text()
         cfg: RetrieverWinEmbedConfig = phase_configs(arm)[0]
         assert cfg.embedder == op, cfg.embedder
-        assert cfg.weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt', cfg.weights
-    assert phase_configs(parse_arm(f'{base}+pca512'))[0].weights == 'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--pca512--best.pt'
+        assert cfg.weights == f'{embedder_family(op)}/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt', cfg.weights
+    assert phase_configs(parse_arm(f'{base}+pca512'))[0].weights == 'WinConv/pure-train--Uni2CoAE+RPV2--cls--pca512--best.pt'
     assert phase_configs(parse_arm(f'{base}+pca512all'))[0].weights.endswith('--cls--pca512all--best.pt'), 'pooled over the levels'
     for op in ('anc512', 'anc1024'):
         assert op in WINEMBED_EMBEDDERS, op
-        assert phase_configs(parse_arm(f'{base}+{op}'))[0].weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt'
+        assert phase_configs(parse_arm(f'{base}+{op}'))[0].weights == f'WinViT/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt'
     # a trained WinViT: the operation is `vit<width>-<code>`, a pattern checked against the abbreviation table (no list of the combinations)
     for op in ('vit1024-RankInfoNCE', 'vit1024-RankInfoNCE+SubJitter', 'vit512-RankInfoNCE+SubJitter'):
         assert op not in WINEMBED_EMBEDDERS, op
         arm_v: ArmSpec = parse_arm(f'{base}+{op}')
         assert arm_v.text() == f'{base}+{op}', arm_v.text()
         cfg_v: RetrieverWinEmbedConfig = phase_configs(arm_v)[0]
-        assert cfg_v.embedder == op and cfg_v.weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt', cfg_v.weights
+        assert cfg_v.embedder == op and cfg_v.weights == f'WinViT/pure-train--Uni2CoAE+RPV2--cls--{op}--best.pt', cfg_v.weights
     assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+Nope'), 'an unknown abbreviation'
     for old_op in ('vit1024-RankInfoNCE+SubJitter+NegNoGrad', 'vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlSoft+SubJitter', 'vit1024-RankInfoNCE+SwDistill+CatInfoNCE+OA+CVC',
                    'vit1024-RankInfoNCE+SwDistill+OSA+CVCF', 'vit512-RankInfoNCE+SelfNeg+SharedNeg+OvlMask+SubJitter', 'vit1024-RankInfoNCE+SelfNeg+SharedNeg+OvlGrade+SubJitter',
                    'vit1024-RankVCReg+SubJitter'):
         old_arm: ArmSpec = parse_arm(f'{base}+{old_op}')       # a retired mechanism (Mechanisms.RETIRED) is read: the old weights stay evaluable, with their old ids
-        assert old_arm.text() == f'{base}+{old_op}' and phase_configs(old_arm)[0].weights == f'WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--{old_op}--best.pt', old_arm.text()
+        assert old_arm.text() == f'{base}+{old_op}' and phase_configs(old_arm)[0].weights == f'WinViT/pure-train--Uni2CoAE+RPV2--cls--{old_op}--best.pt', old_arm.text()
     assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+SubJitter+Nope'), 'an abbreviation that is neither current nor retired'
     for deleted in ('RankNCEVCReg', 'CatCos', 'VCReg', 'OSAphs', 'TokCorr', 'TopoAlign', 'NRP', 'NearNeg', 'MQR'):
         assert 'not a mechanism' in refused(f'{base}+vit1024-RankInfoNCE+{deleted}+SubJitter'), f'{deleted}: deleted with no weight, result or cache naming it'
@@ -294,13 +296,29 @@ def t_the_window_embedder_takes_an_optional_embedder_as_its_operation_and_the_ol
     plain: ArmSpec = parse_arm('uni2:WinEmbed::cls_avg')
     assert plain.retriever.op == '' and plain.text() == 'uni2:WinEmbed::cls_avg', 'no operation is the trained winembed'
     plain_cfg: RetrieverWinEmbedConfig = phase_configs(plain)[0]
-    assert plain_cfg.embedder == '' and plain_cfg.weights == 'WinEmbed/weights/pure-train--uni2--cls_avg--winembed--best.pt'
+    assert plain_cfg.embedder == '' and plain_cfg.weights == 'WinConv/pure-train--uni2--cls_avg--winembed--best.pt'
     assert not any(p.startswith('embedder') for p in plain_cfg.identity_parts()), 'an unwritten embedder is not identity: every old id stays'
     pca: RetrieverWinEmbedConfig = phase_configs(parse_arm(f'{base}+pca512'))[0]
     other: RetrieverWinEmbedConfig = phase_configs(parse_arm(base))[0]
     assert any(p.startswith('embedder') for p in pca.identity_parts()) and pca.identity_id() != other.identity_id()
     assert pca.identity_id() != phase_configs(parse_arm(f'{base}+pca512all'))[0].identity_id() != phase_configs(parse_arm(f'{base}+rand512'))[0].identity_id()
     return f'{base}+pca512, +pca512all, +rand512 ...; none = the trained one'
+
+
+def t_a_weighted_segment_may_name_its_checkpoint() -> str:
+    from locascope.core.stage2_retrieval.ArmSpec import phase_configs                                # noqa: PLC0415
+    text: str = 'uni2:WinEmbed::cls_avg{/abs/x.pt}@300'
+    arm: ArmSpec = parse_arm(text)
+    assert arm.retriever.weights == '/abs/x.pt' and arm.retriever.cut == 300, arm.retriever
+    assert arm.text() == text and parse_arm(arm.text()) == arm, arm.text()
+    assert phase_configs(arm)[0].weights == '/abs/x.pt'
+    named: ArmSpec = parse_arm('uni2:WinEmbed::cls_avg{WinViT/x.pt}')
+    assert named.retriever.weights == 'WinViT/x.pt' and named.text() == 'uni2:WinEmbed::cls_avg{WinViT/x.pt}', named.text()
+    spec: str
+    for spec in ('{}', '{a}{b}', '{a', '{a}x', '{WinEmbed/weights/x.pt}'):
+        refused(f'uni2:WinEmbed::cls_avg{spec}')
+    assert 'no checkpoint' in refused('uni2:SlidingWindow::cls_avg+mean{/abs/x.pt}'), 'not a weighted method'
+    return text
 
 
 def t_the_latent_map_is_a_usage_of_the_sliding_window_and_the_move_is_the_arms() -> str:
@@ -331,13 +349,27 @@ def t_the_latent_map_is_a_usage_of_the_sliding_window_and_the_move_is_the_arms()
     assert (cfg.query_stride, cfg.edge_px) == MAP_SEARCH['latent-map'] == (384, 1024)
     geo = cfg.encoder.cell_geometry(cfg.tile_size, cfg.overlap)
     assert (geo.kind, geo.cell_px, geo.norm) == ('block-map', 32, 'block-cosine'), geo
-    assert cfg.encoder.weights == coae_weights('RPV2', 'gigapath') == 'CoaeTrain/large-mix-vref-sims-bench+bench-real-vnce/weights/epoch2.pt'
+    assert cfg.encoder.weights == coae_weights('RPV2', 'gigapath') == 'CoAE/large-mix-vref-sims-bench+bench-real-vnce/epoch2.pt'
     assert any(p.startswith('move_px') for p in cfg.identity_parts()), 'the move is identity'
     still: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('GigaCoAE+RPV2:SlidingWindow::latent-map+mean'))[0]
     assert still.move_px == 0 and still.identity_id() != cfg.identity_id()
     other: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('GigaCoAE+xP2:SlidingWindow::latent-map-move96+mean'))[0]
     assert cfg.identity_id() == other.identity_id(), 'the weights\' name is not identity'
-    assert stage_hexid(cfg) != stage_hexid(other), 'the weights\' content (or that it is missing) is'
+    overlay: Optional[str] = os.environ.get(OVERLAY_ENV)
+    with tempfile.TemporaryDirectory() as root:
+        os.environ[OVERLAY_ENV] = root                           # stand-in checkpoints: neither need be on disk
+        try:
+            name: str
+            for name in (cfg.encoder.weights, other.encoder.weights):
+                os.makedirs(os.path.join(root, os.path.dirname(name)), exist_ok=True)
+                with open(os.path.join(root, name), 'w') as handle:
+                    handle.write(name)
+            assert stage_hexid(cfg) != stage_hexid(other), 'the weights\' content is'
+        finally:
+            if overlay is None:
+                del os.environ[OVERLAY_ENV]
+            else:
+                os.environ[OVERLAY_ENV] = overlay
     fm: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('uni2:SlidingWindow::cls_avg+mean'))[0]
     assert (fm.move_px, fm.query_stride, fm.edge_px) == (0, 0, 0), 'an FM keeps today\'s search settings and id'
     for name, recipe in PHASETILES_RECIPES.items():

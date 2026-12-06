@@ -33,8 +33,10 @@ from locascope.core.networks.Checkpoints import save_rerank_checkpoint
 from locascope.core.networks.WinViTNet import WinViT, WinViTCfg
 from locascope.core.query_sim.FovSupply import fov_from_args
 from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, phase_configs
+from locascope.core.weights import WINVIT
 from locascope.host.cpu import CpuBudget
 from locascope.paths import RESULT_DIR
+from locascope.training import Resume
 from locascope.training.Ranks import run_ranked
 from locascope.training.WinEmbed import fit_proj, train
 from locascope.training.WinEmbed.Runtime import dist_done, dist_init, gather_objects, plain_args
@@ -100,6 +102,8 @@ def main() -> int:
     for width in (out_dim, out_dim // 2):
         if f'anc{width}' not in WINEMBED_EMBEDDERS:
             raise ValueError(f'no arm `+anc{width}` (ArmSpec.WINEMBED_EMBEDDERS)')
+    # before the fit: a run never writes over weights
+    Resume.refuse_taken([train.weights_path(args, WINVIT, args.encoder, args.pooling, f'anc{width}', 'best') for width in (out_dim, out_dim // 2)])
     if rank == 0:
         fit_proj.say(f'fit WinViT {args.encoder} {args.pooling}: {len(slides)} slides of {" ".join(args.train_datasets)} over {world} process(es); shapes {list(shapes)}, '
                      f'{own.windows_per_level} windows per (slide, level, shape), seed {own.seed}; {budget.line()}')
@@ -195,11 +199,13 @@ def main() -> int:
                                       'seed': own.seed, 'stain': own.stain, 'windows_per_level': own.windows_per_level}
         for width in (out_dim, out_dim // 2):
             embedder: str = f'anc{width}'
-            path: str = train.weights_path(args, args.encoder, args.pooling, embedder, 'best')
+            path: str = train.weights_path(args, WINVIT, args.encoder, args.pooling, embedder, 'best')
             save_rerank_checkpoint(path, model=model if width == out_dim else model.truncated(width), arch='winvit', pooling=args.pooling,
                                    encoder=args.encoder, epoch=0, val={}, run_args={**plain_args(args), **plain_args(own)},
                                    extra={'embedder': embedder, **base_extra})
             fit_proj.say(f'wrote {path}')
+        train.write_written(args, [('best', f'anc{width}', train.weights_path(args, WINVIT, args.encoder, args.pooling, f'anc{width}', 'best'))
+                                   for width in (out_dim, out_dim // 2)])
     dist_done()
     return 0
 

@@ -6,7 +6,7 @@
 #SBATCH --nodes=2                         # Number of nodes
 #SBATCH --gpus-per-node=8                 # a variant's training runs on its node's 8 GPUs
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap
-#SBATCH --mem=600G                        # a node, as WinViT.sh (measured host peak 361 GB on 8 GPUs)
+#SBATCH --mem=600G                        # a node, as WinViT.sh (host peak about 361 GB on 8 GPUs)
 #SBATCH --ntasks-per-node=1               # Tasks per node: one worker a node
 #SBATCH -o ../log/%x         # STDOUT: the main log; at the end every variant's log is appended to it and removed
 #SBATCH -e ../log/%x         # STDERR
@@ -14,10 +14,12 @@
 # =============================================================================
 #  SEVERAL WinViT VARIANTS IN ONE JOB, ONE WORK QUEUE. A unit is a variant = an encoder (a CoAE `Uni2CoAE+<arm>`). One worker a node (`srun`, one task a node), each takes
 #  the next variant from a flock-protected counter (as FullScanMulti.sh) and, on its own 8 GPUs, runs for it
-#    1. WinViTInit.sh (fit_init: the anc1024 start file), only when result/WinEmbed/weights/pure-train--<enc>--<pooling>--anc1024--best.pt is missing (WinViTInit.sh's own defaults);
+#    1. WinViTInit.sh (fit_init: the anc1024 start file), only when WinViT/pure-train--<enc>--<pooling>--anc1024--best.pt is in none of result/ExpWinViTInit_<enc>/weights/,
+#       result/WinEmbed/weights/ and model_weights/ (WinViTInit.sh's own defaults; it writes the first);
 #    2. the training and 3. the screening RealTest of its weights, by the functions of WinViT.sh (`winvit_train_screen`, the one owner; this file sources WinViT.sh, which then
-#       defines its functions only) with the recipe of 855314: LOSSES=rank, NEGATIVES "slidewin_top random_level", 8 epochs, 50 training slides, --place subtile;
-#       results in result/ExpWinViT_<enc>_RankInfoNCE+SubJitter/ (weights in its weights/; the weights are NOT written to result/WinEmbed/weights/). No topology diagnostics (DIAG=0).
+#       defines its functions only) with the recipeLOSSES=rank, NEGATIVES "slidewin_top random_level", 8 epochs, 50 training slides, --place subtile;
+#       results in result/ExpWinViT_<enc>_RankInfoNCE+SubJitter/ (weights in its weights/WinViT/, as every Exp* run of WinViT.sh; a variant whose files are there and
+#       whose state is not unfinished is refused). No topology diagnostics (DIAG=0).
 #  A variant's failure is logged and does not stop the other node; the job exits 1 if any variant failed.
 #  CLEAN_CACHE=1 (default): after a variant's training and screening succeeded, ONLY that variant's training feature cache files in result/cache/WinEmbed
 #  (features_*-<pooling>-<enc with + as _>-*.safetensors and record_*-<pooling>-<enc with + as _>-*.json) are deleted; the count and size are printed. CLEAN_CACHE=0 keeps them.
@@ -69,17 +71,19 @@ winvit_clean_cache() {
 
 # winvit_variant <encoder>: fit_init when the start file is missing, then the training + screening (the log: this subshell's stdout), then the cache clean. Returns the status.
 winvit_variant() {
-  local enc="$1" st
+  local enc="$1" st INIT_ROOTS
   export SLURM_JOB_NAME="${JOB}_${enc}"           # train.py's rank logs: log/<job>_<enc>.r<rank>
   ENCODER="$enc"
+  INIT_ROOTS="$LOCASCOPE_OUTPUT_ROOT/result/ExpWinViTInit_${enc}/weights:$LOCASCOPE_OUTPUT_ROOT/result/WinEmbed/weights"
   INIT="$(winvit_init_default)"
   RESULT_NAME="ExpWinViT_${enc}_${RESULT_CODE}"
   echo "======== variant $enc  node $(hostname)  $(date '+%F %T')  result/$RESULT_NAME/  cpus $(taskset -cp $$ | sed 's/.*: //') ========"
-  if [ ! -f "$INIT" ]; then
-    echo "fit_init: $INIT is missing: WinViTInit.sh (its defaults) on this node's $GPUS GPUs"
+  if [ -z "$INIT" ] || [ ! -f "$INIT" ]; then
+    echo "fit_init: no anc1024 start file of $enc: WinViTInit.sh (its defaults) on this node's $GPUS GPUs"
     SLURM_NNODES=1 SLURM_GPUS_ON_NODE="$GPUS" SLURM_JOB_NAME="ExpWinViTInit_${enc}" PRETEST="" ENCODER="$enc" POOLING="$POOLING" EXTRA="" SMOKE=0 DRY_RUN=0 \
       bash deploy/slurm/WinViT/WinViTInit.sh || { echo "======== variant $enc: fit_init FAILED (exit $?) ========"; return 1; }
-    [ -f "$INIT" ] || { echo "======== variant $enc: fit_init wrote no $INIT ========"; return 1; }
+    INIT="$(winvit_init_default)"
+    [ -n "$INIT" ] && [ -f "$INIT" ] || { echo "======== variant $enc: fit_init wrote no anc1024 start file ========"; return 1; }
   fi
   winvit_train_screen
   st=$?

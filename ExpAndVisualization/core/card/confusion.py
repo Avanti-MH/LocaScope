@@ -409,12 +409,12 @@ class RankedAndSeeded:
 
 
 FAMILY_DRAWS: int = 2                                          # photos drawn a stratum of the one-finds-the-other examples
-FAMILY_SEED: int = 20261205                                     # redrawn 2026-12-04 at the user's request after the first draw (seed 20261204) was seen
+FAMILY_SEED: int = 20261205                                     # the draws' seed (a redraw: the draw of seed 20261204 was seen first)
 FAMILY_GROUPS: Tuple[str, ...] = ('hard',)
 
 
 class OneFindsTheOther:
-    """Only the strata where exactly one row finds (hit) and the others do not, in the group `FAMILY_GROUPS` only (2026-12-04, written before the photos were seen): FAMILY_DRAWS
+    """Only the strata where exactly one row finds (hit) and the others do not, in the group `FAMILY_GROUPS` only (written before the photos were seen): FAMILY_DRAWS
     queries of each, `random.Random(f'{FAMILY_SEED}:{stratum label}').sample` over the qids sorted (the stratum label = `outcome_label`)."""
 
     def groups(self, groups: Sequence[str]) -> List[str]:
@@ -467,7 +467,7 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
     `select` says which figure's rows these are). One row per (chosen query,
     row id, slot): slot 0 = the true place (its centre-aligned score, z and rank), slots 1..TOP = its confusers, the negatives from the highest score down, one whose top-left
     is within `same_place_px` (Chebyshev) of a higher one skipped. A confuser's rank is on the true place's scale: 1 + the weight of the negatives above it, + 1 when the true
-    place's score is above it (2026-12-04; it used to leave the true place out, so a confuser below the true place showed the same rank 1). `chosen` says how the query was taken (`chosen_label`), `draw` its place in that order."""
+    place's score is above it, so a confuser below the true place ranks after it. `chosen` says how the query was taken (`chosen_label`), `draw` its place in that order."""
     if not rows:
         return pd.DataFrame(columns=list(CONFUSER_COLUMNS))
     selection: Selection = SELECTIONS[select]

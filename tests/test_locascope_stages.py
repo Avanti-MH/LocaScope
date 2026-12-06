@@ -1101,7 +1101,7 @@ def learned_checks() -> bool:
     check('loftr-builtin scales the crop to a long side of 840 (side 0 is loftr)', loftr_builtin_scales_to_840)
 
     def roma_native_size() -> None:
-        # `roma`: the images at their own size, coarse only, the pair of ONE size (zero padding breaks the coarse match: ExpDiagRoma 881096): a shifted view found at 560 (both
+        # `roma`: the images at their own size, coarse only, the pair of ONE size (zero padding breaks the coarse match): a shifted view found at 560 (both
         # rotations) and at 1120; a pair of two sizes is refused (nothing is padded); a size that is no multiple of 14 is refused
         finder: Any = PointLocalizer(stage3_localization.recipe('roma:ransac-ncc-stop')[2], device).finder
         shift: Tuple[int, int] = (56, 42)

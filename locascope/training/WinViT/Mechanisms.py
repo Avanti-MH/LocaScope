@@ -75,7 +75,7 @@ RETIRED: Dict[str, Retired] = {
 
 
 def _reading_order() -> List[str]:
-    '''The abbreviations of `MECHANISMS` with every retired one placed after the one it follows: the order a code written in the old days reads in.'''
+    '''The abbreviations of `MECHANISMS` with every retired one placed after the one it follows: the order a code that names retired mechanisms reads in.'''
     order: List[str] = list(MECHANISMS)
     for abbr, old in RETIRED.items():
         order.insert(order.index(old.after) + 1, abbr)

@@ -35,7 +35,7 @@ LABELS: Dict[str, str] = {
 
 #: the simulators' own FoVs (`<sim>:raw`, one draw a query): the simulators A_phenomenon uses, seen in WinViT's training (bench, bench-real) and not seen. Scored on tile256 by M1Real,
 #: on fov by A_phenomenon.
-RAW_SIMS: Tuple[str, ...] = ()      # held (budget, 2026-12-02): set back to tuple(native_source(d) for d in ('sim-bench', 'sim-bench-real', 'sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')) when the raw sims are scored (WAITING.md)
+RAW_SIMS: Tuple[str, ...] = ()      # empty while the raw sims are not scored (budget, WAITING.md); scored: tuple(native_source(d) for d in ('sim-bench', 'sim-bench-real', 'sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft'))
 
 
 def run(exp: Experiment, mode: str, run_kind: str) -> int:

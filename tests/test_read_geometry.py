@@ -195,7 +195,7 @@ def t_the_reserve_holds_the_camera_read_and_is_tight():
 
 def t_the_old_manifest_reserve_does_not_hold_it():
     """The decoy: the footprint alone. At rung 32 the read overhangs by about
-    the whole margin -- the 1697 px measured on bracs/test."""
+    the whole margin."""
     plan = _plan(32)
     read = FovGeometry.of(TILE, TILE, 32).read_rect(0, 0, rotates=True)
     m = _margin_of(plan)

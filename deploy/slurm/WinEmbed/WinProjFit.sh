@@ -33,8 +33,9 @@ source deploy/slurm/_env.sh    # HF_HOME; must be exported before python starts
 #        deploy/slurm/WinEmbed/WinProjFit.sh                                                       # 2 slides, 200 windows, dim 512; its own weights, cache and result
 #    DRY_RUN=1 bash deploy/slurm/WinEmbed/WinProjFit.sh                                            # the settings; opens nothing
 #
-#  The weights are written to <results>/WinEmbed/weights/ (WinEmbed/weights/pure-train--<encoder>--<pooling>--pca512--best.pt, ...), where
-#  the arms `<encoder>:WinEmbed::<pooling>+pca512` read them. Submit from LocaScope/ (the script has no cd).
+#  The weights are written to <out>/weights/WinConv/pure-train--<encoder>--<pooling>--pca512--best.pt, ... (<out> is result/<job name>/ for an Exp* or
+#  Smoke* job, result/WinEmbed/ for any other name; a run is refused when they are there, a smoke run clears its own weights/ and state/ first). The arms
+#  `<encoder>:WinEmbed::<pooling>+pca512` read them from model_weights/<tier>/stage2/WinConv/ (the user copies them). Submit from LocaScope/ (the script has no cd).
 #
 #  Every flag of fit_proj.py and of cli/train.py can be given in EXTRA, e.g. EXTRA="--windows-per-level 2000".
 # =============================================================================
@@ -59,10 +60,20 @@ if [ "$SMOKE" = "1" ]; then
       Smoke*) ;;
       *) echo "SMOKE=1 needs a job name that starts with Smoke: sbatch -J SmokeWinProjFit ..."; exit 2 ;;
     esac
+    # a smoke run starts from nothing: its own weights/ and state/ are cleared (a Smoke folder only), or it would be refused as taken
+    case "$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME" in
+      */result/Smoke*) rm -rf "$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME/weights" "$LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME/state" ;;
+      *) echo "smoke clear: not a Smoke folder"; exit 2 ;;
+    esac
     EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME --feature-cache-job $SLURM_JOB_NAME $EXTRA"
   fi
   EXTRA="--min-windows-per-dim 0.1 $EXTRA"       # 2 slides give few windows at a coarse level
 fi
+# An experiment (job name Exp*) keeps its weights under result/<job name>/, as a smoke run does. Its level features are the shared ones (result/cache/WinEmbed/),
+# which a real run reads too: only a smoke run has a cache of its own.
+case "${SLURM_JOB_NAME:-}" in
+  Exp*) [ "$DRY_RUN" != "1" ] && EXTRA="--out $LOCASCOPE_OUTPUT_ROOT/result/$SLURM_JOB_NAME $EXTRA" ;;
+esac
 
 # One process per GPU the job was given (`torchrun`), two nodes: a torchrun on each, joined at the first (as WinEmbed.sh).
 GPUS="${SLURM_GPUS_ON_NODE:-1}"

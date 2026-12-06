@@ -6,7 +6,7 @@
 #SBATCH --nodes=1                        # Number of nodes
 #SBATCH --gpus-per-node=8                # all 8 GPUs of the node: one RealTest task per GPU
 #SBATCH --cpus-per-task=96               # 12 per GPU (the H200 cap per GPU), split by hand below
-#SBATCH --mem=400G                       # measured peak 133 GB (859107)
+#SBATCH --mem=400G                       # above the host peak of about 133 GB
 #SBATCH --ntasks-per-node=1              # Tasks per node
 #SBATCH -o ../log/%x        # STDOUT: the main log; at the end every task log is appended to it and removed
 #SBATCH -e ../log/%x        # STDERR

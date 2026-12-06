@@ -97,8 +97,8 @@ def dist_init() -> Tuple[int, int, int]:
     # so a long timeout only lets a slow one be slow
     minutes: int = int(os.environ.get('DIST_TIMEOUT_MIN', '180'))
     dist.init_process_group('nccl' if torch.cuda.is_available() else 'gloo', timeout=timedelta(minutes=minutes))
-    # NCCL connects its processes at the FIRST collective, which would be minutes into the first epoch (job 614353: "No route
-    # to host" to one node, found only after the first visit was made). A barrier now finds a bad link at the start.
+    # NCCL connects its processes at the FIRST collective, which would be minutes into the first epoch: this barrier finds
+    # a bad link at the start.
     dist.barrier(device_ids=[local] if torch.cuda.is_available() else None)
     return rank, world, local
 

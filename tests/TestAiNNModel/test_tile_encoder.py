@@ -102,11 +102,10 @@ class _Vector(torch.nn.Module):
 class _Tokens(torch.nn.Module):
     """-> [B, T, D]. Every token of every sample is distinguishable.
 
-    Keyed on the sample's CONTENT and not on its position in the batch. The
-    first version used arange(batch_size), which made the output depend on where
+    Keyed on the sample's CONTENT and not on its position in the batch: a
+    position key (arange(batch_size)) would make the output depend on where
     a tile landed in a batch -- the exact thing a real model cannot do, and the
-    exact thing t_batching_does_not_reorder exists to detect. It reported a
-    difference of 400 and it was right to.
+    exact thing t_batching_does_not_reorder exists to detect.
     """
     def forward(self, x):
         who = x.mean(dim=(-3, -2, -1)).view(-1, 1, 1) * 1000.0
@@ -1125,6 +1124,26 @@ def t_layer_tokens_stand_in_for_a_tensor():
     assert cat_tokens([toks.last, toks.last]).shape[0] == 6
 
 
+def t_a_vector_model_exit_is_its_features() -> str:
+    """encode_raw of a vector model gives its features() [N, D] in order; cls pooling hands that on; every grid pooling and a
+    layer mix refuse it."""
+    from locascope.core.networks.Features import encode_raw                                 # noqa: PLC0415
+    from locascope.core.networks.Pooling import Pooling, PoolingConfig                      # noqa: PLC0415
+    encoder: FakeEncoder = enc('vector', pooling='identity')
+    batch: torch.Tensor = torch.from_numpy(_textured(5, 16, seed=3))
+    cpu: torch.device = torch.device('cpu')
+    raw: torch.Tensor = encode_raw(encoder, batch, 2, cpu)                 # chunks of 2: 2 + 2 + 1
+    assert raw.shape == (5, DIM) and torch.allclose(raw, encoder.features(batch), atol=1e-6)
+    assert torch.equal(Pooling(PoolingConfig(kind='cls', in_dim=DIM))(raw, 0), raw)
+    wide: int = 16                                                         # attn pooling needs in_dim divisible by its 8 heads
+    wide_raw: torch.Tensor = torch.zeros(5, wide)
+    kind: str
+    for kind in ('avg', 'max', 'attn', 'passthrough'):
+        _refused(lambda k=kind: Pooling(PoolingConfig(kind=k, in_dim=wide))(wide_raw, 0), ValueError)
+    _refused(lambda: encode_raw(encoder, batch, 2, cpu, layers=(0,)), TypeError)
+    return f'raw {tuple(raw.shape)}'
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 
 def main() -> int:
@@ -1199,6 +1218,7 @@ def main() -> int:
     check("pooling's mix is the head's",      t_the_pooling_mix_is_the_heads_mix)
     check('the mix refuses what it cannot read', t_the_pooling_mix_refuses_what_it_cannot_read)
     check('LayerTokens stand in for a tensor', t_layer_tokens_stand_in_for_a_tensor)
+    check('a vector model: encode_raw = features, cls passes it', t_a_vector_model_exit_is_its_features)
 
     print('_vit_model_spec')
     check('the model is never the wrapper',   t_the_model_is_never_the_wrapper)

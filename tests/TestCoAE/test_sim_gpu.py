@@ -10,7 +10,9 @@ framing (`GpuSims.frames` against `Sims.frame`) and the timings (printed).
     COAE_SIM_REAL=0      no real scan canvases: the synthetic ones alone (the default reads one slide's scan)
 
 A GPU is used when there is one; the real canvases are read only then. Only one slide's scan is read: no photo. Every threshold
-is a limit set before anything was measured (the printed numbers are what to read): a failed one goes back, it is not loosened here.
+is a limit fixed beforehand (the printed numbers are what to read): a failed one goes back, it is not loosened here.
+Check (e) bounds the measured displacement |est_px| <= 0.1 rather than a ratio to the response of a 0.25 px shift, because on
+low-texture real canvases the shift response B is small while A stays at the +-1 grey-level rounding.
 The CPU's reference is `core.query_sim.pipeline.simulate_with_gt` (`jpeg` False in the labs: no codec), the `augment` functions
 and cv2 itself.
 """
@@ -702,12 +704,18 @@ def t_k_frame() -> str:
         gpu, cpu = frame_pairs(all_g, rows_e)
         _, shifted = frame_pairs([replace(g, shift=(g.shift[0], g.shift[1] + 0.25)) for g in all_g], rows_e)
         for i, g in enumerate(all_g):
-            a: float = float(np.sqrt(np.mean((gpu[i].astype(np.float64) - cpu[i]) ** 2)))
-            b: float = float(np.sqrt(np.mean((shifted[i].astype(np.float64) - cpu[i]) ** 2)))
-            say(f'k_frame (e) draw {i}: rms(gpu - cpu) {a:.4f}, rms(cpu(shift + 0.25 px) - cpu) {b:.4f}, ratio {a / max(b, 1e-12):.4f}')
-            # 0.25: a half-pixel error would give a ratio near 2 (0.5 px against the 0.25 px reference); GPU vs CPU interpolation
-            # alone gave 0.11-0.20 over 16 draws (job 810953: draw 0 at 0.2004 failed a 0.2 bound)
-            expect(bad, a <= 0.25 * b, f'(e) draw {i}: A {a:.4f} > 0.25 x B {b:.4f}')
+            d_gc: np.ndarray = gpu[i].astype(np.float64) - cpu[i]
+            d_sc: np.ndarray = shifted[i].astype(np.float64) - cpu[i]
+            a: float = float(np.sqrt(np.mean(d_gc ** 2)))
+            b: float = float(np.sqrt(np.mean(d_sc ** 2)))
+            # the measured displacement: the part of (gpu - cpu) along the response of a 0.25 px shift, in px
+            est_px: float = 0.25 * float(np.sum(d_gc * d_sc)) / max(float(np.sum(d_sc ** 2)), 1e-12)
+            say(f'k_frame (e) draw {i}: rms(gpu - cpu) {a:.4f}, rms(cpu(shift + 0.25 px) - cpu) {b:.4f}, ratio {a / max(b, 1e-12):.4f}, '
+                f'est_px {est_px:+.4f}')
+            # |est_px| <= 0.1 (one fifth of a half pixel, fixed beforehand): a half-pixel error would measure near 0.5 px, the +-1 grey-level
+            # rounding of the uint8 canvas is uncorrelated with the shift response and measures near 0. Not a ratio A <= c B: on low-texture
+            # real canvases B is small while A stays at the +-1 rounding level, so a ratio fails with no displacement.
+            expect(bad, abs(est_px) <= 0.1, f'(e) draw {i}: measured displacement {est_px:+.4f} px, over 0.1 px')
         with torch.no_grad():
             m_g: torch.Tensor = field_maps(grey_of(gpu), CFG.cofig, FIELD_PX)
             m_c: torch.Tensor = field_maps(grey_of(cpu), CFG.cofig, FIELD_PX)

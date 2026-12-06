@@ -49,14 +49,14 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import (Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional,
-                    Sequence, Tuple)
+                    Sequence, Set, Tuple)
 
 import numpy as np
 import torch
 
 from locascope.core.cache import Cache                                                           # noqa: E402
 from locascope.core.config.ConfigArgs import add_config_args, config_from_args          # noqa: E402
-from locascope.core.config.ConfigIdentity import file_fingerprint, record, short_id                          # noqa: E402
+from locascope.core.config.ConfigIdentity import file_fingerprint, record, short_id, weights_key             # noqa: E402
 from locascope.core.pipeline import LocaScopePipeline, construct_stage        # noqa: E402
 from locascope.core.tiles.PatchingLib import QueryPatchContainer                       # noqa: E402
 from locascope.core.tiles.TileSampler import PlanSpec                                  # noqa: E402
@@ -90,57 +90,74 @@ _NOT_FLAGS = {1: ('encoder', 'mask_cfg', 'sampler_cfg', 'levels'),
               2: ('phases', 'tiles', 'source'), 3: ('ops',)}
 
 
-def weights_of_config(cfg: Any) -> List[str]:
-    """Every checkpoint file a config reads, nested configs and chains included: each `weights` field that
-    names a file, and what `weights_files()` lists. Sorted, once each."""
-    found: set = set()
+def checkpoints_of_config(cfg: Any) -> List[Tuple[str, str]]:
+    """`(role, name)` of every checkpoint a config reads, nested configs and chains included, SORTED BY ROLE. The role is where the
+    config holds the checkpoint: the dotted field path (`encoder.weights`, `mask_cfg.seg.weights`, `weights`), `[i]` for an item of a
+    tuple or list, `weights_files()[i]` for one a config lists. The order of a config's checkpoints therefore never depends on how
+    their names are written (a logical name or `{<absolute path>}`): their content, in this order, is the stage's id (`stage_hexid`).
+    A name met under two roles is kept under the first."""
+    found: List[Tuple[str, str]] = []
 
-    def walk(obj: Any) -> None:
+    def walk(obj: Any, at: str) -> None:
         if isinstance(obj, (tuple, list)):
-            for item in obj:
-                walk(item)
+            i: int
+            item: Any
+            for i, item in enumerate(obj):
+                walk(item, f'{at}[{i}]')
         elif dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+            f: dataclasses.Field
             for f in dataclasses.fields(obj):
                 value: Any = getattr(obj, f.name)
+                role: str = f'{at}.{f.name}' if at else f.name
                 if f.name == 'weights' and isinstance(value, str) and value:
-                    found.add(value)
+                    found.append((role, value))
                 else:
-                    walk(value)
+                    walk(value, role)
             listed: Any = getattr(obj, 'weights_files', None)
             if callable(listed):
-                found.update(listed())
+                j: int
+                name: str
+                for j, name in enumerate(listed()):
+                    found.append((f'{at}.weights_files()[{j}]' if at else f'weights_files()[{j}]', name))
 
-    walk(cfg)
-    return sorted(found)
+    walk(cfg, '')
+    out: List[Tuple[str, str]] = []
+    seen: Set[str] = set()
+    role: str
+    name: str
+    for role, name in sorted(found):
+        if name not in seen:
+            seen.add(name)
+            out.append((role, name))
+    return out
+
+
+def weights_of_config(cfg: Any) -> List[str]:
+    """Every checkpoint file a config reads (`checkpoints_of_config`), by name: sorted, once each."""
+    return sorted({name for _, name in checkpoints_of_config(cfg)})
 
 
 def stage_hexid(cfg: Any, also_id: tuple = ()) -> str:
     """The hex id of a stage's entry: the config's identity, `also_id` (the mask ...) and the CONTENT of every
     checkpoint the config reads, so a retrained file under the same name is another entry and a renamed
-    file with the same bytes is the same one. A checkpoint that is not there is a part of its own (the
-    build fails on it later). A config that reads none keeps the id it had."""
-    from locascope.core.stage1_estimation.StageInterface import weights_path    # noqa: PLC0415
-    prints: List[str] = []
-    for name in weights_of_config(cfg):
-        try:
-            prints.append(f'weights={file_fingerprint(weights_path(name))}')
-        except OSError:
-            prints.append(f'weights={name}:missing')
+    file with the same bytes is the same one; the checkpoints in the order of their roles in the config
+    (`checkpoints_of_config`), never of their names. A checkpoint that is not there raises MissingWeights (every
+    missing one named): a run stops before its first photo. A config that reads none keeps the id it had."""
+    from locascope.core.weights import require                              # noqa: PLC0415
+    roles: List[Tuple[str, str]] = checkpoints_of_config(cfg)
+    found: Dict[str, str] = require([name for _, name in roles])
+    prints: List[str] = [f'weights={file_fingerprint(found[name])}' for _, name in roles]
     if not also_id and not prints:
         return cfg.identity_id()
     return short_id([cfg.identity_id(), *also_id, *prints])
 
 
 def weights_prints(cfg: Any) -> Dict[str, str]:
-    """`{'weights[<file>]': fingerprint}` of every checkpoint `cfg` reads, for its record."""
-    from locascope.core.stage1_estimation.StageInterface import weights_path    # noqa: PLC0415
-    out: Dict[str, str] = {}
-    for name in weights_of_config(cfg):
-        try:
-            out[f'weights[{name}]'] = file_fingerprint(weights_path(name))
-        except OSError:
-            out[f'weights[{name}]'] = 'missing'
-    return out
+    """`{'weights[<name>]': fingerprint}` of every checkpoint `cfg` reads, for its record. MissingWeights as `stage_hexid`."""
+    from locascope.core.weights import require                              # noqa: PLC0415
+    names: List[str] = weights_of_config(cfg)
+    found: Dict[str, str] = require(names)
+    return {weights_key(n): file_fingerprint(found[n]) for n in names}
 
 
 def phase_ids(cfg: Any, also_id: tuple = ()) -> List[Tuple[str, str]]:
@@ -442,8 +459,7 @@ def matching_rotation(rot_deg) -> int:
     """The stage-2 rotation that turns a photo taken at `rot_deg` back upright:
     `(360 - rot_deg) mod 360`. Stage 2 turns the query with `np.rot90`
     (counter-clockwise) and the camera turned the photo the other way, so 90
-    and 270 swap and 0 and 180 stay -- measured, a 270 photo found at rank 1
-    under rotation 90."""
+    and 270 swap and 0 and 180 stay."""
     return (-int(round(float(rot_deg)))) % 360
 
 

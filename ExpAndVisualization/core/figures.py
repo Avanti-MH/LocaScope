@@ -91,8 +91,7 @@ LABELS_MAX: int = 4                      # direct labels on population points
 TITLE_CHAR_EM: float = 0.6               # the width of a title's average character in font sizes (a little wide, so a wrapped line stays inside the figure)
 
 #: domain family -> its hue, one table for every figure (validated palette, light surface); the family of a domain is `family_of`
-#: (2026-12-04: ood-soft, only-blur, only-colour and imaging have fixed hues, so a figure's colours do not depend on which families appear first; only-blur and only-colour keep the
-#: colours the B figures already showed)
+#: (fixed hues, so a figure's colours do not depend on which families appear first)
 FAMILY_HUES: Dict[str, str] = {'wsi': '#257de0', 'photo': '#f47230', 'sim-bench': '#00b894', 'sim-bench-real': '#6a4ce2', 'sim-ad-chroma4': '#008a17', 'sim-ood-heavy': '#ee7fac',
                                'sim-ood-soft': '#8c564b', 'sim-only-blur': '#f2a600', 'sim-only-colour': '#ec4647', 'sim-imaging': '#5a6b7a'}
 #: the hues a further family takes, in order of first appearance; they running out raises (fold the figure into small multiples, no new hues)

@@ -286,7 +286,7 @@ class SafeSlide(openslide.OpenSlide):
 
         Printed once where the scale is first resolved. Every slide here has
         anisotropic pixels, so the size of that anisotropy decides whether
-        results from before this unification are still comparable: 0.04% is
+        runs that resolve the scale differently are comparable: 0.04% is
         noise, 4% is a different experiment.
         """
         properties = self.properties

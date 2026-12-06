@@ -23,7 +23,7 @@ from ExpAndVisualization.core.contract import TILE, Condition
 from ExpAndVisualization.core.slides.reading import grey_np
 
 SCALES: Tuple[float, ...] = (0.71, 0.80, 0.89, 0.95, 1.05, 1.12, 1.25, 1.41)      # `H*s<f>`: the H tile magnified by f
-TURNS: Tuple[int, ...] = (2, 5, 10, 20)   # `H*r<d>`: the H tile turned d degrees more (10, 20: C1 / D1's turn axis, 2026-12-03)
+TURNS: Tuple[int, ...] = (2, 5, 10, 20)   # `H*r<d>`: the H tile turned d degrees more (10, 20: C1 / D1's turn axis)
 SAME_PX: float = 24.0             # level-0 px: an H must put the photo's centre within this of the checklist's confirmed place
 BOX_MARGIN: int = 32              # level-0 px added each side of the footprint box
 

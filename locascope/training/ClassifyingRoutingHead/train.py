@@ -519,7 +519,7 @@ class _Baseline2Model:
         names = heads_for(args.heads, 2)
         # `--dtype` governs the FROZEN ENCODER's inference precision here --
         # fp16 forward, no gradient, the same case `TileEncoder` was built
-        # for (cos=0.99995 against fp32, log/TODO.log). It does NOT reach
+        # for (its output matches fp32 to float rounding). It does NOT reach
         # `head_cfg` below: see the comment there for why that is a different
         # question with a fixed answer, not a knob.
         #

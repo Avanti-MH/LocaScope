@@ -246,8 +246,8 @@ MASK_RECIPES: Dict[str, TissueMaskConfig] = {
             model=ModelConfig(source='torchvision', arch=HEST_ARCH,
                               dtype='fp32', weights=None)),
         min_region_ratio=0.01, merge=True),
-    # HEST fine-tuned on HEST + anchored uni2_pca labels (training/HestFt, run hestft-dcf7c6d2dc724020 = recipe v2 as it was then (its ink_edits an absolute path; the recipe's id is now c330d302de4e06b1): the A-D teacher,
-    # the user's hand-painted ink, crops at ds 4, 8, 16; 100 @pure-train slides, 9000 steps; best.pt = ckpt_8100 copied to model_weights).
+    # HEST fine-tuned on HEST + anchored uni2_pca labels (training/HestFt): the A-D teacher,
+    # the user's hand-painted ink, crops at ds 4, 8, 16; 100 @pure-train slides, 9000 steps.
     # Same network, read and ds as `hest`;
     # only the weights differ, so its seg_id differs by the weights' content.
     'hest_ft': TissueMaskConfig(
@@ -257,12 +257,12 @@ MASK_RECIPES: Dict[str, TissueMaskConfig] = {
             model=ModelConfig(source='torchvision', arch=HEST_ARCH,
                               dtype='fp32', weights=os.path.join(MODEL_WEIGHTS_DIR, 'hest_tissue_seg', 'hestft-v2-dcf7c6d2.pt'))),
         min_region_ratio=0.01, merge=True),
-    # UNI2-PCA, the one recipe (the plain stratified fit with every tile encoded is not used: on Ki67 MRXS it
-    # fitted PC1 to the scanner's camera frames, 28-33 % "tissue", IoU 0.08-0.17 with HEST ds 4):
+    # UNI2-PCA, the one recipe (not the plain stratified fit with every tile encoded: on a Ki67 MRXS that fit
+    # can put PC1 on the scanner's camera frames):
     #   fit_tissue_frac=0.5   half the fit sample from tiles HEST ds 4 calls tissue
     #   unscanned_margin=0    a tile touching the canvas the scanner never photographed is background, not encoded
     #   skip_blank_sd=2.0     a tile of flat glass with flat glass all around (grey sd < 2 at ds 8) is background, not
-    #                         encoded: no HEST-tissue tile was ever skipped on the three Ki67 slides measured
+    #                         encoded
     #   stored_components=1   only PC1 beside the mask (what it is a threshold of)
     'uni2_pca': TissueMaskConfig(
         seg=Uni2PcaSegConfig(

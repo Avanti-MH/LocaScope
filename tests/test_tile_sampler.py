@@ -438,7 +438,7 @@ def t_a_disjoint_lattice_overlaps_nothing_and_the_random_arm_does():
     """The measurement the module claims. Not a tolerance -- a decoy.
 
     The lattice at `step == 1.0` cannot produce an overlapping pair; the
-    sampler it replaced produced 202,420 of them over the real corpus. Both
+    random arm does produce them. Both
     arms run the same gate and the same selection here, so the only difference
     is where the candidates came from.
     """
@@ -560,9 +560,8 @@ def t_buckets_cut_where_the_edges_say():
     assert names == ('bg00_15', 'bg15_30', 'bg30_50', 'bg50_70', 'bg70_85',
                      'bg85_95', 'bg95_100'), names
     # float64 on purpose: this is the FUNCTION's contract, and 0.15, 0.30,
-    # 0.85 and 0.95 are none of them representable in float32. The first run of
-    # this test used float32 and 0.95 arrived as 0.9499999881, one bucket low
-    # -- the test was wrong and the code was right.
+    # 0.85 and 0.95 are none of them representable in float32 (0.95 arrives as
+    # 0.9499999881, one bucket low).
     score = np.array([0.0, 0.1499, 0.15, 0.2999, 0.30, 0.4999, 0.50,
                       0.6999, 0.70, 0.85, 0.9499, 0.95, 0.999, 1.0], np.float64)
     got = [names[i] for i in assign_buckets(score, edges)]

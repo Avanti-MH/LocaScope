@@ -1,6 +1,6 @@
 """The CoAE feature provider: `coae:<run directory>[@e<k>]:<usage>`, the cosine of the unit vectors of usage `usage` (`coae_usages`:
 `ArmSpec.COAE_PARTS` and the `cofig_desc`, `fm_head_cofig_desc` that live here only) of the run's last checkpoint (`CoaeConfig.last_checkpoint`), or of its
-epoch `k` (`weights/epoch<k>.pt`). The runs that read ONE FM read the shared FM encoder's trunk (`trunks.shared_pool`, `FmTokens.share`; `CoaeGroup`): a batch goes through
+epoch `k` (`epoch<k>.pt`); a checkpoint is read by its logical name `CoAE/<run directory>/epoch<k>.pt` (`locascope.core.weights`). The runs that read ONE FM read the shared FM encoder's trunk (`trunks.shared_pool`, `FmTokens.share`; `CoaeGroup`): a batch goes through
 the FM once however many networks read it.
 The heavy CoAE modules are imported where they are used, so that importing the features package does not load the training code."""
 from __future__ import annotations
@@ -14,7 +14,9 @@ import numpy as np
 import torch
 import torch.nn.functional as TF
 
+from locascope.core.backbones.CoaeUsages import coae_checkpoint_name
 from locascope.core.config.ConfigIdentity import file_fingerprint, versions_of
+from locascope.core.weights import resolve_weights
 from locascope.paths import RESULT_DIR
 
 from ExpAndVisualization.core.contract import FeatureIdentity, ScoreKind
@@ -22,7 +24,7 @@ from ExpAndVisualization.core.features.registry import FEATURES, Memo
 from ExpAndVisualization.core.features.trunks import shared_pool
 from ExpAndVisualization.core.registry import register
 
-COAE_RUNS: Path = Path(RESULT_DIR) / 'CoaeTrain'                                    # <dir>/weights/<checkpoint>.pt: a CoAE run's checkpoint
+COAE_RUNS: Path = Path(RESULT_DIR) / 'CoaeTrain'                                    # <dir>/: what the training wrote of a run (val.tsv); its checkpoints are read by name
 COAE_BATCH: int = 256                                                               # tiles a CoaeNet step
 UNIT_CHUNK: int = 16384                                                             # candidate rows a step of the unit vectors and of the cosines
 
@@ -176,7 +178,8 @@ def run_key(dirname: str, epoch: Optional[int]) -> str:
 def checkpoint_path(dirname: str, epoch: Optional[int]) -> Path:
     """The checkpoint of run `dirname`: its last (`CoaeConfig.last_checkpoint`), or epoch `epoch`'s."""
     from locascope.training.CoAE.Config import config_of_dir
-    return COAE_RUNS / dirname / 'weights' / (config_of_dir(dirname).last_checkpoint if epoch is None else f'epoch{epoch}.pt')
+    ckpt: str = config_of_dir(dirname).last_checkpoint if epoch is None else f'epoch{epoch}.pt'
+    return Path(resolve_weights(coae_checkpoint_name(dirname, ckpt)))
 
 
 def parse_coae(arg: str) -> Tuple[str, Optional[int], str]:

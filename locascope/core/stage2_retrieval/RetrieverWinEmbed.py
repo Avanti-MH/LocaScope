@@ -40,12 +40,13 @@ import torch
 from locascope.core.config.ConfigIdentity import register
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.backbones.TileEncoder import TileEncoder, TileEncoderConfig, encoder_config
-from locascope.core.stage1_estimation.StageInterface import EstMppResult, weights_path
+from locascope.core.stage1_estimation.StageInterface import EstMppResult
 from locascope.core.stage2_retrieval.Context import (LATTICES, GridSource, LevelFeatures, QueryFeatures, WindowSearch,
                                       first_phase_output, top_candidates)
 from locascope.core.stage2_retrieval.Retriever import EncoderPool, RetrievalOutput, Retriever, RetrieverConfig
 from locascope.core.stage2_retrieval.StageInterface import ROTATIONS, Candidate, CandidateSet
 from locascope.core.tiles.PatchingLib import PatchGrid
+from locascope.core.weights import resolve_weights
 
 
 @register('retriever_winembed')
@@ -82,12 +83,12 @@ class RetrieverWinEmbedConfig(RetrieverConfig):
 WINEMBED_RECIPES: Dict[str, RetrieverWinEmbedConfig] = {
     'uni2-avg': RetrieverWinEmbedConfig(
         encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
-        weights='WinEmbed/weights/pure-train--uni2--cls_avg--winembed--best.pt',      # job 814054, the gigapath-avg run's arguments
+        weights='WinConv/pure-train--uni2--cls_avg--winembed--best.pt',               # trained with the gigapath-avg weights' arguments
         tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, band=256, embedder='', edge_px=0),
     # gigapath `cls_avg`, `--stage2 winembed:gigapath-avg`. The weights' content is identity (through the stage's id).
     'gigapath-avg': RetrieverWinEmbedConfig(
         encoder=encoder_config('gigapath', pooling='cls_avg').with_model(dtype='fp16'),
-        weights='WinEmbed/weights/pure-train--gigapath--cls_avg--winembed--best.pt',
+        weights='WinConv/pure-train--gigapath--cls_avg--winembed--best.pt',
         tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, band=256, embedder='', edge_px=0),
 }
 
@@ -113,7 +114,7 @@ class WindowEmbeddings:
     def loaded(self, device: Any, pooling: str) -> torch.nn.Module:
         if self.model is None:
             from locascope.core.networks.Checkpoints import build_rerank_from_checkpoint       # noqa: PLC0415
-            self.model, self.ckpt = build_rerank_from_checkpoint(weights_path(self.weights), device)
+            self.model, self.ckpt = build_rerank_from_checkpoint(resolve_weights(self.weights), device)
         assert self.ckpt is not None
         if self.ckpt['pooling'] != pooling:
             raise ValueError(f'{self.weights} reads {self.ckpt["pooling"]!r} features and the encoder gives '

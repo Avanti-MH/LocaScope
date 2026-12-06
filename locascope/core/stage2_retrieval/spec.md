@@ -44,7 +44,7 @@ config 就是同一個 cache entry。本文件以下講的是**方法本身**（
 | **Arch 2　`LogLoRet-{ContextEn}-{GlobalEn}[+no-match]`**（pair 打分器） | 推廣 S5 `TileGT`、S2net `CorrNet` | FoV 與窗口經共用的 ContextEn，雙向 cross-attention，每個 head 的證據（aligned、margin、雙向一致、dustbin、coverage、entropy、match feature）合成一個分數；no-match：`dustbin`／`sinkhorn`／`sigmoid`；證據在 tile 上的聚合 `evidence_agg` 預設 `attn`。分數依賴 query，窗口端不能 cache，所以接在 Phase $\ge 2$ | `RerankerLogLoRet` |
 | **TilePool** | 第一階段的 pooling 欄位 | `cls`、`cls_avg`、`cls_std`、`grid2x2`、`attnpool`（讀 patch token 的可學習池化，三階段訓練） | `locascope/core/networks/GloRet.py` |
 
-名稱、arm 文法與合法組合見 `proposal.md` §11；權重在 `<results>/GloRet/weights/<data>--<encoder>--<pooling>--<method>[--<no-match>]--<best|last>.pt`（`ArmSpec.learned_weights`）。
+名稱、arm 文法與合法組合見 `proposal.md` §11；權重是 logical name `<Family>/<file>`（或絕對路徑），由 `locascope.core.weights.resolve_weights` 在 `model_weights/{deploy,ablation}/stage<N>/` 之下找；檔名 `<data>--<encoder>--<pooling>--<method>[--<no-match>]--<best|last>.pt`。
 
 ### 統一訓練框架（`training/GloRet/`，細節在 `proposal.md` §9）
 

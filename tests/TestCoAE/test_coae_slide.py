@@ -515,6 +515,41 @@ def t_p_probe() -> str:
             f'{gap_line}')
 
 
+def _raises(fn: Callable[[], object]) -> bool:
+    """True when `fn` refuses: the token exits of a vector model raise TypeError (a gate) or NotImplementedError (the encoder's own)."""
+    try:
+        fn()
+    except (TypeError, NotImplementedError):
+        return True
+    return False
+
+
+def t_ct_trunk_exit() -> str:
+    """The deployed Uni2CoAE+xP2 read as a stage-1 encoder: a vector model of cls' (1536), equal to the `cls` usage; the token
+    exits refused; encode_raw hands the vector to cls pooling."""
+    from locascope.core.backbones.TileEncoder import encoder_config
+    from locascope.core.networks.Features import encode_raw
+    from locascope.core.networks.Pooling import Pooling, PoolingConfig
+    trunk: Any = encoder_config('Uni2CoAE+xP2').build(DEV)
+    trunk.check_tile(256)
+    tiles: torch.Tensor = torch.randint(0, 256, (6, 256, 256, 3), dtype=torch.uint8)
+    spec: Any = trunk.model_spec
+    assert (spec.kind, spec.dim, spec.feat_hw, spec.num_prefix) == ('vector', 1536, None, 0), spec
+    assert spec.dim == int(trunk.net.cls_dim)
+    raw: torch.Tensor = encode_raw(trunk, tiles, 4, DEV)
+    assert raw.shape == (6, 1536) and raw.dtype == torch.float32
+    usage: Any = encoder_config('Uni2CoAE+xP2', pooling='cls').build(DEV)
+    used: torch.Tensor = usage(tiles)
+    # the FM runs in bf16 and the chunking differs (4+2 vs 6), so equal up to bf16 noise: compare directions
+    cos: torch.Tensor = torch.nn.functional.cosine_similarity(raw, used.to(raw.dtype), dim=-1)
+    assert bool((cos >= 0.999).all()), float(cos.min())
+    assert torch.allclose(raw.norm(dim=-1), torch.ones(6, device=raw.device), atol=1e-4)
+    assert _raises(lambda: trunk.tokens(tiles)) and _raises(lambda: trunk.depth) and _raises(lambda: trunk.layer_tokens(tiles, [0]))
+    pooled: torch.Tensor = Pooling(PoolingConfig(kind='cls', in_dim=1536)).to(DEV)(raw, 0)
+    assert torch.equal(pooled, raw)
+    return f'cls\' {tuple(raw.shape)}'
+
+
 _TESTS = [t for n, t in sorted(globals().items()) if n.startswith('t_')]
 
 

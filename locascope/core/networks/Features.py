@@ -1,11 +1,12 @@
-'''Patches -> `[N, L, D]`, the shape `common.Head.Head` reads. Two routes:
+'''Patches -> the encoder's un-reduced exit: `[N, L, D]` for a token or spatial model (the shape `common.Head.Head` reads), `[N, D]` for
+a vector model. Two routes:
 `encode_raw` for a FROZEN encoder (inference only, chunked, no graph),
 `trunk_raw` for a FINE-TUNED trunk (a graph attached, not chunked).
 '''
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Sequence
+from typing import Callable, Dict, Sequence
 
 import torch
 
@@ -39,6 +40,16 @@ def cat_tokens(parts: Sequence) -> 'torch.Tensor | LayerTokens':
     return torch.cat(list(parts))
 
 
+#: The un-reduced exit of a FROZEN encoder by its kind (`ModelOutputSpec.kind`): a token model's tokens [N, T, D] (prefix
+#: first), a spatial model's map flattened to [N, H*W, C], a vector model's one vector a tile [N, D] (`features()`: nothing
+#: below it to read; `Pooling` passes it on as the tile's summary under `cls`).
+_RAW_EXITS: Dict[str, Callable[[object, torch.Tensor], torch.Tensor]] = {
+    'tokens':  lambda encoder, batch: encoder.tokens(batch),
+    'spatial': lambda encoder, batch: encoder.spatial(batch).flatten(2).transpose(1, 2),
+    'vector':  lambda encoder, batch: encoder.features(batch),
+}
+
+
 def encode_raw(encoder, patches: torch.Tensor, batch_size: int,
                device, layers: Sequence[int] = ()):
     '''FROZEN route. `patches` uint8 `[N, tile, tile, 3]` -> the encoder's
@@ -50,7 +61,8 @@ def encode_raw(encoder, patches: torch.Tensor, batch_size: int,
 
     `layers` (absolute 0-based blocks, the union every head in the call needs)
     returns a `LayerTokens` instead, from ONE forward per chunk; empty, the
-    default, returns the tensor.'''
+    default, returns the tensor. A vector model (`kind` 'vector') gives `[N, D]`:
+    its `features()`.'''
     kind = encoder.model_spec.kind
     if layers:
         if kind != 'tokens':
@@ -62,11 +74,8 @@ def encode_raw(encoder, patches: torch.Tensor, batch_size: int,
                              for s in range(0, len(patches), batch_size)]).to(device)
         by_block = {b: stacked[:, k] for k, b in enumerate(want)}
         return LayerTokens(last=by_block[last], layers=by_block)
-    out = []
-    for start in range(0, len(patches), batch_size):
-        batch = patches[start:start + batch_size]
-        out.append(encoder.tokens(batch) if kind == 'tokens'
-                   else encoder.spatial(batch).flatten(2).transpose(1, 2))
+    exit_of: Callable[[object, torch.Tensor], torch.Tensor] = _RAW_EXITS[kind]
+    out: list = [exit_of(encoder, patches[start:start + batch_size]) for start in range(0, len(patches), batch_size)]
     return torch.cat(out).to(device)
 
 

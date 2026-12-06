@@ -86,8 +86,8 @@ def needs_of(exp: Experiment) -> List[Need]:
             + [Need(f, 'twins', group=tuple(g)) for f in exp.features for g in exp.twin_groups])
 
 
-#: query/read threads when EXPVIS_WORKERS is not set. Measured on the PC (2026-12-04, two tile256 cells, warm cache): wall 125 s with 1 or 4 threads, 137-144 s with every
-#: cpu: the threads making the next cell took the cpu from the scoring thread. 4 keeps the query of a large cell parallel (1875 query tiles: 99 s on 1 thread, 14 s on every cpu; 4 not measured there).
+#: query/read threads when EXPVIS_WORKERS is not set: more threads take the cpu from the scoring thread, and 4 keeps the query of a
+#: large cell parallel.
 DEFAULT_WORKERS: int = 4
 
 

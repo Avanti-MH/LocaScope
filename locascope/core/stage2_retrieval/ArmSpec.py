@@ -6,7 +6,7 @@
 An arm is a RETRIEVER and then any number of RERANKERS, joined by `::` (no method reranks a list now, so an
 arm is a retriever alone). Each one is
 
-    [encoder:]Method::pooling[+operation][@K]
+    [encoder:]Method::pooling[+operation][{weights}][@K]
 
     encoder     which encoder reads the tiles; left out, the retriever's own (a reranker may name
                 another: it encodes what it needs itself). `uni2@t1024`: the retriever's FM encoder
@@ -18,6 +18,9 @@ arm is a retriever alone). Each one is
                 (`mean`, `geomean`, `dmean` the window's tiles' cosines combined), which way a score is
                 computed, which of its outputs the list is ordered by. A method with no such choice
                 has no `+`
+    {weights}   the checkpoint of a method that reads one the arm can name (`MethodInfo.weighted`: `WinEmbed`), after the
+                operation: `+<op>{<weights>}`, a logical name (`<Family>/<file>`, `core/weights`) or an absolute path; left
+                out, the method's default name. Identity is the file's content, so the path never changes an entry
     @K          keep the first K windows of the list this segment leaves. A retriever without it
                 hands over its whole production list (`--k`); a reranker without it keeps all it
                 was given. A list shorter than K is kept whole
@@ -42,7 +45,7 @@ vector usages: its weights are a `winembed` checkpoint trained on them). A pooli
 the query may move (a method with `MethodInfo.moves`: the sliding window; the px a multiple of the encoder's cell), `-M` searches the main lattice
 only (`split_pooling`); `-edge<px>` (after `-move`, before `-M`) grows each tissue region's box by that many level px (a multiple of the tile;
 `SlidingWindow` and `WinEmbed` on one vector a tile: `uni2:WinEmbed::cls_avg-edge1024+vit1024-<code>@300`). Which usages a method reads from a CoAE encoder is `COAE_READS`'s.
-`<Fm>CoAE+<arm>` (`<Fm>`: `Giga` | `Uni2`, `COAE_FMS`) names the checkpoint `CoaeTrain/<dir>/weights/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<arm>` being the training arm's code
+`<Fm>CoAE+<arm>` (`<Fm>`: `Giga` | `Uni2`, `COAE_FMS`) names the checkpoint `CoAE/<dir>/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<arm>` being the training arm's code
 (`CoaeConfig.arm`: `RP3`, `RN3`, `RP3.pool512.epochs12`, ...; it does not say the FM, the prefix does) and `<dir>` the directory of that run (`CoaeConfig.dir_name`:
 `large-mix-vref`, `large-mix-vref-nce`, `large-mix-vref-uni2-nce`, ...; it does say the FM), got by building the config the code and the FM name and asking it. It is the first part of an arm only: a part after it names its own
 encoder (`::gigapath:<Method>::<pooling>`). A learned encoder is an ENCODER FAMILY (`ENCODER_FAMILIES`): it parses its own names and says
@@ -59,7 +62,9 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tupl
 
 # the names of a CoAE checkpoint and its usages: no torch (`core/backbones/CoaeUsages.py`); re-exported here
 from locascope.core.backbones.CoaeUsages import (COAE_ARM, COAE_CELL_MAPS, COAE_DIR, COAE_FMS, COAE_MAP_BATCH, COAE_PARTS, COAE_TAG, COAE_TRAIN,
-                                                 COAE_WEIGHTS_DIR, ArmSyntaxError, coae_encoder, coae_encoder_name, coae_weights)   # noqa: F401
+                                                 ArmSyntaxError, coae_encoder, coae_encoder_name, coae_weights)   # noqa: F401
+# the families a weights name may be of, and the check of a written one: no torch (`core/weights/Registry.py`)
+from locascope.core.weights.Registry import WINCONV, WINVIT, check_name
 # the code of a trained WinViT (`+vit<width>-<code>`): its letter table is the training's, no torch
 from locascope.training.WinViT.Mechanisms import is_embedder
 
@@ -67,6 +72,10 @@ from locascope.training.WinViT.Mechanisms import is_embedder
 RAW: str = 'raw'
 
 SEP: str = '::'
+
+#: `{<weights>}` after a segment's operation: the checkpoint the arm names (`MethodInfo.weighted`).
+WEIGHTS_OPEN: str = '{'
+WEIGHTS_CLOSE: str = '}'
 
 #: A pooling written with this suffix searches the main lattice only (`cls_avg-M`).
 MAIN_ONLY: str = '-M'
@@ -118,6 +127,8 @@ class MethodInfo:
     op_form: str = ''
     #: its windows are whole tiles of a grid its config can grow (`-edge<px>` after the pooling)
     grows: bool = False
+    #: its config reads a checkpoint named by the arm (`{<weights>}` after the operation)
+    weighted: bool = False
 
 
 def split_pooling(text: str) -> Tuple[str, int, bool, int]:
@@ -236,6 +247,23 @@ def winembed_arch(op: str) -> str:
     return op
 
 
+#: The family of each table embedder's weights: the folder of WHO READS THEM. winembed, pca*, rand*: only WinEmbed arms, through
+#: WinEmbedder / WinProjector (core/networks/WinEmbedNet.py) -> WINCONV. anc*: WinViT's start, read by WinViT training (--init),
+#: WinViTDiag (Wa) and the `+anc<N>` arm, all as the WinViT network -> WINVIT. A trained `vit<N>-<code>` -> WINVIT (`embedder_family`).
+EMBEDDER_FAMILIES: Dict[str, str] = {'winembed': WINCONV, 'pca512': WINCONV, 'pca1024': WINCONV, 'pca512all': WINCONV,
+                                     'pca1024all': WINCONV, 'rand512': WINCONV, 'rand1024': WINCONV,
+                                     'anc512': WINVIT, 'anc1024': WINVIT}
+
+
+def embedder_family(arch: str) -> str:
+    """The family of the weights of the `<arch>` segment `arch`: the table's; WINVIT for a trained `vit<N>-<code>` (`is_embedder`);
+    ValueError otherwise."""
+    if arch in EMBEDDER_FAMILIES:
+        return EMBEDDER_FAMILIES[arch]
+    if not is_embedder(arch):
+        raise ValueError(f'no weights family for the embedder {arch!r}')
+    return WINVIT
+
 
 #: Every method an arm may name. The operations of a retriever are the same choice the stage makes
 #: (`SlidingWindow` is `SlidingWinSimRot`'s window score; `min` is the bench's alone). A method that reorders a
@@ -245,7 +273,7 @@ METHODS: Dict[str, MethodInfo] = {
     # first phase: they make the candidate list
     'SlidingWindow': MethodInfo(ops=('mean', 'geomean', 'min', 'dmean'), moves=True, grows=True),
     'WinEmbed':      MethodInfo(ops=tuple(k for k in WINEMBED_EMBEDDERS if k), op_optional=True, op_check=is_embedder, op_form='vit<width>-<code>',
-                                grows=True),
+                                grows=True, weighted=True),
     'PhaseTiles':  MethodInfo(ops=('localphase', 'congruency', 'grey'), raw=True),
     # second phase: it merges the windows of the list before it into boxes; `ops` are `MERGE_RECIPES`' keys (a test holds the two equal:
     # RetrieverMergeBoxes imports torch, which this file does not)
@@ -261,11 +289,14 @@ class Segment:
     encoder: str = ''
     cut: int = 0                       # @K; 0: none
     tile: int = DEFAULT_TILE           # @t<px> after the encoder: the tile the encoder reads (the retriever's alone)
+    weights: str = ''                  # {<weights>}: a logical name or an absolute path; '' = the method's default name
 
     def text(self, show_encoder: bool = True) -> str:
         tag: str = f'{TILE_TAG}{self.tile}' if self.tile != DEFAULT_TILE else ''
         head: str = f'{self.encoder}{tag}:' if self.encoder and show_encoder else ''
-        spec: str = self.pooling + (f'+{self.op}' if self.op else '') + (f'@{self.cut}' if self.cut else '')
+        spec: str = (self.pooling + (f'+{self.op}' if self.op else '')
+                     + (f'{WEIGHTS_OPEN}{self.weights}{WEIGHTS_CLOSE}' if self.weights else '')
+                     + (f'@{self.cut}' if self.cut else ''))
         return f'{head}{self.method}{SEP}{spec}'
 
 
@@ -319,6 +350,22 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
         raise ArmSyntaxError(f'{enc_name}{TILE_TAG}{tile}: a learned encoder reads {DEFAULT_TILE} px tiles (it was trained on them); '
                              f'{TILE_TAG}<px> is for an FM encoder (uni2, gigapath)')
     rest: str = spec_token
+    weights: str = ''
+    if WEIGHTS_OPEN in spec_token or WEIGHTS_CLOSE in spec_token:
+        # taken out first: a path may hold '@' and '+'. The error messages keep the text as it was written.
+        before, _, tail = spec_token.partition(WEIGHTS_OPEN)
+        weights, closed, after = tail.partition(WEIGHTS_CLOSE)
+        stray: bool = (WEIGHTS_CLOSE in before or WEIGHTS_OPEN in weights or WEIGHTS_OPEN in after or WEIGHTS_CLOSE in after)
+        if not closed or not weights or stray or '@' in before or (after and not after.startswith('@')):
+            raise ArmSyntaxError(f'{spec_token!r}: a segment names its weights once, `+<op>{WEIGHTS_OPEN}<weights>{WEIGHTS_CLOSE}[@K]`')
+        if not info.weighted:
+            raise ArmSyntaxError(f'{method} reads no checkpoint the arm can name; `{WEIGHTS_OPEN}<weights>{WEIGHTS_CLOSE}` is for '
+                                 f'{", ".join(m for m, i in METHODS.items() if i.weighted)}')
+        try:
+            check_name(weights)
+        except ValueError as e:
+            raise ArmSyntaxError(f'{spec_token!r}: {e}') from e
+        rest = before + after
     cut: int = 0
     if '@' in rest:
         rest, _, cut_text = rest.rpartition('@')
@@ -356,7 +403,7 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
     if info.ops and not plus and not info.op_optional:
         raise ArmSyntaxError(f'{method} needs one of its operations: {method}{SEP}{pooling}+{"|".join(info.ops)}')
     return Segment(method=method, pooling=pooling, op=op, encoder=encoder or (enc_name if first else ''),
-                   cut=cut, tile=tile if first else DEFAULT_TILE)
+                   cut=cut, tile=tile if first else DEFAULT_TILE, weights=weights)
 
 
 def _no_coae_after(seg: Segment) -> None:
@@ -368,7 +415,9 @@ def _no_coae_after(seg: Segment) -> None:
 
 def parse_arm(text: str, default_encoder: str = '') -> ArmSpec:
     """`ArmSpec` of `text`. `default_encoder` is the retriever's when the text names none; a reranker with
-    no encoder of its own is given the retriever's."""
+    no encoder of its own is given the retriever's. `+<op>{<weights>}` names the checkpoint of a weighted
+    method (`MethodInfo.weighted`): a logical name (`<Family>/<file>`) or an absolute path; identity is the
+    file's content, so the path never changes an entry."""
     tokens: List[str] = [t.strip() for t in text.strip().split(SEP)]
     if len(tokens) < 2 or len(tokens) % 2:
         raise ArmSyntaxError(f'{text!r}: an arm is `[encoder:]Method::pooling[+op]` repeated, joined by `::` '
@@ -411,9 +460,9 @@ RERANK_DATA: str = 'pure-train'
 
 
 def weights_name(encoder: str, pooling: str, arch: str, data: str = RERANK_DATA) -> str:
-    """`WinEmbed/weights/<data>--<encoder>--<pooling>--<arch>--best.pt`, where training writes them
-    (`Checkpoints.weights_name`, spelt here so an arm's config does not import torch)."""
-    return 'WinEmbed/weights/' + '--'.join((data, encoder, pooling, arch, 'best')) + '.pt'
+    """`<Family>/<data>--<encoder>--<pooling>--<arch>--best.pt`, the logical name of what training writes
+    (`embedder_family`; the file name is `Checkpoints.weights_name`'s, spelt here so an arm's config does not import torch)."""
+    return f'{embedder_family(arch)}/' + '--'.join((data, encoder, pooling, arch, 'best')) + '.pt'
 
 
 def _encoder(seg: Segment, pooling: str) -> Any:
@@ -472,7 +521,7 @@ def segment_config(seg: Segment, *, first: bool, topk_in: int, raw_topk: int, mi
             return RetrieverSlidingWinSimRotConfig(**common, score=seg.op, move_px=move, query_stride=stride, edge_px=edge)
         if seg.method == 'WinEmbed':
             from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig   # noqa: PLC0415
-            return RetrieverWinEmbedConfig(**common, weights=weights_name(seg.encoder, pooling, winembed_arch(seg.op)),
+            return RetrieverWinEmbedConfig(**common, weights=seg.weights or weights_name(seg.encoder, pooling, winembed_arch(seg.op)),
                                            embedder=seg.op, band=256, edge_px=written_edge)
         raise ValueError(f'{seg.method} is not a first-phase retriever')
     raise ValueError(f'{seg.method} is not a reranker')

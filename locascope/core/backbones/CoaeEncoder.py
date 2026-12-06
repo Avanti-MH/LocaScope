@@ -7,6 +7,9 @@
 The checkpoint's network reads a 256 px tile and its usage (the config's `pooling`) says what comes out: one unit vector (a key of
 `CoaeUsages.COAE_PARTS`: the sliding window and the window embedder read these as they read an FM's pooling), or the tile's latent cells (a key
 of `COAE_CELL_MAPS`: `encoder.cells(tiles)` [N, s, s, L], which the sliding window stitches into a map; `cell_geometry` says how they lie).
+The trunk (pooling '') hands out cls' (`COAE_TRUNK_USAGE`): `features(tiles)` [N, D] unit, the model's one vector a tile; `model_spec` is
+kind 'vector' of that width, so the token and spatial exits are refused by `TileEncoder`'s gates. `encoder_config('<Fm>CoAE+<arm>')` builds
+the trunk's config (`config_of_name`).
 
 The key of the encoder in a pool is its trunk (`Retriever.trunk_id`): the config without its pooling and the checkpoint it reads
 (`checkpoints()`), so two checkpoints are two encoders.
@@ -19,10 +22,11 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import torch
 
-from locascope.core.backbones.CoaeUsages import COAE_CELL_MAPS, COAE_FMS, COAE_PARTS, CoaeCellMap, coae_encoder_name
-from locascope.core.backbones.TileEncoder import CellGeometry, TileEncoder, TileEncoderConfig
+from locascope.core.backbones.CoaeUsages import (COAE_CELL_MAPS, COAE_FMS, COAE_PARTS, COAE_TRUNK_USAGE, CoaeCellMap, coae_encoder,
+                                                 coae_encoder_name, coae_weights)
+from locascope.core.backbones.TileEncoder import CellGeometry, ModelOutputSpec, TileEncoder, TileEncoderConfig
 from locascope.core.config.ConfigIdentity import register
-from locascope.core.stage1_estimation.StageInterface import weights_path
+from locascope.core.weights import resolve_weights
 
 
 @register('coae')
@@ -31,11 +35,11 @@ class CoaeEncoderConfig(TileEncoderConfig):
     """A CoAE checkpoint as a tile encoder: `fm` the FM it reads (by its registered name; the network loads that FM itself, so `model` and
     `transform` stay at their baseline and are not read), `weights` the checkpoint (by name, which is not identity; its content is, through the
     stage's id: `weights_of_config` finds it by the field's name), `pooling` the usage (a key of `COAE_PARTS`: one unit vector a tile; or of
-    `COAE_CELL_MAPS`: a map of cells). '' is the trunk (`Retriever.trunk_of`), not a usage anyone reads."""
+    `COAE_CELL_MAPS`: a map of cells). '' is the trunk (`Retriever.trunk_of`); read as an encoder, it hands out cls' (`COAE_TRUNK_USAGE`)."""
     fm: str = ''
     weights: str = ''
     #: torch.compile (mode reduce-overhead) of the network, once when it is loaded: a speed setting, the outputs equal the eager ones to
-    #: float rounding (min cosine 0.9993), so it is not identity
+    #: float rounding, so it is not identity
     compile: bool = False
 
     BASELINE = {**TileEncoderConfig.BASELINE, 'fm': ''}                      # 'fm' is always written (it is non-empty), so it is a part; 'weights' and 'compile' are NOT_IDENTITY
@@ -74,7 +78,8 @@ class CoaeEncoder(TileEncoder):
     tiles of another size).
 
     `pooling_view` (Retriever.py) clones the encoder with another `cfg.pooling`: the usage is read at call time (`_usage`), the network and the
-    usages made so far are shared. The token and spatial API of `TileEncoder` is not supported: a CoAE usage is a vector or a map of cells."""
+    usages made so far are shared. A CoAE encoder is a vector model (`model_spec` kind 'vector'): `tokens`, `spatial`, `depth`, `layer_tokens`
+    are refused (it has no blocks of its own: `model` is the FM inside it, kept for `weights_id`); a map usage has `cells` instead."""
 
     def __init__(self, cfg: CoaeEncoderConfig, device: torch.device) -> None:
         # imported here: core does not import training when it is imported
@@ -84,7 +89,7 @@ class CoaeEncoder(TileEncoder):
                                'too few for the places\' differences (float32 is the contract)')
         self.cfg: CoaeEncoderConfig = cfg
         self.device: torch.device = torch.device(device)
-        net, ccfg, scale = coae_of_checkpoint(weights_path(cfg.weights), self.device)
+        net, ccfg, scale = coae_of_checkpoint(resolve_weights(cfg.weights), self.device)
         print(f'{cfg.weights}: FM weights {ccfg.fm.weights_dtype}', flush=True)
         if ccfg.fm.encoder != cfg.fm:
             raise ValueError(f'{cfg.weights} reads {ccfg.fm.encoder!r} tiles and the config names {cfg.fm!r}')
@@ -127,8 +132,8 @@ class CoaeEncoder(TileEncoder):
         return self.cfg.pooling
 
     def __call__(self, tiles: Any) -> torch.Tensor:
-        """[N, D] unit vectors of the usage (a key of `COAE_PARTS`; a map usage has cells, not a vector)."""
-        return self._usage(self.cfg.pooling)(tiles)
+        """[N, D] unit vectors of the usage (`_exit_usage`: the config's, or cls' for the trunk; a map usage has cells, not a vector)."""
+        return self._usage(self._exit_usage)(tiles)
 
     features = __call__
 
@@ -137,14 +142,42 @@ class CoaeEncoder(TileEncoder):
         usage: CoaeCellMap = COAE_CELL_MAPS[self.cfg.pooling]
         return self._usage(usage.part).cells(tiles)
 
+    @property
+    def _exit_usage(self) -> str:
+        """The usage `__call__` reads: the config's pooling, or cls' (`COAE_TRUNK_USAGE`) for the trunk."""
+        return self.cfg.pooling or COAE_TRUNK_USAGE
+
+    def _compute_model_spec(self) -> ModelOutputSpec:
+        """A vector model of the usage's width (the parts' widths summed, `Validate.part_widths`); a map usage has no vector."""
+        from locascope.training.CoAE.Validate import part_widths   # noqa: PLC0415
+        usage: str = self._exit_usage
+        if usage not in COAE_PARTS:
+            raise TypeError(f'the CoAE usage {usage!r} is a map of cells (`cells`), not a vector: it has no model_spec')
+        widths: Dict[str, int] = part_widths(self.net)
+        part: str
+        return ModelOutputSpec(kind='vector', dim=sum(widths[part] for part in COAE_PARTS[usage]))
+
     def tokens(self, images: Any, reduce: Optional[Callable] = None) -> torch.Tensor:
-        raise NotImplementedError('a CoAE encoder has no tokens: its usage is a vector or a map of cells')
+        raise NotImplementedError("a CoAE encoder is a vector model: its exit is `features()` (cls' for the trunk)")
 
     def spatial(self, images: Any, reduce: Optional[Callable] = None) -> torch.Tensor:
-        raise NotImplementedError('a CoAE encoder has no spatial output: its usage is a vector or a map of cells')
+        raise NotImplementedError("a CoAE encoder is a vector model: its exit is `features()` (cls' for the trunk)")
 
     def pooled(self, images: Any, mode: str) -> torch.Tensor:
         raise NotImplementedError('a CoAE encoder has one pooling, the usage of its config')
 
 
-__all__ = ['CoaeEncoder', 'CoaeEncoderConfig']
+def config_of_name(name: str, **over: Any) -> Optional[CoaeEncoderConfig]:
+    """The trunk config (pooling '' unless `over` says) of a CoAE encoder name `<Fm>CoAE+<arm>`: its FM and the run's last-epoch
+    checkpoint (`coae_weights`). None for a name that is not of this family (`TileEncoder.encoder_config` asks every family);
+    ArmSyntaxError (a ValueError) for a malformed CoAE name."""
+    spec: Optional[Tuple[str, str]] = coae_encoder(name)
+    if spec is None:
+        return None
+    fm: str
+    arm: str
+    fm, arm = spec
+    return CoaeEncoderConfig(fm=fm, weights=coae_weights(arm, fm), **over)
+
+
+__all__ = ['CoaeEncoder', 'CoaeEncoderConfig', 'config_of_name']

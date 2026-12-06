@@ -20,8 +20,8 @@ the RealTest's: the answer's NCC >= 0.6). The report joins the cache rows (keyed
         paired hard table (winvit_xP2 against every arm; WinViT - slidewin of each feature); tables only, no figure
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
         B1: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
-        (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). This figure form was chosen on
-        2026-12-03, after B2's numbers had been seen; it is descriptive.
+        (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). This figure form was chosen
+        after B2's numbers had been seen; it is descriptive.
 
 The selection bias to state with the numbers: only photos with an H can be simulated, so the hard photos no method ever found are not in this comparison.
 """

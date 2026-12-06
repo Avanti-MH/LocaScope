@@ -11,7 +11,7 @@ variables its commands need, and a rough duration. One job runs any list of them
     python tests/suites.py --tests all          # on a PC: base only
     python tests/suites.py --list
 
-`name:sub1,sub2` runs only those subsets of a suite (the old ONLY). A token after `name:` is a subset when the suite
+`name:sub1,sub2` runs only those subsets of a suite. A token after `name:` is a subset when the suite
 knows it, else it starts the next suite; a subset that is also a suite's name therefore
 stays a subset, so put such a suite first or write `store:` for it.
 
@@ -22,7 +22,7 @@ subset runs all its tiers. A heavy step may have a `fallback`, the lighter run o
 is chosen it runs and the fallback does not; when only the fallback's tier is chosen the fallback runs. `--plan` prints
 the steps and runs nothing.
 
-Knobs of the old scripts (DATASET, ENCODER, SLIDES, ...) are read from the environment. Two suites that share a knob name
+Knobs (DATASET, ENCODER, SLIDES, ...) are read from the environment. Two suites that share a knob name
 (ENCODER, SLIDES, LEVELS, SEG, TILES: store, ainn, readpath, tissuemask) are told apart by the suite's prefix:
 `STORE_ENCODER` beats `ENCODER` for the store suite. The knobs of one suite are listed in its plan function.
 
@@ -96,7 +96,7 @@ class Suite:
     name: str
     minutes: float                                           # estimate of the whole suite (measured where a log exists)
     base_minutes: float                                      # estimate of its base-tier steps alone (what `all` runs)
-    subs: Tuple[str, ...]                                    # the subsets it knows (the old ONLY / STAGES names)
+    subs: Tuple[str, ...]                                    # the subsets it knows
     default: Tuple[str, ...]                                 # the subsets run when none is named (empty = no restriction)
     plan: Callable[[Dict[str, str], Tuple[str, ...]], List[Step]]
     doc: str = ''
@@ -112,7 +112,7 @@ def knob(env: Dict[str, str], suite: str, name: str, default: str) -> str:
 
 
 def job_result_dir(env: Dict[str, str]) -> str:
-    """result/<job name>: where the old scripts wrote (the job name moves log and result together)."""
+    """result/<job name> (the job name moves log and result together)."""
     return os.path.join(PATHS.RESULT_DIR, env.get("SLURM_JOB_NAME", "TestSuite"))
 
 
@@ -210,8 +210,10 @@ def plan_ainn(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 
 
 def plan_config(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """tests/<name>.py, flat: the config identity, the config's arguments, phasetiles' edge_px."""
-    return [Step(label=t, argv=(f'tests/{t}.py',)) for t in subs]
+    """tests/<name>.py, flat: the config identity, the config's arguments, phasetiles' edge_px, the weights registry; in the
+    deep tier also the deployed weights files (model_weights/)."""
+    return [Step(label=t, argv=(f'tests/{t}.py',)) for t in subs] + [
+        Step(label='test_weights_deployed', argv=('tests/test_weights_deployed.py',), tier='deep')]
 
 
 def plan_store(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
@@ -398,7 +400,7 @@ def plan_stage2(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 RETRIEVER_TESTS: Tuple[str, ...] = ('test_context', 'test_rerank', 'test_neural', 'test_arm_spec', 'test_naming',
                                     'test_retriever_arms', 'test_arm_tables', 'test_winvit', 'test_level_fault')
 CONFIG_TESTS: Tuple[str, ...] = ('test_config_identity', 'test_config_args', 'test_phasetiles_edge', 'test_feature_cosine',
-                               'test_photo_list')
+                               'test_photo_list', 'test_weights_registry')
 CAMERA_SECTIONS: Tuple[str, ...] = ('sensor', 'reach', 'map', 'seed', 'augment', 'fingerprint', 'codec')
 
 SUITES: Dict[str, Suite] = {s.name: s for s in (

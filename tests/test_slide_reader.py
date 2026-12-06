@@ -265,8 +265,8 @@ def run_scale(slide) -> list:
         except ValueError:
             _expect(failures, True, f'native_scale({bad}) refused')
     for level, ds_true in enumerate(reader.level_downsamples):
-        # 0.04% off -- the size of the gap that broke the patchable filter
-        # against from_mpp -- and the level's own value must come back.
+        # 0.04% off -- the size of a gap between from_mpp and a level's own ds
+        # -- and the level's own value must come back.
         got_level, got_ds = reader.native_scale(ds=ds_true * 1.0004)
         _expect(failures, got_level == level and got_ds == ds_true,
                 f'ds {ds_true * 1.0004:.5f} -> level {got_level} ds {got_ds!r} '

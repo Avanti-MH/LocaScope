@@ -33,8 +33,8 @@ export LOCASCOPE_DATA_ROOT="${LOCASCOPE_DATA_ROOT:-$(dirname "$LOCASCOPE_ROOT")}
 # first -- and that process is the exception. bench_stage2_retriever imports
 # TissueSeg, which imports HestSeg, which imports transformers, which
 # imports huggingface_hub, all before the encoder module is named. The constants
-# were frozen to ~/.cache/huggingface, and 2.6 GB of UNI2 was re-downloaded on
-# 2026-08-21 while a complete copy sat in /work.
+# would be frozen to ~/.cache/huggingface, and the weights downloaded again there
+# while a complete copy sits in /work.
 #
 # Exporting here dissolves the whole race: the value is in the environment
 # before the interpreter starts, so every setdefault sees it already set and
@@ -59,16 +59,11 @@ export HF_HOME="${HF_HOME:-$LOCASCOPE_OUTPUT_ROOT/model_weights}"
 # wandb: writing outside the checkout, and WANDB_MODE made to work
 # ---------------------------------------------------------------------------
 # WANDB_MODE IS DELIBERATELY NOT SET HERE. A real run streams, and normal2
-# nodes DO reach api.wandb.ai (verified 2026-08-28, after the opposite
-# assumption had been written in a job script as a fact and cost one run). Offline is for
-# a smoke run, not for the project.
+# nodes DO reach api.wandb.ai. Offline is for a smoke run, not for the project.
 #
-# What DID change on 2026-09-16 is that the variable now works at all. Every
-# training loop calls `wandb.init(mode=...)` with an EXPLICIT argument, and an
-# explicit `mode=` beats WANDB_MODE -- so the literal 'online' those files
-# carried made the environment variable look like it was being ignored. Their
-# defaults now read it (each training CLI's
-# `--wandb-mode`), so
+# Every training loop calls `wandb.init(mode=...)` with an EXPLICIT argument, and
+# an explicit `mode=` beats WANDB_MODE, so each training CLI's `--wandb-mode`
+# defaults to WANDB_MODE; therefore
 #
 #     sbatch --export=ALL,WANDB_MODE=offline ...
 #
@@ -77,8 +72,8 @@ export HF_HOME="${HF_HOME:-$LOCASCOPE_OUTPUT_ROOT/model_weights}"
 
 # wandb writes its run directories to $WANDB_DIR/wandb, and $WANDB_DIR defaults
 # to the CURRENT DIRECTORY -- which is the repo, since jobscripts are submitted
-# from the checkout. That put 101 MB of run output inside the working tree by
-# 2026-09-16, against the rule that everything a run produces lives
+# from the checkout. Left there, run output lands inside the working tree,
+# against the rule that everything a run produces lives
 # outside the checkout where an `rm -rf` of the tree or a `git clean` cannot
 # take it and nothing can be staged by accident. Same knob, same reason, as
 # HF_HOME above.

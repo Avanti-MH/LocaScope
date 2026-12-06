@@ -240,7 +240,6 @@ def stratified_positions(saturation: np.ndarray, n: int, bins: int = 10,
     same expected composition as uniform sampling: tissue covering 3.5 percent
     of the area lands entirely in the top bin, is 35 percent OF that bin, and
     that bin takes a tenth of the picks -- 3.5 percent of the sample either way.
-    Measured at 3.5 against uniform's 2.7 by a test that had asserted otherwise.
 
     What it does give is COVERAGE at small n: every band contributes, where a
     uniform draw of the same size leaves bands empty by chance. With 15 asked
@@ -540,8 +539,8 @@ class Uni2PcaSegConfig(TissueSegConfig):
     #: Why: equal picks per saturation quantile have the composition of the AREA
     #: (see `stratified_positions`), so a Ki67 slide whose tissue is 2 percent of
     #: the scanned rectangle gives ~20 tissue tiles in 1000, and PC1 is the largest
-    #: variance among the rest -- on S1100333 (28.5 percent "tissue",
-    #: IoU 0.078 with HEST ds 4) that was the scanner's camera frames against the
+    #: variance among the rest -- on a Ki67 MRXS that can be
+    #: the scanner's camera frames against the
     #: unscanned canvas. HEST only CHOOSES the sample; the mask is still UNI2-PCA's.
     fit_tissue_frac: float = 0.0
     #: Whose cache the HEST ds 4 mask is read from (MaskMaker made_by); made and
@@ -1013,8 +1012,8 @@ class Uni2PcaSegmenter(TissueSegmenter):
         batch = self.cfg.batch_tiles
         # `rows_needed` ([rows] bool): only the lattice rows with a tile to encode are read -- the runs of them, each a
         # region of its own, in ONE read_grid (a block says which region it is of). Runs closer than 3 rows are joined:
-        # a few rows read for nothing cost less than a worker hand-off. Measured: 12 % of a Ki67 MRXS's tiles were
-        # encoded and the whole rectangle was read, 66 s of waiting for the reader against 47 s of UNI2.
+        # a few rows read for nothing cost less than a worker hand-off. On a sparse slide most rows hold no tile to encode,
+        # and reading the whole rectangle would make the reader, not UNI2, the wait.
         regions, grids, starts = [region], [grid], [0]
         if rows_needed is not None and not bool(np.all(rows_needed)):
             from locascope.core.tiles.PatchingLib import PatchGrid                  # noqa: PLC0415

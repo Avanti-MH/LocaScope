@@ -1574,21 +1574,27 @@ def encoder_names() -> list:
     return sorted(_IMPLEMENTATIONS)
 
 
-def encoder_config(name: str, **over) -> 'TileEncoderConfig':
-    """The config registered as `name`, with its module imported first.
+#: Encoder names that are a PATTERN, not a key of `_IMPLEMENTATIONS`: the module of each family, asked in this order. Each has
+#: `config_of_name(name: str, **over) -> Optional[TileEncoderConfig]` (None: not a name of that family). Imported only when a
+#: name is not an FM's, so an FM run loads none of them.
+_NAME_FAMILIES: Tuple[str, ...] = ('locascope.core.backbones.CoaeEncoder',)     # <Fm>CoAE+<arm>
 
-    Raises on an unknown name with the known ones listed, rather than on the
-    ImportError or the empty registry that would otherwise follow.
-    """
+
+def encoder_config(name: str, **over) -> 'TileEncoderConfig':
+    """The config registered as `name` (an FM, its module imported first), or the one a name family builds (`_NAME_FAMILIES`:
+    a CoAE checkpoint `<Fm>CoAE+<arm>`, its trunk). KeyError on an unknown name, the known ones listed."""
     import importlib
-    try:
-        module = _IMPLEMENTATIONS[name]
-    except KeyError:
-        raise KeyError(
-            f'no encoder called {name!r}. Known: '
-            f'{", ".join(encoder_names())}') from None
-    importlib.import_module(module)
-    return config_from(name, **over)
+    module: Optional[str] = _IMPLEMENTATIONS.get(name)
+    if module is not None:
+        importlib.import_module(module)
+        return config_from(name, **over)
+    family: str
+    for family in _NAME_FAMILIES:
+        cfg: Optional[TileEncoderConfig] = importlib.import_module(family).config_of_name(name, **over)
+        if cfg is not None:
+            return cfg
+    raise KeyError(f'no encoder called {name!r}. Known: {", ".join(encoder_names())}, or a name of a family '
+                   f'({", ".join(_NAME_FAMILIES)}; e.g. Uni2CoAE+xP2)')
 
 
 

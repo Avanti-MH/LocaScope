@@ -6,7 +6,7 @@
 #SBATCH --nodes=1
 #SBATCH --gpus-per-node=1                 # the partition takes at least 1; the GPU tests use it
 #SBATCH --cpus-per-task=12
-#SBATCH --mem=200G                        # the largest of the old scripts (TestCoae, TestLocaScopeStages); 8gpus caps 200G a GPU
+#SBATCH --mem=200G                        # the largest a suite needs (coae, stages); 8gpus caps 200G a GPU
 #SBATCH --ntasks-per-node=1
 #SBATCH --exclude=25a-hgpn001,25a-hgpn003,25a-hgpn004,25a-hgpn006,25a-hgpn007,25a-hgpn008,25a-hgpn009,25a-hgpn039,25a-hgpn057,25a-hgpn062,25a-hgpn069,25a-hgpn083,25a-hgpn149,25a-hgpn165,25a-hgpn167
 #SBATCH -o ../log/%x
@@ -17,7 +17,7 @@
 #
 #    TESTS="retriever,config,stage2" sbatch deploy/slurm/TestSuite.sh
 #    LOCASCOPE_ROOT=<another checkout> TESTS=... sbatch -J Exp<Name> <that checkout>/deploy/slurm/TestSuite.sh   # run a copy, not the repo
-#    TESTS="retriever:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh     # name:sub1,sub2 = the old ONLY
+#    TESTS="retriever:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh     # name:sub1,sub2 = only those subsets
 #    TESTS=all,weights,deep sbatch -t 04:00:00 deploy/slurm/TestSuite.sh                 # every tier of every suite; the estimate must fit -t
 #    TESTS=all sbatch -t <time> deploy/slurm/TestSuite.sh                                # base tier only: nothing outside the repo
 #
@@ -26,13 +26,13 @@
 #  Tiers (tests/suites.py TIERS): base / weights / deep; a named suite runs all its tiers.
 #  Each suite prints its own ALL PASS / FAILED (exit N), one failing suite does not stop the next; a table at the end,
 #  and the last line of the log is ALL PASS or FAILED (exit N). The estimated minutes of the chosen suites are printed first
-#  and the job stops if they exceed its time limit. The knobs of the old scripts (DATASET, ENCODER, SLIDES, ...) are
+#  and the job stops if they exceed its time limit. The suites' knobs (DATASET, ENCODER, SLIDES, ...) are
 #  environment variables, listed in tests/suites.py with the suite that owns them.
 #
-#  The environment is the union of the old scripts': modules, conda env, _env.sh (HF_HOME, WANDB_DIR, PYTHONPATH), and
+#  The environment is the union of what the suites need: modules, conda env, _env.sh (HF_HOME, WANDB_DIR, PYTHONPATH), and
 #  PYTHONUNBUFFERED. What only some of them set (OMP_NUM_THREADS=1 for coae/simgpu, PYTHONWARNINGS for coae/simgpu,
 #  TORCH_HOME for stages, COAE_SIM_OUT) stays per step in the registry, so one suite's setting does not reach another's.
-#  The old exclude lists are merged into one; the old --mem / --cpus differed (2 to 12 cpus, 2G default to 200G): the maximum is taken.
+#  One exclude list; --mem / --cpus are the largest any suite needs.
 # =============================================================================
 ml purge
 ml load miniconda3/26.1.1

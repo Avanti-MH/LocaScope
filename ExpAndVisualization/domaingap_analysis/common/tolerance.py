@@ -1,6 +1,6 @@
 """The tolerance curves of C2 (C2 sim on the simulations, C2 photo on the real photos): how fast each signal of one band (8 + 24) and uni2 lose the place as an error is added to the aligned
 query. One module for both: the error axes (`AXES`), the panels, the query sources, the tables, the verdicts and the figure `tolerance` (registered here); the two experiments differ
-only in their panels. The verdict rules were written 2026-12-03, before any C2 number, after the numbers of C3 and of the scratch run ExpPhaseSeparation."""
+only in their panels. The verdict rules were written before any C2 number, after the numbers of C3 and of the scratch run ExpPhaseSeparation."""
 from __future__ import annotations
 
 from dataclasses import dataclass

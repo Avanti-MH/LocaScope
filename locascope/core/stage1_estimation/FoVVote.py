@@ -213,7 +213,7 @@ def vote(name: str, probs: torch.Tensor, *, rungs: Optional[Sequence[float]] = N
 # ── quality signals for `quality_weighted` (FoV_Vote.md #6) ──────────────────
 #
 # `quality_weighted` consumes a weight per patch and has no opinion on where
-# it came from; these are the two sources measured so far. Each takes the
+# it came from; these are its two sources. Each takes the
 # patches AND their probabilities, so one call shape serves both.
 
 def tissue_weights(probs: torch.Tensor, patches: Sequence) -> torch.Tensor:

@@ -25,8 +25,9 @@ VALIDATION: the held-out slides' FoVs (`--val-datasets`: the set the benches use
 choose, `@pure-half-val`), every candidate scored, and the share of FoVs whose first hit is in
 the top k (`Metrics.py`), for each head AND for the order the retriever gave, so
 the gain is read off the same FoVs. The checkpoint is the epoch that scores best
-at `--select-k`. Weights: `WinEmbed/weights/<data>--<encoder>--<pooling>--<arch>[--<tag>]--
-<best|last>.pt` under the results root (`weights_path`).
+at `--select-k`. Weights: `<out>/weights/<Family>/<data>--<encoder>--<pooling>--<arch>[--<tag>]--
+<best|last>.pt` (`weights_path`; `<out>` is `--out`, by default `WinEmbed` under the results root); a run that is not resumed
+refuses to start when one of the files it would write is there (`Resume.resume_or_refuse`).
 
 REAL PHOTOS (`--real-val <list>`, default `auto` = the list of the encoder's FM, '' = off; `RealPhotos.py`): beside the validation, every epoch, a list of real
 photos is scored the same way (the slidewin row and each head, R@k, per group of the list), printed and sent to wandb under
@@ -65,6 +66,7 @@ from locascope.core.networks.Checkpoints import data_tag, save_rerank_checkpoint
 from locascope.core.stage2_retrieval import retriever_class                              # noqa: E402
 from locascope.core.stage2_retrieval.Retriever import EncoderPool                        # noqa: E402
 from locascope.core.stage2_retrieval.ArmSpec import ArmSpec, ArmSyntaxError, family_of, parse_arm, phase_configs   # noqa: E402
+from locascope.core.weights import WINCONV                                                 # noqa: E402
 
 from locascope.training.WinEmbed.Embed import EmbedVisit, VisitPrep, embed_loss, embed_rank, fov_of, pool_report, prepare_visit, visit_of   # noqa: E402
 from locascope.training.WinEmbed.Labels import LabelConfig                    # noqa: E402
@@ -109,33 +111,6 @@ def host_memory() -> str:
         return f'host RSS {rss:.1f} GB, node /dev/shm {used:.1f} of {shm.f_blocks * shm.f_frsize / 1e9:.0f} GB'
     except (OSError, StopIteration, ValueError):
         return 'host memory unknown'
-
-
-# ── NOT ACTIVE (comments only) -- the fixes to try once job 592907's retry says which memory it is ──────────────────
-# Job 592907 died at its 17th visit when rank 0 could not allocate 34 MB (numpy, in a photo thread) and a DataLoader
-# worker said `bus error ... shm`, with MaxRSS only ~360 GB of 1600 GB a node. Three candidates, what shows each, and
-# the change for it. Take off the `# ` when the log (host RSS and /dev/shm on every visit line) points at one.
-#
-# (1) /dev/shm full -- Job 596314 showed it: bus errors / "No space left on device" in 7 of 16 processes, though the
-#     visit line's /dev/shm (sampled once a visit) read 11-52 GB; the peaks are while a level is being read. /dev/shm
-#     is a node's own, so the first change is fewer processes on a node (4 nodes of 4 GPUs, 11 workers each: 44
-#     readers a node, not 88); `--read-workers N` is there for fewer workers, and the 10-minute resource lines now
-#     give the peak. If it is not enough: `--prefetch 1`, and blocks that go through a pipe instead (numpy in
-#     `SlideReader`'s blocks, not tensors: no /dev/shm).
-#
-# (2) the job step has less memory than the job -- RSS and /dev/shm both small when it dies. In WinEmbed.sh the
-#     step is `srun --ntasks=$NODES ...`; give it the node's memory:
-#         # srun --mem=0 --ntasks=$NODES ...
-#
-# (3) too many memory maps (vm.max_map_count): allocations fail with free RAM. Log the count in `host_memory`:
-#         # with open('/proc/self/maps') as f:
-#         #     maps = sum(1 for _ in f)
-#         # with open('/proc/sys/vm/max_map_count') as f:
-#         #     limit = int(f.read())
-#         # ... f', maps {maps} of {limit}'
-#     and, if it is that, fewer threads per process: `OMP_NUM_THREADS=1` is already set; MALLOC_ARENA_MAX=2 in
-#     WinEmbed.sh (glibc makes one arena, with its own maps, per thread).
-# ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
 def split_output(job: str, rank: int) -> None:
@@ -243,6 +218,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument('--device', default='auto', help="'auto': the GPU, or stop if the job was given one that does not work")
     ap.add_argument('--tag', default='', help='added to the weights\' names')
     ap.add_argument('--out', default=None, help='default <results>/WinEmbed')
+    ap.add_argument('--written', default='',
+                    help='a tsv written when the run ends well: one line per weights file it ends with (which, embedder, logical name, path); empty = none')
     ap.add_argument('--max-visits', type=int, default=0, help='stop an epoch after N visits (a smoke run)')
     ap.add_argument('--dry-run', action='store_true', help='print the plan; open and write nothing')
     ap.add_argument('--usage-interval', type=float, default=20.0,
@@ -664,12 +641,38 @@ def figure_metrics(val_sets: Mapping[str, ValSet], figures_of: Mapping[str, Dict
             for key, figs in figures_of.items() for name, f in figs.items() for k, v in f.items()}
 
 
-def weights_path(args: argparse.Namespace, encoder: str, pooling: str, arch: str, which: str) -> str:
-    """`<out>/weights/<data>--<encoder>--<pooling>--<arch>[--<tag>]--<best|last>.pt`
-    (`Checkpoints.weights_name`), the data the training slides' ids (`data_tag`)."""
+def weights_path(args: argparse.Namespace, family: str, encoder: str, pooling: str, arch: str, which: str) -> str:
+    """`<out>/weights/<Family>/<data>--<encoder>--<pooling>--<arch>[--<tag>]--<best|last>.pt`
+    (`Checkpoints.weights_name`), `family` the weights' family (`core/weights`), the data the training slides' ids (`data_tag`)."""
     out: str = args.out or os.path.join(RESULT_DIR, 'WinEmbed')
-    return os.path.join(out, 'weights', weights_name(data_tag(args.train_datasets), encoder, pooling, arch,
-                                                    *([args.tag] if args.tag else []), which))
+    return os.path.join(out, 'weights', family, weights_name(data_tag(args.train_datasets), encoder, pooling, arch,
+                                                            *([args.tag] if args.tag else []), which))
+
+
+def logical_name(path: str) -> str:
+    """`<Family>/<file>` of a path `weights_path` made: the name the file is read by."""
+    return f'{os.path.basename(os.path.dirname(path))}/{os.path.basename(path)}'
+
+
+#: the columns of the `--written` file
+WRITTEN_HEADER: Tuple[str, ...] = ('which', 'embedder', 'logical_name', 'path')
+
+
+def write_written(args: argparse.Namespace, files: Sequence[Tuple[str, str, str]]) -> None:
+    """The weights files this run ends with, `(which, embedder, path)` of each that is there, to `args.written` (header
+    `WRITTEN_HEADER`; written to `<file>.tmp` and moved over it); nothing when `args.written` is ''. Rank 0, once, when the run ends
+    well: a resumed run lists the best file an earlier job of it wrote."""
+    if not args.written:
+        return
+    with open(args.written + '.tmp', 'w') as handle:
+        handle.write('\t'.join(WRITTEN_HEADER) + '\n')
+        which: str
+        embedder: str
+        path: str
+        for which, embedder, path in files:
+            if os.path.isfile(path):
+                handle.write('\t'.join((which, embedder, logical_name(path), os.path.abspath(path))) + '\n')
+    os.replace(args.written + '.tmp', args.written)
 
 
 def retriever_maker(args: argparse.Namespace, retr_cfg: Any, device: Any, workers: int, slide_paths: Dict[str, str],
@@ -794,10 +797,10 @@ def main() -> int:
     # RESUME (`locascope.training.Resume`): the state the last finished epoch left. The model architecture must be the same (the only error); any other
     # difference is a warning `old -> new` and the run goes on under the NEW settings, as a fine-tune of the saved models
     code: str = '+'.join(args.heads)                                     # what this trainer's run is: the heads it trains
-    state_path: str = Resume.state_file(weights_path(args, encoder, pooling, code, 'resume'))
+    state_path: str = Resume.state_file(weights_path(args, WINCONV, encoder, pooling, code, 'resume'))
     saved: Optional[HeadsState] = Resume.load(state_path, HeadsState) if args.resume == 'auto' and os.path.isfile(state_path) else None
-    if saved is not None and saved.epoch_done >= args.epochs:
-        say(f'resume     : {state_path} is a finished run ({saved.epoch_done} epochs); starting again (the file is overwritten at the next epoch)', console=True)
+    outputs: List[str] = [weights_path(args, WINCONV, encoder, pooling, run.arch, w) for run in runs for w in ('best', 'last')]
+    if not Resume.resume_or_refuse(None if saved is None else saved.epoch_done, args.epochs, outputs):
         saved = None
     first_epoch: int = 0
     how: str = 'fresh'                                                   # how this run began, written into the states it saves
@@ -906,15 +909,16 @@ def main() -> int:
                 continue
             chosen: float = figures[run.arch][f'R@{args.select_k}']
             for which in (('last',) + (('best',) if chosen > run.best else ())) if rank == 0 else ():
+                path: str = weights_path(args, WINCONV, encoder, pooling, run.arch, which)
                 save_rerank_checkpoint(
-                    weights_path(args, encoder, pooling, run.arch, which), model=run.model, arch=run.arch,
+                    path, model=run.model, arch=run.arch,
                     pooling=pooling, encoder=encoder, epoch=epoch + 1, val=figures[run.arch],
                     run_args=plain_args(args), extra=run.extra,
                     optimizer_state=run.opt.state_dict() if run.opt is not None else None)
             if chosen > run.best:
                 run.best, run.best_epoch = chosen, epoch + 1
                 say(f'    [{run.arch}] new best R@{args.select_k} {chosen:.3f} -> '
-                    f'{weights_path(args, encoder, pooling, run.arch, "best")}', console=True, flush=True)
+                    f'{weights_path(args, WINCONV, encoder, pooling, run.arch, "best")}', console=True, flush=True)
         wandb_log(wb, epoch + 1, metrics)
         mine_rng: Dict[str, Any] = Resume.rng_state(rng, device)
         rngs: List[Dict[str, Any]] = gather_objects(mine_rng, world) if world > 1 else [mine_rng]          # every process calls it
@@ -930,6 +934,9 @@ def main() -> int:
     say(f'\ndone in {(time.perf_counter() - started) / 60:.1f} min   '
         + '  '.join(f'{r.arch} best R@{args.select_k} {r.best:.3f} (epoch {r.best_epoch})' for r in runs),
         console=True)
+    if rank == 0:
+        write_written(args, [(w, run.arch, weights_path(args, WINCONV, encoder, pooling, run.arch, w))
+                             for run in runs for w in ('best', 'last')])
     dist_done()
     return 0
 

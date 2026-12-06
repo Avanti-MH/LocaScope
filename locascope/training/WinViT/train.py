@@ -2,7 +2,7 @@
 '''Train WinViT (`core/networks/WinViTNet.py`) on synthetic FoVs, from the start `fit_init.py` wrote (`+anc1024`).
 
     torchrun ... -m locascope.training.WinViT.train --encoder Uni2CoAE+RPV2 --pooling cls --n-train-wsi 50 --epochs 8 --select-k 1 \\
-        --init result/WinEmbed/weights/pure-train--Uni2CoAE+RPV2--cls--anc1024--best.pt --losses rank --negatives slidewin_top random_level
+        --init result/WinEmbed/weights/WinViT/pure-train--Uni2CoAE+RPV2--cls--anc1024--best.pt --losses rank --negatives slidewin_top random_level
 
 THE DATA is `training/WinEmbed`'s: the slides `--train-datasets` (`@pure-train`, the first `--n-train-wsi` of each dataset, Ki67 and HE), a level of a
 slide at a time (`Visits.fov_stream`), `--fov-per-visit` FoVs photographed and put through the retriever (the sliding window of `--encoder` read
@@ -26,8 +26,9 @@ VALIDATION every epoch: `@pure-half-val`, the slides split between the two recip
 of `--real-val`, observed only. Rows: `slidewin` (the retriever's order), `anc1024` (the start, frozen), `vit1024` and `vit512`. The checkpoint is the epoch
 best at the simulated R@1 over both sources (weighted by n; `--select-k` is what `base` needs to be 1); each epoch prints the gate line, the simulated
 and the real R@1 of `vit1024` minus `anc1024` (the rows' names are fixed; the files are named by the run's mechanisms). Weights:
-`<out>/weights/<data>--<encoder>--<pooling>--vit<dim>-<code>--<best|last>.pt`, `<code>` the letters of `Mechanisms.MECHANISMS` the run switched on
-(`RankInfoNCE+SubJitter`: rank, sub-tile placement); the same text is the checkpoint's `extra['embedder']` and the arm's `+vit<dim>-<code>`.
+`<out>/weights/WinViT/<data>--<encoder>--<pooling>--vit<dim>-<code>--<best|last>.pt`, `<code>` the letters of `Mechanisms.MECHANISMS` the run switched on
+(`RankInfoNCE+SubJitter`: rank, sub-tile placement); the same text is the checkpoint's `extra['embedder']` and the arm's `+vit<dim>-<code>`. A run that is not
+resumed refuses to start when one of the files it would write is there (`Resume.resume_or_refuse`).
 '''
 from __future__ import annotations
 
@@ -52,6 +53,7 @@ from locascope.core.query_sim.FovSupply import FOV_RECIPES, FovRecipe, fov_from_
 from locascope.core.slides.AccessDatasets import locate
 from locascope.core.slides.SlideReader import SlideReader
 from locascope.cli.bench.BenchCommon import require_gpu_if_allocated
+from locascope.core.weights import WINVIT
 from locascope.host.cpu import CpuBudget
 
 from locascope.training.WinEmbed import train as base
@@ -532,7 +534,7 @@ def save_models(args: argparse.Namespace, own: argparse.Namespace, net: WinViT, 
     for width in WIDTHS:
         model: WinViT = net if width == net.cfg.out_dim else net.truncated(width)
         embedder: str = embedder_name(width, code)
-        path: str = base.weights_path(args, args.encoder, args.pooling, embedder, which)
+        path: str = base.weights_path(args, WINVIT, args.encoder, args.pooling, embedder, which)
         save_rerank_checkpoint(path + '.tmp', model=model, arch='winvit', pooling=args.pooling,
                                encoder=args.encoder, epoch=epoch, val=figures, run_args={**plain_args(args), **plain_args(own)},
                                extra={'embedder': embedder, 'losses': list(own.losses), 'negatives': list(own.negatives), 'init': own.init, 'place': own.place})
@@ -614,8 +616,9 @@ def main() -> int:
     run_args: Dict[str, Any] = {**plain_args(args), **plain_args(own)}
     state_file: str = Resume.state_path(args, args.encoder, args.pooling, code)
     saved: Optional[Resume.RunState] = Resume.load(state_file) if own.resume == 'auto' and os.path.isfile(state_file) else None
-    if saved is not None and saved.epoch_done >= args.epochs:
-        base.say(f'resume     : {state_file} is a finished run ({saved.epoch_done} epochs); starting again', console=True)
+    outputs: List[str] = [base.weights_path(args, WINVIT, args.encoder, args.pooling, embedder_name(w, code), which)
+                          for w in WIDTHS for which in ('best', 'last')]
+    if not Resume.resume_or_refuse(None if saved is None else saved.epoch_done, args.epochs, outputs):
         saved = None
     best: float = -1.0
     best_epoch: int = 0
@@ -723,7 +726,7 @@ def main() -> int:
                 save_models(args, own, net, 'best', epoch + 1, sim)
         if chosen > best:
             best, best_epoch = chosen, epoch + 1
-            base.say(f'    [vit] new best simulated R@1 {chosen:.3f} -> {base.weights_path(args, args.encoder, args.pooling, embedder_name(1024, code), "best")}', console=True, flush=True)
+            base.say(f'    [vit] new best simulated R@1 {chosen:.3f} -> {base.weights_path(args, WINVIT, args.encoder, args.pooling, embedder_name(1024, code), "best")}', console=True, flush=True)
         wandb_log(wb, epoch + 1, metrics)
         mine_rng: Dict[str, Any] = Resume.rng_state(rng, device)
         rngs: List[Dict[str, Any]] = gather_objects(mine_rng, world) if world > 1 else [mine_rng]                    # every process calls it
@@ -733,6 +736,9 @@ def main() -> int:
                                                     best_epoch=best_epoch, world=world, code=code, args=run_args, wandb_id=getattr(wb, 'id', None), how=how))
     wandb_finish(wb)
     base.say(f'\ndone in {(time.perf_counter() - started) / 60:.1f} min   vit1024 best simulated R@1 {best:.3f} (epoch {best_epoch})', console=True)
+    if rank == 0:
+        base.write_written(args, [(which, embedder_name(w, code), base.weights_path(args, WINVIT, args.encoder, args.pooling, embedder_name(w, code), which))
+                                  for w in WIDTHS for which in ('best', 'last')])
     dist_done()
     return 0
 

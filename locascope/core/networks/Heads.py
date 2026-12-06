@@ -70,7 +70,7 @@ class HeadConfig:
     `dtype` IS FP32, AND THAT IS NOT AN OVERSIGHT COPIED FROM SOMEWHERE ELSE.
     Inference precision and training precision are different questions. A
     FROZEN encoder in fp16 is correct: one forward pass, no gradients, and the
-    measured cos against fp32 is 0.99995 (log/TODO.log). Parameters that an
+    output matches fp32 to float rounding. Parameters that an
     OPTIMIZER updates are not that case -- in pure fp16 the gradients
     underflow to zero or overflow to inf, Adam propagates the inf, and every
     logit afterwards is NaN.

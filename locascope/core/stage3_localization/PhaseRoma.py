@@ -105,8 +105,8 @@ class RomaFeatures:
 class RomaConfig(FinderConfig):
     '''`roma`: RoMa outdoor (RomaFinder), the dense warp sampled to `num_samples` pairs (RoMa's own `sample`, balanced by certainty).
     `coarse_res` 0 (the default): the images go in at their own size and only the coarse stage runs; the two must be of ONE size (the
-    model takes a pair of one size; padding the smaller one with zeros breaks the coarse global match: ExpDiagRoma 881096, 76 inliers
-    where the same pair unpadded gives thousands) and its sides a multiple of 14. `coarse_res` > 0: RoMa's own way, both images resized to `coarse_res` squares and, where `upsample_res` > 0, the
+    model takes a pair of one size; padding the smaller one with zeros breaks the coarse global match)
+    and its sides a multiple of 14. `coarse_res` > 0: RoMa's own way, both images resized to `coarse_res` squares and, where `upsample_res` > 0, the
     warp refined at `upsample_res` squares (560 and 864 are its defaults; recipe `roma-builtin`). Bump VERSION with the commit,
     the sources and the weights.'''
     coarse_res: int = 0

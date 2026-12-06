@@ -59,7 +59,7 @@ def main() -> int:
     # the cropped correlation surface against the full 256 x 256 one (`PhaseSignals.correlate_amp`), every pair of the tiles, each band of BANDS and the top band 1-127.
     # Tolerance 0.02 (absolute, on a score <= 1): the cropped surface is sampled every 256 / M px (4x finer than the band's Nyquist spacing), so its max can miss the full
     # surface's max by the variation of the surface within half a grid step (and can exceed it when the grid point is off the pixel grid); the self pairs peak at 1.0 at
-    # shift 0, which is a grid point, so only the cross pairs (low peaks) can deviate, and by less than 0.02 (a chosen bound, not yet measured). The top band has M = 256: the same operations on the same grid, equal within 1e-5 relative (not bit-identical: the weighted norm `c.abs() @ q.abs().T` is a matmul with all queries here and one query in correlate_amp, so its summation order, hence rounding, differs).
+    # shift 0, which is a grid point, so only the cross pairs (low peaks) can deviate, and by less than 0.02 (a chosen bound). The top band has M = 256: the same operations on the same grid, equal within 1e-5 relative (not bit-identical: the weighted norm `c.abs() @ q.abs().T` is a matmul with all queries here and one query in correlate_amp, so its summation order, hence rounding, differs).
     grey: torch.Tensor = sig.grey_batch(cand, device).float()
     bands: List[Tuple[int, int]] = list(BANDS.values()) + [(1, 127)]
     lo: int

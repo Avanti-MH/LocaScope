@@ -4,7 +4,7 @@ the state between epochs: a trainer imports it and copies none of it, and it imp
 
 Why: a process that raises is not over until its interpreter has shut down, and that can wait on the process group the others are
 inside of (or on a dead worker pool, CoAE's Supply). The others, held up in a collective for the dead one, would be found out only by
-the group's timeout (job 592907 lost the real error to it). torchrun ends its other processes when one exits non-zero (and, with
+the group's timeout. torchrun ends its other processes when one exits non-zero (and, with
 several nodes, `srun --kill-on-bad-exit=1` the other nodes'), so a process torchrun started leaves by `os._exit` -- at once, its rank,
 cause and traceback printed first. A run torchrun did not start (a plain `python`: the deploy scripts' one-GPU launch, a test, a
 developer's run) is left to Python: what `main` raises is raised.'''

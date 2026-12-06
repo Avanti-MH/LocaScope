@@ -635,17 +635,17 @@ def t_a_trained_embedder_is_vit_width_code_and_a_wrong_code_is_refused() -> str:
 def t_a_saved_checkpoints_embedder_equals_its_files_embedder() -> str:
     model: WinViT = random_model(12, out_dim=1024)
     with tempfile.TemporaryDirectory() as d:
-        args: SimpleNamespace = SimpleNamespace(out=d, train_datasets=['@pure-train'], tag='', encoder='Uni2CoAE+RPV2', pooling='cls')
+        args: SimpleNamespace = SimpleNamespace(out=d, train_datasets=['@pure-train'], tag='', encoder='Uni2CoAE+RPV2', pooling='cls', written='')
         own: SimpleNamespace = SimpleNamespace(losses=['rank'], negatives=['slidewin_top', 'random_level'], init='start.pt', place='subtile')
         for which in ('last', 'best'):
             save_models(args, own, model, which, 3, {})
-        names: List[str] = sorted(os.listdir(os.path.join(d, 'weights')))
+        names: List[str] = sorted(os.listdir(os.path.join(d, 'weights', 'WinViT')))
         assert not any(n.endswith('.tmp') for n in names), names
         assert len(names) == 4, names
         for name in names:
             found = re.match(r'^pure-train--Uni2CoAE\+RPV2--cls--(vit\d+-[A-Za-z+.]+)--(best|last)\.pt$', name)
             assert found is not None, name
-            path: str = os.path.join(d, 'weights', name)
+            path: str = os.path.join(d, 'weights', 'WinViT', name)
             _, ckpt = build_rerank_from_checkpoint(path, 'cpu')
             assert ckpt['extra']['embedder'] == found.group(1) == f'vit{ckpt["hparams"]["out_dim"]}-RankInfoNCE+SubJitter', (name, ckpt['extra']['embedder'])
             WindowEmbeddings(path, 7, found.group(1)).loaded('cpu', 'cls')
@@ -744,25 +744,51 @@ def t_a_saved_state_restores_the_run() -> str:
     return 'parameters, optimizer state, schedule, the next numpy draws and best are back; another flag or world, or a saved flag that is gone, is a warning old -> new; another architecture is refused'
 
 
-def t_weights_from_names_a_dir_that_holds_the_file() -> str:
-    from locascope.core.stage1_estimation.StageInterface import weights_path
-    from locascope.paths import RESULT_DIR
-    name: str = 'WinEmbed/weights/x--vit1024-A--best.pt'
-    default: str = os.path.join(RESULT_DIR, name)
-    saved: Optional[str] = os.environ.pop('LOCASCOPE_WEIGHTS_FROM', None)
+def t_a_weights_name_is_looked_for_in_the_overlay_first_and_is_the_one_training_writes() -> str:
+    from locascope.core.stage2_retrieval.ArmSpec import WINEMBED_EMBEDDERS, embedder_family, weights_name   # noqa: PLC0415
+    from locascope.core.weights import OVERLAY_ENV, candidates, find, resolve_weights                        # noqa: PLC0415
+    from locascope.training.WinEmbed.train import logical_name, weights_path                                 # noqa: PLC0415
+    name: str = 'WinViT/x--vit1024-A--best.pt'
+    saved: Optional[str] = os.environ.pop(OVERLAY_ENV, None)
     try:
         with tempfile.TemporaryDirectory() as d:
-            assert weights_path(name) == default, 'unset'
-            os.environ['LOCASCOPE_WEIGHTS_FROM'] = d
-            assert weights_path(name) == default, 'set but the file is missing'
-            own: str = os.path.join(d, 'x--vit1024-A--best.pt')
+            assert not any(p.startswith(d) for p in candidates(name)), 'unset'
+            os.environ[OVERLAY_ENV] = d
+            own: str = os.path.join(d, name)
+            assert candidates(name)[0] == own and find(name) is None, 'set but the file is missing'
+            os.makedirs(os.path.dirname(own))
             open(own, 'w').close()
-            assert weights_path(name) == own, 'set and the file is there'
+            assert find(name) == own and resolve_weights(name) == own, 'set and the file is there'
     finally:
-        os.environ.pop('LOCASCOPE_WEIGHTS_FROM', None)
+        os.environ.pop(OVERLAY_ENV, None)
         if saved is not None:
-            os.environ['LOCASCOPE_WEIGHTS_FROM'] = saved
-    return 'set -> the file there; set but missing and unset -> the results root'
+            os.environ[OVERLAY_ENV] = saved
+    args: SimpleNamespace = SimpleNamespace(out='/o', train_datasets=['@pure-train'], tag='')
+    arch: str
+    for arch in (*WINEMBED_EMBEDDERS.values(), 'vit1024-RankInfoNCE'):
+        written: str = weights_path(args, embedder_family(arch), 'Uni2CoAE+xP2', 'cls', arch, 'best')
+        assert weights_name('Uni2CoAE+xP2', 'cls', arch) == logical_name(written), (arch, written)
+    return 'overlay -> the file there; every arm reads the name training writes'
+
+
+def t_the_written_list_holds_the_files_the_run_ends_with() -> str:
+    from locascope.training.WinEmbed.train import WRITTEN_HEADER, write_written                             # noqa: PLC0415
+    with tempfile.TemporaryDirectory() as d:
+        best: str = os.path.join(d, 'weights', 'WinViT', 'old--best.pt')      # written by an earlier job of the run
+        last: str = os.path.join(d, 'weights', 'WinViT', 'old--last.pt')      # not there
+        os.makedirs(os.path.dirname(best))
+        open(best, 'w').close()
+        files: List[Tuple[str, str, str]] = [('best', 'vit1024-RankInfoNCE', best), ('last', 'vit1024-RankInfoNCE', last)]
+        listed: str = os.path.join(d, 'weights_written.tsv')
+        write_written(SimpleNamespace(written=listed), files)
+        with open(listed) as handle:
+            lines: List[str] = handle.read().splitlines()
+        assert lines == ['\t'.join(WRITTEN_HEADER), '\t'.join(('best', 'vit1024-RankInfoNCE', 'WinViT/old--best.pt', best))], lines
+        assert not os.path.exists(listed + '.tmp'), 'moved over, not left'
+        before: List[str] = sorted(os.listdir(d))
+        write_written(SimpleNamespace(written=''), files)
+        assert sorted(os.listdir(d)) == before, 'an empty --written writes nothing'
+    return 'the file that is there is listed; no --written, no file'
 
 
 class FakeRetrieval:

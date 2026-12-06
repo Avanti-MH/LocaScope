@@ -86,7 +86,7 @@ NUM_CLASSES = len(RUNGS)
 # `collate_routing_batch` drops a None. `DsLadder.reachable`'s own measured
 # numbers say where that lands: footprint 8192 sampled 100/100, 16384 sampled
 # 0/100, 32768 had no region that could hold it. At 1440 the ladder's top
-# three rungs are 11520/23040/46080 -- i.e. classes 3, 4 and 5 were quietly
+# three rungs are 11520/23040/46080 -- i.e. classes 3, 4 and 5 would be quietly
 # near-empty. At 256 the top rung is 8192, the case measured 100/100, so all
 # six rungs exist.
 #

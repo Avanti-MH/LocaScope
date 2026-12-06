@@ -217,6 +217,15 @@ def build_from_checkpoint(path, device):
 #  opinion (`cross_domain_dataset`), not for a trained module.
 # ══════════════════════════════════════════════════════════════════════════
 
+def encoder_prints(cfg: Any) -> Dict[str, str]:
+    """`{logical name: file_fingerprint}` of the checkpoints an encoder config reads beyond its FM (`TileEncoderConfig.checkpoints()`:
+    a CoAE encoder's run file; {} for an FM). Recorded in a prototype checkpoint's `extra` at training, compared at load."""
+    from locascope.core.config.ConfigIdentity import file_fingerprint     # noqa: PLC0415
+    from locascope.core.weights import resolve_weights                     # noqa: PLC0415
+    name: str
+    return {name: file_fingerprint(resolve_weights(name)) for name in cfg.checkpoints()}
+
+
 def save_prototype_checkpoint(path, *, pooling, support_context=None,
                               query_context=None, collapse=None, head,
                               encoder, encoder_name: str, frozen: bool,
@@ -316,6 +325,11 @@ def build_prototype_from_checkpoint(path, device):
     dtype = 'fp32' if not ckpt['frozen'] else ckpt['args'].get('dtype',
                                                                base_cfg.model.dtype)
     cfg = replace(base_cfg, model=replace(base_cfg.model, dtype=dtype))
+    recorded: Dict[str, str] = dict(ckpt['extra'].get('encoder_checkpoints', {}))     # an FM's checkpoint records none: {}
+    now: Dict[str, str] = encoder_prints(cfg)
+    if recorded != now:
+        raise ValueError(f'{path} was trained on the encoder checkpoints {recorded}; under those names there is now {now}. '
+                         f'Retrain, or put the file it was trained on back')
     encoder = cfg.build(device)
     if not ckpt['frozen']:
         encoder.model.load_state_dict(ckpt['trunk_state'])

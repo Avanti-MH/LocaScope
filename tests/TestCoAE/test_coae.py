@@ -985,7 +985,7 @@ def t_arm_names() -> str:
     assert config_of_arm('xPV2.weightV1', 'uni2').dir_name == 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1'
     assert config_of_arm('xPV2.weightV1').head.w_vnce == config_of_arm('xV2.weightV1').head.w_vnce == 1.0
     assert config_of_arm('xPV2.weightV1').head.w_pool == 1.0
-    saved_dirs: Tuple[str, ...] = (                  # the run directories of result/CoaeTrain as of 2026-12-03: their names do not move
+    saved_dirs: Tuple[str, ...] = (                  # run directories of result/CoaeTrain: their names must not move
         'large-dep-vref-sims-bench+bench-real-uni2-wrecon0', 'large-dep-vref-uni2',
         'large-ind-vref-sims-bench+bench-real-uni2-wrecon0', 'large-ind-vref-uni2', 'large-mix-vdist-uni2', 'large-mix-vref',
         'large-mix-vref-nce', 'large-mix-vref-refonly-uni2', 'large-mix-vref-sims-bench+bench-real',
@@ -1207,14 +1207,14 @@ def t_stage2_arm() -> str:
     assert spec.text() == text, spec.text()
     cfgs: List[Any] = phase_configs(spec)
     assert len(cfgs) == 1 and type(cfgs[0]).__name__ == 'RetrieverSlidingWinSimRotConfig', cfgs
-    assert cfgs[0].encoder.weights == coae_weights('RP3', 'gigapath') == 'CoaeTrain/large-mix-vref/weights/epoch2.pt', cfgs[0].encoder.weights
+    assert cfgs[0].encoder.weights == coae_weights('RP3', 'gigapath') == 'CoAE/large-mix-vref/epoch2.pt', cfgs[0].encoder.weights
     assert cfgs[0].encoder.pooling == 'cls_latent_avg' and cfgs[0].score == 'mean' and cfgs[0].raw_topk == 1000 and cfgs[0].overlap is True
     assert cfgs[0].encoder.fm == 'gigapath' and (cfgs[0].move_px, cfgs[0].query_stride, cfgs[0].edge_px) == (0, 0, 0)
     assert not hasattr(cfgs[0], 'centre'), 'no centre file: every cosine is the plain one'
-    variants: Dict[str, str] = {'GigaCoAE+RN3:SlidingWindow::fm_head+mean': 'CoaeTrain/large-mix-vref-nce/weights/epoch2.pt',
-                                'GigaCoAE+RP3.pool512.epochs12:SlidingWindow::fm_head+mean': 'CoaeTrain/large-mix-vref-cap512-epochs12/weights/epoch11.pt',
+    variants: Dict[str, str] = {'GigaCoAE+RN3:SlidingWindow::fm_head+mean': 'CoAE/large-mix-vref-nce/epoch2.pt',
+                                'GigaCoAE+RP3.pool512.epochs12:SlidingWindow::fm_head+mean': 'CoAE/large-mix-vref-cap512-epochs12/epoch11.pt',
                                 'GigaCoAE+RP2.sims-bench+ad-chroma4:SlidingWindow::head+mean':
-                                    'CoaeTrain/large-mix-vref-sims-bench+ad-chroma4/weights/epoch2.pt'}
+                                    'CoAE/large-mix-vref-sims-bench+ad-chroma4/epoch2.pt'}
     for v_text, v_weights in variants.items():
         v_spec: Any = parse_arm(v_text)
         assert v_spec.text() == v_text and phase_configs(v_spec)[0].encoder.weights == v_weights, (v_text, phase_configs(v_spec)[0].encoder.weights)
@@ -1229,20 +1229,21 @@ def t_stage2_arm() -> str:
     assert _raises(lambda: coae_encoder('GigaCoAE')), 'a CoAE encoder names its arm'
     assert coae_encoder_name('gigapath', coae_weights('RN3', 'gigapath')) == 'GigaCoAE+RN3', 'the inverse'
     assert coae_encoder_name('gigapath', coae_weights('RP2.sims-bench+ad-chroma4', 'gigapath')) == 'GigaCoAE+RP2.sims-bench+ad-chroma4'
-    assert _raises(lambda: coae_encoder_name('gigapath', 'CoaeTrain/large-mix-vref/weights/last.pt')), 'another file'
-    assert _raises(lambda: coae_encoder_name('gigapath', 'CoaeTrain/nosuch/weights/epoch2.pt')), 'a directory that is no config\'s'
-    assert coae_encoder_name('gigapath', 'CoaeTrain/large-mix-vref-sims-bench+bench-real-wpool0-hnce/weights/epoch2.pt') == 'GigaCoAE+RH2', 'a saved run'
-    assert coae_weights('RH2', 'gigapath') == 'CoaeTrain/large-mix-vref-sims-bench+bench-real-wpool0-hnce/weights/epoch2.pt'
-    assert _raises(lambda: coae_encoder_name('gigapath', 'Other/RP3/weights/epoch2.pt')), 'another directory'
+    assert _raises(lambda: coae_encoder_name('gigapath', 'CoAE/large-mix-vref/last.pt')), 'another file'
+    assert _raises(lambda: coae_encoder_name('gigapath', 'CoAE/nosuch/epoch2.pt')), 'a directory that is no config\'s'
+    assert coae_encoder_name('gigapath', 'CoAE/large-mix-vref-sims-bench+bench-real-wpool0-hnce/epoch2.pt') == 'GigaCoAE+RH2', 'a saved run'
+    assert coae_weights('RH2', 'gigapath') == 'CoAE/large-mix-vref-sims-bench+bench-real-wpool0-hnce/epoch2.pt'
+    assert _raises(lambda: coae_encoder_name('gigapath', 'Other/RP3/epoch2.pt')), 'another directory'
     assert _raises(lambda: coae_encoder_name('uni2', coae_weights('RN3', 'gigapath'))), 'another FM'
     assert coae_encoder('Uni2CoAE+RN3') == ('uni2', 'RN3'), 'the FM is the prefix'
-    assert coae_weights('RN3', 'uni2') == 'CoaeTrain/large-mix-vref-uni2-nce/weights/epoch2.pt'
+    assert coae_weights('RN3', 'uni2') == 'CoAE/large-mix-vref-uni2-nce/epoch2.pt'
     assert coae_encoder_name('uni2', coae_weights('RN3', 'uni2')) == 'Uni2CoAE+RN3', 'the inverse, uni2'
     assert _raises(lambda: coae_encoder_name('gigapath', coae_weights('RN3', 'uni2'))), 'another FM (a uni2 run named as gigapath)'
     assert _raises(lambda: coae_encoder('Uni2CoAE+RN3.fm-uni2')), 'the FM is not in the arm code'
     long_run: str = coae_weights('RP3.pool16.epochs24', 'gigapath')
-    assert long_run.endswith('/weights/epoch23.pt'), long_run                                      # the last epoch of the run, not epoch2
-    assert _raises(lambda: coae_encoder_name('gigapath', 'CoaeTrain/large-mix-vref-cap16-epochs24/weights/epoch2.pt')), 'not the last epoch'
+    assert long_run.endswith('/epoch23.pt'), long_run                                      # the last epoch of the run, not epoch2
+    assert _raises(lambda: coae_encoder_name('gigapath', 'CoAE/large-mix-vref-cap16-epochs24/epoch2.pt')), 'not the last epoch'
+    assert _raises(lambda: coae_encoder_name('gigapath', 'CoaeTrain/large-mix-vref/weights/epoch2.pt')), 'the old path form is no name'
     assert coae_encoder_name('gigapath', long_run) == 'GigaCoAE+RP3.pool16.epochs24', 'the inverse of a longer run'
     # the grammar asks the family registry, and knows no encoder by name
     assert tuple(ENCODER_FAMILIES) == ('CoAE',) and family_of('gigapath') is None and family_of('') is None

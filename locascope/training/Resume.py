@@ -12,7 +12,9 @@ WHAT A TRAINER PROVIDES to use it:
        returns), puts the generators back with `restore_rng` when `report.keep_rng`, prints `report.lines(...)`, and writes `how=report.kind` (`fresh` when it
        did not resume) into the states it saves next.
 
-    <out>/state/<weights file name, which = resume>      (not in `weights/`: no arm reads it; not a cache; written to a temporary name and moved over the old file)
+    <out>/state/<Family>/<weights file name, which = resume>      (not in `weights/`: no arm reads it; not a cache; written to a temporary name and moved over the old file)
+
+A FRESH RUN NEVER WRITES OVER WEIGHTS (`resume_or_refuse`): when any of the files it would write is in its own output folder, it stops (`WeightsTaken`, code 2).
 
 WHAT A STATE IS ACCEPTED FOR. Whenever the MODEL ARCHITECTURE is the same: the same models, each with the same parameter names and shapes (`compare_run`).
 That is the only error. Every other difference -- the losses, the negatives, the masks, the seed, the number of processes, the batch, the learning rate,
@@ -25,14 +27,15 @@ pure resume. The report says which it was (`ResumeReport.kind`), and the state t
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, fields
-from typing import Any, Dict, List, Mapping, Optional, Tuple, Type, TypeVar
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Type, TypeVar
 
 import numpy as np
 import torch
 
 #: the flags that are not a setting of the run (where the processes run, what is logged, how it is continued): never reported as a difference
-IGNORED: Tuple[str, ...] = ('resume', 'rank', 'world', 'device', 'wandb_mode', 'dry_run')
+IGNORED: Tuple[str, ...] = ('resume', 'rank', 'world', 'device', 'wandb_mode', 'dry_run', 'written')
 
 #: what a state written before `how` was kept says of how its run began
 UNKNOWN_HOW: str = 'unknown'
@@ -56,8 +59,40 @@ S = TypeVar('S', bound=RunCore)
 
 
 def state_file(weights_file: str) -> str:
-    '''`<out>/weights/<name>` -> `<out>/state/<name>`.'''
-    return os.path.join(os.path.dirname(os.path.dirname(weights_file)), 'state', os.path.basename(weights_file))
+    '''`<out>/weights/<Family>/<name>` -> `<out>/state/<Family>/<name>`.'''
+    family_dir: str = os.path.dirname(weights_file)
+    out: str = os.path.dirname(os.path.dirname(family_dir))
+    return os.path.join(out, 'state', os.path.basename(family_dir), os.path.basename(weights_file))
+
+
+class WeightsTaken(SystemExit):
+    '''A fresh run whose own weights files are there already: exit code 2, the message names them and the ways out.'''
+
+    def __init__(self, taken: Sequence[str]) -> None:
+        super().__init__(2)
+        self.taken: Tuple[str, ...] = tuple(taken)
+
+    def __str__(self) -> str:
+        return ('weights this run would write are there already:\n' + ''.join(f'  {path}\n' for path in self.taken)
+                + 'use --tag <t>, another --out (an Exp job name), or move the old files away yourself')
+
+
+def refuse_taken(outputs: Sequence[str]) -> None:
+    '''Refuse when any of a run's own output files exists. Only the run's own output folder is looked at (copies in other Exp folders and in
+    model_weights are not this run's; a same-name clash there is caught by the move plan).'''
+    taken: List[str] = [path for path in outputs if os.path.exists(path)]
+    if taken:
+        refusal: WeightsTaken = WeightsTaken(taken)
+        print(refusal, file=sys.stderr, flush=True)      # an uncaught SystemExit(2) says nothing of its own
+        raise refusal
+
+
+def resume_or_refuse(epochs_done: Optional[int], epochs: int, outputs: Sequence[str]) -> bool:
+    '''True: resume (a saved state that is not finished; `epochs_done` None = no state is read). Otherwise a fresh start: refuse_taken(outputs), False.'''
+    if epochs_done is not None and epochs_done < epochs:
+        return True
+    refuse_taken(outputs)
+    return False
 
 
 def save(path: str, state: RunCore) -> None:

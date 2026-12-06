@@ -48,7 +48,7 @@ position, the retrieval's (stage3_localization/StageInterface.py), and
 `confidence_type` ('ratio': inliers over matches; 'ncc': the grey correlation
 of the fit on the slide, nan where there is none); it is printed and written
 as it is, nan included, and not graded into labels, for the grades' thresholds
-are not calibrated (log/TODO.log, 2026-08-08).
+are not calibrated.
 """
 
 from __future__ import annotations

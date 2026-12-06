@@ -95,8 +95,8 @@ def t_a_combo_that_could_not_be_drawn_is_missing_not_zero():
 
 
 def t_best_needs_every_dataset_to_hold_and_one_to_rise():
-    """`_best.pt` is chosen by `improves_everywhere`. The decoy is the rule it
-    replaced, the mean going up, which the third case below satisfies while
+    """`_best.pt` is chosen by `improves_everywhere`. The decoy is the rule
+    "the mean goes up", which the third case below satisfies while
     one dataset falls."""
     nan = float('nan')
     saved = {'bracs': 0.60, 'ki67': 0.80}

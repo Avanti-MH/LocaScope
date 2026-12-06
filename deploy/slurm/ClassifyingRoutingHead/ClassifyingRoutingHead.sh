@@ -89,9 +89,8 @@ MAX_WSI="${MAX_WSI-121}"
 # empty) disables resume -- every model trains from scratch, nothing written.
 # 0 (default) = off for both. CLIP_GRAD_NORM caps every optimizer's L2
 # gradient norm before each step; WARMUP_EPOCHS linearly ramps LR from 0
-# over that many epochs. Both per --case, not project-wide defaults -- e.g.
-# the 2026-09-17 convnext_v2/attn_linear collapse (epoch 6, joint trunk+head
-# fine-tune with no protection) is the case that wants them; uni2's frozen
+# over that many epochs. Both per --case, not project-wide defaults: a joint
+# trunk+head fine-tune (e.g. convnext_v2/attn_linear) wants them; uni2's frozen
 # mlp variants do not. See cli/train.py's --clip-grad-norm/--warmup-epochs
 # help.
 CLIP_GRAD_NORM="${CLIP_GRAD_NORM:-0}"

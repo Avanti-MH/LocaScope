@@ -37,7 +37,7 @@ Run (one slide a task; the entries are one per slide, written when the slide is 
 `--dry-run` prints the state (hit / miss / stale) of the three entries of every slide and writes nothing. The entries sit in the cache tree RealTest
 holds, so the demo lists the arm: `<job>/slide=/seg=/region=/photos=<id>/stage1/`, `.../stage1=level0/stage2/`, `.../stage2=<id>/stage3/`.
 
-The real photos only validate: nothing here is chosen on them (2048 px, the padding and the ncc >= 0.6 of stage 3 were fixed before any photo result).
+The real photos only validate: nothing here is chosen on them (2048 px, the padding and the ncc >= 0.6 of stage 3 included).
 """
 from __future__ import annotations
 
@@ -404,8 +404,8 @@ class FullScanWindows:
 
 
 #: The recipes: `--baseline fullscan:<recipe>`. Both read READ_PX px a window side, so the level-0 step is READ_PX * shrink. Both lay the windows on
-#: the regions stage 2 searches (RealTest's), so what they are compared with has the same search range; the `tissue-bbox` entries written before
-#: (`fullscan-16384px-ds8-...`, `fullscan-8192px-ds4-...`) are the old layout's.
+#: the regions stage 2 searches (RealTest's), so what they are compared with has the same search range; the `tissue-bbox` entries
+#: (`fullscan-16384px-ds8-...`, `fullscan-8192px-ds4-...`) are that layout's.
 FULLSCAN_RECIPES: Dict[str, FullScanWindows] = {
     'ds8': FullScanWindows(window_px=READ_PX * 8, shrink=8, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='regions', overlap=0.0),
     'ds4': FullScanWindows(window_px=READ_PX * 4, shrink=4, tile_size=256, raw_topk=1000, min_tissue_cells=1, layout='regions', overlap=0.0),

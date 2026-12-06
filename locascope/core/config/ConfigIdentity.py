@@ -291,6 +291,32 @@ def environment() -> Dict[str, str]:
     return dict(_ENV)
 
 
+#: The `upstream` keys of a record that name a checkpoint, `weights[<name>]` (a bare `weights`, a tissue mask's, is not one), and the
+#: key their values are compared under.
+WEIGHTS_KEY: str = 'weights'
+CHECKPOINTS_COMPARED: str = 'weights[*]'
+
+
+def weights_key(name: str) -> str:
+    return f'{WEIGHTS_KEY}[{name}]'
+
+
+def is_weights_key(key: str) -> bool:
+    return key.startswith(WEIGHTS_KEY + '[') and key.endswith(']')
+
+
+def upstream_identity(upstream: Any) -> Any:
+    """What of an `upstream` object is compared: the checkpoints' values as one sorted list under `CHECKPOINTS_COMPARED` (the name
+    in a key is where the file was, its value is the content), every other key as it is. Anything but a dict is returned as it is."""
+    if not isinstance(upstream, dict):
+        return upstream
+    out: Dict[str, Any] = {k: v for k, v in upstream.items() if not is_weights_key(k)}
+    prints: List[str] = sorted(str(v) for k, v in upstream.items() if is_weights_key(k))
+    if prints:
+        out[CHECKPOINTS_COMPARED] = prints
+    return out
+
+
 def record(obj, *, also: tuple = (), **upstream: str) -> Dict[str, Any]:
     """What is written beside an artifact made by `obj` (a config or a build)
     from the upstream artifacts named in `upstream` (`seg_id=...`). `also`
@@ -343,7 +369,8 @@ def record_diff(stored: Optional[Dict[str, Any]], want: Dict[str, Any]) -> List[
     it is not the one asked for. Every key `want` carries is compared -- the
     five `record` writes and whatever a caller adds (a bench's tables, its
     limit); a key only `stored` has is provenance (`members`, `source`) and
-    is not.
+    is not. The checkpoints in `upstream` are compared by content, not by the
+    name in their key (`upstream_identity`).
 
     With `env_check()` 'relaxed' (`LOCASCOPE_CACHE_ENV`), a difference of
     `env` is accepted: it is left out of the result and printed once per
@@ -354,6 +381,8 @@ def record_diff(stored: Optional[Dict[str, Any]], want: Dict[str, Any]) -> List[
     out: List[str] = []
     for key in ('id', 'upstream', 'versions', 'env'):
         a, b = stored.get(key), want.get(key)
+        if key == 'upstream':
+            a, b = upstream_identity(a), upstream_identity(b)
         if a == b:
             continue
         lines: List[str] = []

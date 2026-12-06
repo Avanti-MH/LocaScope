@@ -6,7 +6,8 @@ like it takes its inputs from here.
 code as well: what a network was trained on and what it is run on cannot differ in how the tiles are
 laid out.
 
-The head's `weights` is a file name relative to the results root (`WinEmbed/weights/<f>.pt`), as the
+The head's `weights` is a logical name `<Family>/<file>` (or an absolute path), resolved by
+`locascope.core.weights.resolve_weights` under `model_weights/{deploy,ablation}/stage<N>/`, as the
 stage-1 checkpoints are, and is NOT identity by name: its CONTENT is in the stage's id
 (`BenchCommon.stage_hexid`), so a retrained file under the same name is another entry and a renamed
 file with the same bytes the same one.

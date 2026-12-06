@@ -49,18 +49,19 @@ PER_LEVEL="${PER_LEVEL:-}"     # replaces the recipe's n_per_rung when set
 SEG="${SEG:-hest}"             # the mask the reference banks are drawn on
 STAGE1="${STAGE1:-knn:gigapath knn:uni2 classic:default}"    # recipe methods; STAGE1=none for no one of them
 #   e.g. STAGE1="knn:gigapath knn:uni2 classifier:gigapath-arcface prototype:uni2-mean-cosine-tau classic:default"
-# Trained checkpoints, each a method: directories (their *.pt), globs or files. All of them are: 33 prototype files (11 trainings x 6rung/best/native) and 132 classifier files (44 trainings x
-# best/best_unweighted/last). A method takes ~10-14 min over the 20 slides, so one job for all of them
-# would take more than a day: split them over jobs by a glob each (CHECKPOINTS=..., STAGE1=none), e.g.
+# Trained checkpoints, each a method: directories (their *.pt), globs or files. The default is every stage-1 checkpoint copied into
+# model_weights/ (see below). A method takes ~10-14 min over the 20 slides, so one job for many of them
+# can take more than a day: split them over jobs by a glob each (CHECKPOINTS=..., STAGE1=none). To bench a training's own
+# outputs (not yet copied), e.g.
 #   R=$LOCASCOPE_OUTPUT_ROOT/result
-#   CHECKPOINTS="$R/PrototypicalRoutingHead/weights"                       prototypes (33)
+#   CHECKPOINTS="$R/PrototypicalRoutingHead/weights"                       prototypes
 #   CHECKPOINTS="$R/ClassifyingRoutingHead/weights/*--gigapath--frozen--*--best.pt"      classifiers on gigapath, best
 #   CHECKPOINTS="$R/ClassifyingRoutingHead/weights/*--convnext_v2--finetuned--*.pt"      classifiers on convnext_v2
 #   CHECKPOINTS="$R/ClassifyingRoutingHead/weights/*--uni2--frozen--*--best.pt"          uni2 classifiers, best
 #   ... *--best_unweighted.pt, *--last.pt                                       the other picks
 #   (weights names: Checkpoints.weights_name, <data>--<encoder>--...--<pick>.pt)
 # Sharded: every shard BENCH=1 ANALYZE=0 (the analysis would write the one result/<job>/stage1_<split>.csv from
-# only its own methods); once they are all done, one BENCH=0 ANALYZE=1 job with the CHECKPOINTS (or CKPT_SET=all) and STAGE1 of all of them
+# only its own methods); once they are all done, one BENCH=0 ANALYZE=1 job with the CHECKPOINTS (or the default) and STAGE1 of all of them
 # scores them all together.
 BENCH="${BENCH:-1}"
 ANALYZE="${ANALYZE:-1}"
@@ -68,20 +69,14 @@ ANALYZE="${ANALYZE:-1}"
 # method after the first reads it instead of rendering it. Off by default; a render entry that has photos is read
 # from either way. Not an analysis flag, so it is kept out of ARGS.
 SAVE_PHOTOS="${SAVE_PHOTOS:-0}"
-R=$LOCASCOPE_OUTPUT_ROOT/result
-W=$R/ClassifyingRoutingHead/weights
-P=$R/PrototypicalRoutingHead/weights
-# CKPT_SET picks the default CHECKPOINTS (CHECKPOINTS=... overrides it):
-#   best (default)  every `--best.pt` of both weights directories: each training's val-picked epoch. Shard it
-#                   with CHECKPOINTS when it is too long for one job. A shortlist picked on val (not test) replaces
-#                   it once the trainings are scored.
-#   all             every file of both weights directories
-CKPT_SET="${CKPT_SET:-best}"
-if [ "$CKPT_SET" = "all" ]; then
-  DEFAULT_CHECKPOINTS="$P $W"
-else
-  DEFAULT_CHECKPOINTS="$W/*--best.pt $P/*--best.pt"
-fi
+# The default CHECKPOINTS: every file under model_weights/{deploy,ablation}/stage1/{Classifier,Prototype}/ (each one chosen when it was
+# copied there: no pick filter). CHECKPOINTS=... overrides it, e.g. a training's own output folder under result/.
+MW=$LOCASCOPE_OUTPUT_ROOT/model_weights
+DEFAULT_CHECKPOINTS=""
+for d in "$MW"/deploy/stage1/Classifier "$MW"/ablation/stage1/Classifier "$MW"/deploy/stage1/Prototype "$MW"/ablation/stage1/Prototype; do
+  compgen -G "$d/*.pt" > /dev/null && DEFAULT_CHECKPOINTS="$DEFAULT_CHECKPOINTS $d"      # a folder with no .pt would stop the bench
+done
+DEFAULT_CHECKPOINTS="${DEFAULT_CHECKPOINTS# }"
 CHECKPOINTS="${CHECKPOINTS:-$DEFAULT_CHECKPOINTS}"
 LIMIT="${LIMIT:-0}"
 MASK_CACHE_JOB="${MASK_CACHE_JOB:-Masks}"

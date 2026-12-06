@@ -20,7 +20,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 _HERE = Path(__file__).resolve().parent
 _ROOT = _HERE.parent
@@ -274,8 +274,7 @@ def t_routing_data_record_moves_with_what_makes_the_tiles():
     a = D.data_record(256, 'hest')
     # what every routing-head checkpoint trained at 256 on hest carries (a prototype and a
     # classifier checkpoint were checked for it); a move of its configs into FOV_RECIPES must
-    # not change it. It was e1b6e602ac441e1b until commit f7a0774 gave the routing recipes
-    # their own samplers (SAMPLER_RECIPES['lattice'] and ['reference-bank']) on purpose.
+    # not change it.
     assert a['id'] == 'd245d3e5e6b1e773', a['id']
     assert CI.record_diff(a, D.data_record(256, 'hest')) == []
     assert any(d.startswith('id:') for d in CI.record_diff(a, D.data_record(224, 'hest')))
@@ -319,7 +318,7 @@ def _factories():
         'RetrieverSlidingWinSimRotConfig': lambda c: c(encoder=GigaPathEncoderConfig()),
         'RetrieverWinEmbedConfig': lambda c: c(encoder=GigaPathEncoderConfig(), weights='/nonexistent.pt'),
         # a CoAE checkpoint as a tile encoder: the FM it reads and the run's last-epoch file (a name the run grammar knows; the file need not exist)
-        'CoaeEncoderConfig': lambda c: c(fm='gigapath', weights='CoaeTrain/large-mix-vref-nce/weights/epoch2.pt', pooling='latent-map'),
+        'CoaeEncoderConfig': lambda c: c(fm='gigapath', weights='CoAE/large-mix-vref-nce/epoch2.pt', pooling='latent-map'),
         # one phase: a retriever eats stage 1's estimate and no retriever can follow another phase (no method reorders a list now)
         'MultiPhasesConfig': lambda c: c(phases=(RetrieverSlidingWinSimRotConfig(encoder=GigaPathEncoderConfig()),)),
         # stage 3: a finder, a fitter, a confirmer that stops (`min_confidence` is identity only then: the test starts from a config where every
@@ -387,6 +386,32 @@ def _identity_fields(cls):
 def _has_default(f) -> bool:
     return (f.default is not dataclasses.MISSING
             or f.default_factory is not dataclasses.MISSING)
+
+
+def t_a_coae_name_builds_its_trunk_config() -> None:
+    from locascope.core.backbones.TileEncoder import encoder_config
+    from locascope.core.backbones.CoaeEncoder import CoaeEncoderConfig
+    from locascope.core.backbones.CoaeUsages import coae_weights
+    cfg: Any = encoder_config('Uni2CoAE+xP2')
+    assert isinstance(cfg, CoaeEncoderConfig) and cfg.fm == 'uni2' and cfg.pooling == ''
+    assert cfg.weights == coae_weights('xP2', 'uni2') and cfg.checkpoints() == (cfg.weights,)
+    assert encoder_config('uni2').checkpoints() == ()
+    bad: str
+    for bad in ('Uni2CoAE+', 'nosuch'):          # a malformed CoAE name: ValueError; an unknown name: KeyError
+        try:
+            encoder_config(bad)
+        except (KeyError, ValueError):
+            continue
+        raise AssertionError(f'{bad!r} was accepted')
+
+
+def t_prototype_weights_files_are_the_encoders_checkpoints() -> None:
+    from locascope.core.stage1_estimation.PrototypeEstMpp import PROTOTYPE_RECIPES
+    from locascope.core.backbones.CoaeUsages import coae_weights
+    base: Any = PROTOTYPE_RECIPES['uni2-attn-set-transformer-attn-score-cross-on']
+    assert base.weights_files() == ()
+    coae: Any = dataclasses.replace(base, encoder='Uni2CoAE+xP2', pooling='cls')
+    assert coae.weights_files() == (coae_weights('xP2', 'uni2'),)
 
 
 def t_every_config_owns_a_complete_literal_baseline():
@@ -884,8 +909,8 @@ def t_recipes_equal_the_configs_they_replace():
     """Frozen copies of the expressions each moved recipe replaced: written out
     in full, a recipe must still be the same config -- the same ids, so every
     cache and checkpoint made under the old spelling stays valid. The exceptions are the
-    two samplers commit f7a0774 changed on purpose (lattice, reference-bank), frozen here as
-    they now are."""
+    two samplers changed on purpose (lattice, reference-bank), frozen here as
+    they are."""
     from locascope.core.backbones.HestSeg import HestSegConfig
     from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, TissueMaskConfig
     from locascope.core.backbones.TissueSeg import PlaneSegConfig
@@ -917,11 +942,10 @@ def t_recipes_equal_the_configs_they_replace():
             old.seg_id(), old.region_id()), k
 
     # the two draws the plain FoV recipe and the routing heads sample with, written out in
-    # full. Commit f7a0774 moved them off the class defaults on purpose (lattice caps
+    # full. They differ from the class defaults on purpose (lattice caps
     # (0.50, 0.50, 0.50, 0.20), reference-bank floors 0.3 on the first three buckets,
-    # max_tries_per_tile 10 for both), so they are frozen here as they now are; a checkpoint
-    # trained before that commit carries the other data record (see
-    # t_routing_data_record_moves_with_what_makes_the_tiles)
+    # max_tries_per_tile 10 for both); a checkpoint trained on the class defaults carries
+    # another data record (see t_routing_data_record_moves_with_what_makes_the_tiles)
     overlap_disjoint = OverlapConfig(
         step=1.0, max_overlap_ratio=0.0, overlapping_share=0.0,
         jitter_offsets=((0.25, 1.0), (1.0, 0.25), (0.75, 1.0), (1.0, 0.75), (1.25, 1.25)),
@@ -1281,7 +1305,7 @@ def t_registry_refuses_a_second_claim():
 
 
 #: head -> {'<config>=<VERSION>,...' (`versions_of(cfg.finder)`) -> short_id of the finder's pins and weights}: A.15 4.8, as check_fingerprint.
-#: Filled from the printouts of jobs 871860 and 881137. Since the weights are named below the output root (`Requirements.portable_parts`) the values are those of the same pins and digests under the new names (2026-12-02); no VERSION moved. A head with no entry does not fail the test, it is only listed as `NOT PINNED, fingerprint <hex>`.
+#: Filled from a run's printout (check_fingerprint); the weights are named below the output root (`Requirements.portable_parts`). A head with no entry does not fail the test, it is only listed as `NOT PINNED, fingerprint <hex>`.
 _LEARNED_PINS: Dict[str, Dict[str, str]] = {
     'loftr': {'LoftrConfig=1': '4e6abf713eb6f9fc'},
     'aliked': {'AlikedExtractorConfig=1,LightGlueMatcherConfig=1': 'fd75112ccee17311'},
@@ -1296,7 +1320,7 @@ _LEARNED_PINS: Dict[str, Dict[str, str]] = {
     'roma-builtin': {'RomaConfig=1': '3408a42d4df3dbd0'},
 }
 
-#: Stage.id pins of the arms the old results are migrated to (`sift:ransac-ratio` ... ), from the printout of job 871860. An arm with no
+#: Stage.id pins of the arms whose stored results must keep their ids (`sift:ransac-ratio` ... ), copied from a run's printout. An arm with no
 #: entry is only listed. The label always names the matcher.
 _STAGE3_ID_PINS: Dict[str, str] = {
     'sift:ransac-ratio': 'sift-nn-ratio-ransac-ratio-4f53cda18c2baa0c',
@@ -1577,6 +1601,10 @@ def main() -> int:
     check('env check: strict, relaxed, refused', t_env_check_modes)
     check('environment',                      t_environment_names_the_libraries)
     check('routing data record',              t_routing_data_record_moves_with_what_makes_the_tiles)
+
+    print('encoders by name')
+    check('a CoAE name -> its trunk config',   t_a_coae_name_builds_its_trunk_config)
+    check("prototype: weights_files = the encoder's", t_prototype_weights_files_are_the_encoders_checkpoints)
 
     print('every config')
     check('own, complete, literal baseline',  t_every_config_owns_a_complete_literal_baseline)

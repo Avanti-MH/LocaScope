@@ -1,12 +1,12 @@
 #!/bin/bash
-#SBATCH --job-name=WinViT               # Job name -> log/<name>, result/<name>/ ; submit it as ExpWinViT<X> or SmokeWinViT (-J): see below
+#SBATCH --job-name=WinViT               # Job name -> log/<name>, result/<name>/ ; where the weights go follows the name: see below
 #SBATCH --partition=8gpus                 # 1 node x 8 GPUs (4 GPUs: CPU-bound producer, ~11 min/epoch vs ~5-7 on 8)
 #SBATCH --time=05:00:00                   # after the batched step (spec_winvitfast.md): read the `time` and `steps` lines of the first run's epoch 1, then set this
 #SBATCH --account=MST114560               # Account
 #SBATCH --nodes=1                         # Number of nodes
-#SBATCH --gpus-per-node=8                 # one process per card; 8 not 4: each card brings 12 CPUs (the H200 cap) and the CPU-side producer (slidewin search) is the bottleneck: 4 GPUs x 16 FoVs ran an epoch in ~11 min vs ~5-7 on 8 (859177)
+#SBATCH --gpus-per-node=8                 # one process per card; 8 not 4: each card brings 12 CPUs (the H200 cap) and the CPU-side producer (slidewin search) is the bottleneck: 4 GPUs x 16 FoVs ran an epoch in ~11 min vs ~5-7 on 8
 #SBATCH --cpus-per-task=96                # 12 per GPU, the H200 cap: slide reads, photo renders, the slidewin search
-#SBATCH --mem=600G                       # above the measured host peak of 361 GB on 8 GPUs (jobs 858946 / 859142)
+#SBATCH --mem=600G                       # above the host peak of about 361 GB on 8 GPUs
 #SBATCH --ntasks-per-node=1               # Tasks per node
 #SBATCH -o ../log/%x         # STDOUT
 #SBATCH -e ../log/%x         # STDERR
@@ -15,24 +15,26 @@
 #  locascope/training/WinViT/train.py -- WinViT, from the start WinViTInit.sh wrote (the +anc1024 file)
 #
 #  The run is RankInfoNCE with SubJitter (`--losses rank`, `--place subtile`, negatives `slidewin_top random_level`, the near label rule), the defaults below; the runs differ in
-#  NEGATIVES and EXTRA (spec_winvit.md Part 3, spec_winvit2.md). The mechanisms that did not help are deleted (training/WinViT/Mechanisms.py RETIRED, LocalizationReport §5).
+#  NEGATIVES and EXTRA (spec_winvit.md Part 3, spec_winvit2.md). Retired mechanisms: training/WinViT/Mechanisms.py RETIRED (LocalizationReport §5).
 #    baseline   PRETEST="retriever:test_winvit" LOSSES="rank" NEGATIVES="slidewin_top random_level" .claude/tools/submit.sh ... -J ExpWinViT_<ENCODER>_RankInfoNCE+SubJitter -- deploy/slurm/WinViT/WinViT.sh
 #    smoke      SMOKE=1 INIT=<the SmokeWinViTInit anc1024 file> LOSSES="rank" sbatch -J SmokeWinViT --partition=8gpus --nodes=1 --gpus-per-node=1 \
-#                   --cpus-per-task=12 --mem=200G --time=01:00:00 deploy/slurm/WinViT/WinViT.sh          # 2 slides a dataset, 3 visits, 1 epoch (INIT defaults to result/WinEmbed/weights/pure-train--Uni2CoAE+xP2--cls--anc1024--best.pt)
+#                   --cpus-per-task=12 --mem=200G --time=01:00:00 deploy/slurm/WinViT/WinViT.sh          # 2 slides a dataset, 3 visits, 1 epoch (INIT defaults to the file named
+#                   WinViT/pure-train--Uni2CoAE+xP2--cls--anc1024--best.pt: result/WinEmbed/weights/ first, then model_weights/)
 #    DRY_RUN=1 bash deploy/slurm/WinViT/WinViT.sh                          # the plan; opens nothing
 #
 #  The files are named by the run's mechanisms (`vit1024-<code>`, `vit512-<code>`, best | last; the code = the letters of the losses, negatives and placement
-#  the run switched on, training/WinViT/Mechanisms.py, training/NAMES.md 3.5: e.g. `vit1024-RankInfoNCE+SubJitter`), so runs of other settings no longer overwrite each other.
-#  The job name still decides where: ExpWinViT* and SmokeWinViT* keep their weights under result/<job name>/weights/ with their log; a name that is neither is
-#  refused. An ExpWinViT name must contain the encoder text (ENCODER, e.g. Uni2CoAE+xP2) and the mechanism code: -J ExpWinViT_<ENCODER>_<code>, e.g.
-#  ExpWinViT_Uni2CoAE+xP2_RankInfoNCE+SubJitter (a name without the encoder is refused with the name to use). The winner's files are moved by hand to result/WinEmbed/weights/ UNDER THE NEW NAMES (where the arms `+vit1024-<code>`, `+vit512-<code>` read them),
-#  after the gate lines (train.py's epoch lines) are read.
+#  the run switched on, training/WinViT/Mechanisms.py, training/NAMES.md 3.5: e.g. `vit1024-RankInfoNCE+SubJitter`), so runs of other settings do not overwrite each other.
+#  The job name decides where: Exp* and Smoke* write result/<job name>/weights/WinViT/ (state in result/<job name>/state/WinViT/), every other name
+#  result/WinEmbed/weights/WinViT/. A run that is not resumed is refused when its output folder already holds a file of the same mechanism code; SMOKE=1 needs a
+#  Smoke* name and first clears its own weights/ and state/. Every file written is listed in result/<job name>/weights_written.tsv (an earlier one is renamed,
+#  weights_written.<job id>.prev.tsv). The chosen files are copied by the user to model_weights/<tier>/stage2/WinViT/ (where the arms `+vit1024-<code>`,
+#  `+vit512-<code>` read them), after the gate lines (train.py's epoch lines) are read.
 #
 #  SCREEN=1 (default; SCREEN=0 off; never for SMOKE=1 or DRY_RUN=1): after a training that returned 0 the same job runs the screening RealTest of the run's own weights
-#  (realtest_arm in _realtest.sh, runs the 8 RealTest task groups over the job's own GPUs and cpus (8 GPUs: side by side; 4: two each, one after the other), ~20-40 min: arm `arm:<ENCODER>:WinEmbed::<POOLING>+vit1024-<code>`, <code> read from the produced `*--best.pt` name, PHOTO_LIST
+#  (realtest_arm in _realtest.sh, runs the 8 RealTest task groups over the job's own GPUs and cpus (8 GPUs: side by side; 4: two each, one after the other), ~20-40 min: arm `arm:<ENCODER>:WinEmbed::<POOLING>+vit1024-<code>{<the best file this job wrote>}`, both read from weights_written.tsv, PHOTO_LIST
 #  SCREEN_LIST default result/RealTestLists/screen_v1_run.tsv, stage 1 prototype:uni2-attn-set-transformer-attn-score-cross-on, stage 2 `...@300`, stage 3
 #  cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop with STAGE3_TOPK=300, cache result/cache/ExpRealTest/).
-#  The weights are NOT moved: LOCASCOPE_WEIGHTS_FROM=result/<job>/weights/ is set for the screening children only. The job exits with the screening's status if the training was fine.
+#  The weights are NOT moved: the screening arm names the file by its path. The job exits with the screening's status if the training was fine.
 #
 #  DIAG=1 (default; DIAG=0 off; never for SMOKE=1 or DRY_RUN=1): after the screening the same job runs the topology diagnostics (WinViTDiag.sh: gamma, shuffle, mask,
 #  attn_distance probes) of the run's own best vit1024 checkpoint and of the Wa it started from (INIT): result/<job>/topodiag.tsv and the tables in this log.
@@ -57,7 +59,7 @@ winvit_defaults() {
   : "${FOV_PER_VISIT:=19}"               # synthetic FoVs a slide visit (WinEmbed.sh)
   : "${FOVS_PER_STEP:=8}"                # FoVs a step; 8 GPUs x 8 = 64; the learning rate follows (train.py: --lr-scale of processes x this / 8); keep STEPS_PER_VISIT x this = 128
   : "${STEPS_PER_VISIT:=16}"             # steps a visit; keep STEPS_PER_VISIT x FOVS_PER_STEP = 128
-  : "${RESUME:=auto}"                    # auto: a job sent again with the same name continues from the last finished epoch (result/<result dir>/state/); off: start again
+  : "${RESUME:=auto}"                    # auto: a job sent again with the same name continues from the last finished epoch (<output folder>/state/WinViT/); off: start again
   : "${EXTRA:=}"
   : "${SMOKE:=0}"
   : "${SCREEN:=1}"
@@ -71,20 +73,38 @@ winvit_defaults() {
   fi
 }
 
-# winvit_init_default: the start (the +anc1024 file WinViTInit.sh writes) of ENCODER / POOLING.
+# winvit_init_default: the start (the +anc1024 file WinViTInit.sh writes) of ENCODER / POOLING; nothing (and the paths tried, on stderr) when there is none.
+# INIT_ROOTS: where a fresh fit_init output is looked for before model_weights (os.pathsep list); WinViTMulti.sh puts its init job's folder first.
 winvit_init_default() {
-  echo "$LOCASCOPE_OUTPUT_ROOT/result/WinEmbed/weights/pure-train--${ENCODER}--${POOLING}--anc1024--best.pt"
+  LOCASCOPE_WEIGHTS_OVERLAY="${INIT_ROOTS:-$LOCASCOPE_OUTPUT_ROOT/result/WinEmbed/weights}" \
+    python -m locascope.core.weights where "WinViT/pure-train--${ENCODER}--${POOLING}--anc1024--best.pt"
+}
+
+# winvit_written_best <weights_written.tsv>: `<embedder><TAB><path>` of the last best vit1024 file the tsv lists; nothing when it lists none.
+winvit_written_best() {
+  [ -f "$1" ] || return 0
+  awk -F'\t' '$1 == "best" && index($2, "vit1024-") == 1 {e = $2; p = $4} END {if (p != "") print e "\t" p}' "$1"
 }
 
 # winvit_train_screen: the training of ENCODER from INIT (WinViT/train.py) on the GPUS x NODES the caller names, the merge of its rank logs (log/$SLURM_JOB_NAME.r<rank>), the
 # screening RealTest of its own weights (SCREEN=1; not for SMOKE=1 or DRY_RUN=1) and the topology diagnostics (DIAG=1, same exclusions). The results go to result/$RESULT_NAME/
-# (its weights in result/$RESULT_NAME/weights/, LOCASCOPE_WEIGHTS_FROM makes the screening arm read them, for the screening children only). Needs winvit_defaults and the caller's
+# (the weights: see the header; weights_written.tsv there lists them, and the screening arm names the best one by its path). Needs winvit_defaults and the caller's
 # ENCODER POOLING INIT RESULT_NAME GPUS NODES. Prints to its stdout; returns the exit status (the screening's, when the training was fine).
 winvit_train_screen() {
-  local launch="python -u" head_node status screen_status wdir best code arm diag_best log extra="$EXTRA"
-  [ "$DRY_RUN" != "1" ] && extra="--out $LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME $extra"
+  local launch="python -u" head_node status screen_status embedder best code arm diag_best log extra="$EXTRA" OUT_ROOT written
+  case "$RESULT_NAME" in
+    Exp*|Smoke*) OUT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME" ;;
+    *) OUT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result/WinEmbed" ;;
+  esac
+  written="$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/weights_written.tsv"
+  extra="--written $written $extra"
+  [ "$DRY_RUN" != "1" ] && extra="--out $OUT_ROOT $extra"
   [ "$DRY_RUN" = "1" ] && extra="--dry-run $extra"
   if [ "$DRY_RUN" != "1" ] && [ ! -f "$INIT" ]; then echo "INIT is not a file: $INIT (WinViTInit writes it)"; return 2; fi
+  if [ "$DRY_RUN" != "1" ]; then
+    mkdir -p "$(dirname "$written")" || return 2
+    if [ -f "$written" ]; then mv "$written" "${written%.tsv}.${SLURM_JOB_ID:-nojob}.prev.tsv" || return 2; fi
+  fi
   # One process per GPU the run was given (`torchrun`), with several nodes a torchrun on each, joined at the first (as WinEmbed.sh).
   if [ "$NODES" -gt 1 ]; then
     head_node=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
@@ -119,17 +139,17 @@ winvit_train_screen() {
     merge_pieces "$log" "$log.r[0-9]*"
   fi
 
-  # The screening RealTest of this run's own weights, on the run's own GPUs and cpus (~20-40 min): only after a training that returned 0, not for SMOKE=1, off with SCREEN=0. The weights stay in
-  # result/$RESULT_NAME/weights/ (LOCASCOPE_WEIGHTS_FROM makes the arm read them, StageInterface.weights_path, for these children only); the arm is the one the trainer's file name gives.
+  # The screening RealTest of this run's own weights, on the run's own GPUs and cpus (~20-40 min): only after a training that returned 0, not for SMOKE=1, off with SCREEN=0. The weights stay where
+  # the training wrote them: the arm names the best vit1024 file of weights_written.tsv by its path (`{<weights>}`).
   screen_status=$status
   if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$SCREEN" != "0" ] && [ "$DRY_RUN" != "1" ]; then
-    wdir="$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/weights"
-    best=$(ls -t "$wdir"/*--"$ENCODER"--"$POOLING"--vit1024-*--best.pt 2>/dev/null | head -n 1)
+    embedder=""; best=""
+    IFS=$'\t' read -r embedder best < <(winvit_written_best "$written")
     if [ -z "$best" ]; then
-      echo "screening: no vit1024 --best.pt for $ENCODER $POOLING in $wdir"; screen_status=2
+      echo "screening: $written lists no best vit1024 file (this job wrote none)"; screen_status=2
     else
-      code="${best##*--vit1024-}"; code="${code%--best.pt}"
-      arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EDGE:+-edge${SCREEN_EDGE}}+vit1024-${code}@300"   # SCREEN_EDGE level px (default 1024: the arm of the LocalizationReport's WinViT row); '' = no edge
+      code="${embedder#vit1024-}"
+      arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EDGE:+-edge${SCREEN_EDGE}}+vit1024-${code}{${best}}@300"   # SCREEN_EDGE level px (default 1024: the arm of the LocalizationReport's WinViT row); '' = no edge
       echo ""; echo "======== screening RealTest  arm $arm  weights $best ========"
       cd "${LOCASCOPE_ROOT:?}" || return 2
       source deploy/slurm/_realtest.sh
@@ -137,7 +157,6 @@ winvit_train_screen() {
         export PHOTO_LIST="${SCREEN_LIST:-$LOCASCOPE_OUTPUT_ROOT/result/RealTestLists/screen_v1_run.tsv}"
         export STAGE1="prototype:uni2-attn-set-transformer-attn-score-cross-on"
         export EXTRA=""                                   # EXTRA above is the training's; realtest_task passes its own to locate_photo
-        export LOCASCOPE_WEIGHTS_FROM="$wdir"
         export STAGE3_TOPK=300
         realtest_arm "screen" "$arm" "cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop" "ExpRealTest" && \
         realtest_arm "screen_sift" "$arm" "sift:magsac-ncc-stop" "ExpRealTest"     # the second stage 3 (topk 300; topk 100 is cut from it)
@@ -148,9 +167,10 @@ winvit_train_screen() {
   # The topology diagnostics (WinViTDiag.sh, the same entry the job of its own uses) of this run's best checkpoint and of the Wa it started from (INIT): only after a training that
   # returned 0, not for SMOKE=1, off with DIAG=0. result/$RESULT_NAME/topodiag.tsv; a failure is said and does not change the exit status.
   if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$DIAG" != "0" ] && [ "$DRY_RUN" != "1" ]; then
-    diag_best=$(ls -t "$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/weights"/*--"$ENCODER"--"$POOLING"--vit1024-*--best.pt 2>/dev/null | head -n 1)
+    diag_best=""
+    IFS=$'\t' read -r _ diag_best < <(winvit_written_best "$written")
     if [ -z "$diag_best" ]; then
-      echo "diagnostics: no vit1024 --best.pt for $ENCODER $POOLING"
+      echo "diagnostics: $written lists no best vit1024 file (this job wrote none)"
     else
       echo ""; echo "======== diagnostics (WinViTDiag.sh)  $diag_best  and the start $INIT ========"
       cd "${LOCASCOPE_ROOT:?}" || return 2
@@ -176,16 +196,19 @@ source deploy/slurm/_env.sh    # HF_HOME, PYTHONPATH; PRETEST (the tests run fir
 # ---------------- This job: one run, result/<job name>/ ----------------
 winvit_defaults
 INIT="${INIT:-$(winvit_init_default)}"
-# The result dir is result/<job name>/ (the log is log/<job name> from the same -J, fixed at submit, so the name cannot be derived here): an ExpWinViT* name must contain the
-# encoder text (ENCODER, '+' kept as the weights files spell it) and, by hand, the run's mechanism code; otherwise the job is refused and says the name to use.
-# The weights never go to result/WinEmbed/weights/ from here (both runs would write the same files).
-RESULT_NAME="${SLURM_JOB_NAME:-}"
-case "${SLURM_JOB_NAME:-}" in
-  Smoke*) ;;
-  Exp*"$ENCODER"*) ;;
-  Exp*) [ "$DRY_RUN" != "1" ] && { echo "the job name '${SLURM_JOB_NAME:-}' does not name the encoder '$ENCODER': submit with -J ExpWinViT_${ENCODER}_<mechanism code>, e.g. ExpWinViT_${ENCODER}_RankInfoNCE+SubJitter"; exit 2; } ;;
-  *) [ "$DRY_RUN" != "1" ] && { echo "WinViT.sh runs as ExpWinViT_${ENCODER}_<mechanism code> or SmokeWinViT<X> (sbatch -J ...), not as '${SLURM_JOB_NAME:-}'"; exit 2; } ;;
-esac
+# The result dir is result/<job name>/ (the log is log/<job name> from the same -J, fixed at submit, so the name cannot be derived here).
+RESULT_NAME="${SLURM_JOB_NAME:-WinViT}"
+if [ "$SMOKE" = "1" ] && [ "$DRY_RUN" != "1" ]; then
+  case "$RESULT_NAME" in
+    Smoke*) ;;
+    *) echo "SMOKE=1 needs a job name that starts with Smoke: sbatch -J SmokeWinViT ..."; exit 2 ;;
+  esac
+  # a smoke run starts from nothing: its own weights/ and state/ are cleared (a Smoke folder only), or it would be refused as taken
+  case "$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME" in
+    */result/Smoke*) rm -rf "$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/weights" "$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME/state" ;;
+    *) echo "smoke clear: not a Smoke folder"; exit 2 ;;
+  esac
+fi
 GPUS="${SLURM_GPUS_ON_NODE:-1}"
 NODES="${SLURM_NNODES:-1}"
 winvit_train_screen

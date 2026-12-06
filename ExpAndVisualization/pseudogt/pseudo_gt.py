@@ -1,4 +1,4 @@
-"""ExpAndVisualization / pseudogt: the pseudo ground truth of the screening photos (user 2026-11-28, Addendum v7; moved here from the scratch scope tool 2026-12-01).
+"""ExpAndVisualization / pseudogt: the pseudo ground truth of the screening photos (Addendum v7).
 
 One homography H* for each photo, made from the fits of five voters at step 0 and refined once by ECC, accepted only where the voters agree with it. The voters
 (`VOTERS`: sift, aliked + LightGlue, loftr and roma in their own way, dedode-b) each fit the photo's 896 x 896 tissue square against the 896 x 896 slide crop read at

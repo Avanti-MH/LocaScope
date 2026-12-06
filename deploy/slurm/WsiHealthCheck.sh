@@ -44,12 +44,9 @@ RESULT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result"
 
 # ---------------- Parameters ----------------
 # Dataset ids (locascope/core/slides/AccessDatasets.py dataset_ids()), not raw filesystem
-# roots -- this is what replaces the old script's own `ls *_mrxs/*.mrxs` glob
-# and its hand-rolled cross-root duplicate-name guard: AccessDatasets already
-# keeps ki67_pure and ki67_with_photo apart by dataset id, and
+# roots: AccessDatasets keeps ki67_pure and ki67_with_photo apart by dataset id, and
 # WsiSelection.resolve_wsi_paths carries that id through as `dataset` on every
-# resolved entry, so two datasets sharing a slide NAME no longer collide under
-# one key the way scanning raw roots could.
+# resolved entry, so two datasets sharing a slide NAME do not collide under one key.
 #   sbatch --export=ALL,DATASET="ki67_pure" deploy/slurm/WsiHealthCheck.sh
 DATASET="${DATASET:-ki67_pure ki67_with_photo}"
 WSI="${WSI:-}"                  # explicit path(s), combined with DATASET if both set
@@ -60,13 +57,11 @@ SEG="${SEG:-hest}"                              # mask recipe: the mask tier seg
 MASK_CACHE_JOB="${MASK_CACHE_JOB:-BuildMaskStore}"  # result/cache/<this>_mask/
 
 LEVELS="${LEVELS:-0 1 2 3 4}"   # one column per level in the holes grid figure
-# 1024, not the 128 this script used while it pointed at Ki67_with_photo's 19
-# slides alone. Measured on 2026-09-16 at BLOCK=1024: 69 + 27 + 4 + 1 + 0 s for
-# the five levels of S1103037, about 100 s/slide -- 145 slides is roughly 4 h.
+# 1024: about 100 s a slide over its five levels, so 145 slides take roughly 4 h.
 # Step 1 below re-measures the per-read cost on the day; prefer that number.
 #
 #   BLOCK   10 slides (walltime table)   145 slides (scaled)   24 h walltime
-#    1024     5 - 20 min                   1.2 - 4.8 h         fits (~4 h measured)
+#    1024     5 - 20 min                   1.2 - 4.8 h         fits (~4 h)
 #     512    20 - 81 min                   4.8 -  20 h         tight
 #     256    81 min - 5.4 h                 20 -  78 h         no
 #     128    5.4 - 21.6 h                   78 - 313 h         no

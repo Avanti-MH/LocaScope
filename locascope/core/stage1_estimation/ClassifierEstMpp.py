@@ -1,11 +1,13 @@
 '''Stage 1 (mpp estimation) by a trained `ClassifyingRoutingHead` classifier, in the
 shape `StageInterface.MppEstimator` describes.
 
-    cfg = ClassifierEstMppConfig.from_checkpoint(
-        '$LOCASCOPE_OUTPUT_ROOT/result/ClassifyingRoutingHead/weights/'
-        'pure-train_Ki67--gigapath--frozen--arcface--bal--best.pt')
+    cfg = ClassifierEstMppConfig.from_checkpoint(resolve_weights(
+        'Classifier/pure-train_Ki67--gigapath--frozen--arcface--bal--best.pt'))
     est = ClassifierEstMpp(cfg).build(wsi)
     result = est.estimate(query_img)   # query_img: RGB uint8 np.ndarray
+
+A config's `weights` is a logical name `<Family>/<file>` (or an absolute path), resolved by
+`locascope.core.weights.resolve_weights` under `model_weights/{deploy,ablation}/stage<N>/`.
 
 Loading the model (`__init__`) and binding a WSI (`build`) are SEPARATE and
 have very different costs, unlike `KnnEstMpp` where `build_samples`/
@@ -62,9 +64,9 @@ from locascope.core.slides.SafeSlide import SafeSlide                           
 from locascope.core.networks.Checkpoints import build_from_checkpoint                          # noqa: E402
 from locascope.core.networks.Features import encode_raw, trunk_raw                              # noqa: E402
 
-from locascope.core.stage1_estimation.StageInterface import (EstMppResult, routed_level,  # noqa: E402
-                                              weights_path)
+from locascope.core.stage1_estimation.StageInterface import EstMppResult, routed_level  # noqa: E402
 from locascope.core.stage1_estimation.FoVVote import vote as fov_vote                                     # noqa: E402
+from locascope.core.weights import resolve_weights                                            # noqa: E402
 
 
 # ── config ───────────────────────────────────────────────────────────────────
@@ -140,16 +142,11 @@ class ClassifierEstMppResult(EstMppResult):
     '''`EstMppResult` plus what is specific to how a classifier arrived at its
     answer.
 
-    NOT `tile_size`/`query_patch_count`, even though the old
-    `GigapathKnnEstiMppResult` this was drafted against (since removed) carried both. Copying
-    that Result's fields without re-deriving why each one is there was the
-    mistake this one corrects: `tile_size` is already on
+    NOT `tile_size`/`query_patch_count`: `tile_size` is already on
     `cfg.tile_size` and `query_patch_count` is already knowable from the input
     query at the call site -- neither is information this Result would be the
     only place to find, so storing either here is a copy able to go stale
-    against the thing it copied. (`samples_per_level`/`k`, the KNN Result's
-    other two fields, do not apply here at all -- they are that method's own
-    build-time hyperparameters, not a property of an estimate.)
+    against the thing it copied.
 
     `predicted_class` IS worth keeping despite being a deterministic function
     of `estimated_ds` and `cfg.rungs` (`estimated_ds = cfg.rungs[predicted_class]`):
@@ -187,7 +184,7 @@ class ClassifierEstMpp(IdentifiedBuild):
         self.cfg = cfg
         self.device = torch.device(device)
         self.head, self.encoder, self._ckpt = build_from_checkpoint(
-            weights_path(cfg.weights), self.device)
+            resolve_weights(cfg.weights), self.device)
 
         # A config built BY HAND (not via from_checkpoint) can name an
         # (encoder, classifier, reduction, tile_size) that disagrees with what
@@ -311,13 +308,15 @@ class ClassifierEstMpp(IdentifiedBuild):
 #: Named classifier estimators, every field written out (test_config_identity's
 #: recipe lint); `--stage1 classifier:<name>`. One entry per checkpoint a run
 #: should score -- a template to copy, not a list of every trained head.
-#: `weights` is relative to the results root (`StageInterface.weights_path`);
-#: building checks every other field against the checkpoint and refuses a
-#: disagreement (`ClassifierEstMpp.__init__`).
+#: `weights` is a logical name `<Family>/<file>` (or an absolute path), resolved
+#: by `locascope.core.weights.resolve_weights` under
+#: `model_weights/{deploy,ablation}/stage<N>/`; building checks every other
+#: field against the checkpoint and refuses a disagreement
+#: (`ClassifierEstMpp.__init__`).
 CLASSIFIER_RECIPES: Dict[str, ClassifierEstMppConfig] = {
     'uni2-mlp-ord-b': ClassifierEstMppConfig(
         encoder='uni2', classifier='mlp', reduction='fixed',
         tile_size=256,
-        weights='ClassifyingRoutingHead/weights/pure-train_Ki67--uni2--frozen--mlp--ord_b--best.pt',
+        weights='Classifier/pure-train_Ki67--uni2--frozen--mlp--ord_b--best.pt',
         vote='quality_weighted:tissue'),
 }
