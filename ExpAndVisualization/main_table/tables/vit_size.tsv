@@ -1,0 +1,3 @@
+row	col	stage3	s2	s3	cache	sample
+WinViT vit512	CoAE xP2	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
+WinViT vit1024	CoAE xP2	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen

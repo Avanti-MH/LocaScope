@@ -1,10 +1,13 @@
 #!/bin/bash
-# ExpAndVisualization: the comparison tables of the arms listed in table files (core/screening.py), any experiment's tables.
-#   TABLE="story/tables/story01_fm_training.tsv story/tables/story02_coae_variants.tsv" sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh
-#   -> results/<experiment>/<table name>/{long.tsv,table.md}, each table in turn
-#   TABLE=story/tables/deploy_speed.tsv sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh
-#   -> results/story/deploy_speed/{long.tsv,table.md,table_deploy.tex}
-#   each table line names its cache (column cache: ExpRealTest = the screening list, RealTest = every photo).
+# ExpAndVisualization: the thesis tables and the matcher figures, every generator in turn, from the caches (no GPU work).
+#   sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh                       -> every generator of TABLES
+#   TABLES="main matcher" sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh  -> some of them
+#   A        domaingap_analysis/A_phenomenon.py table   -> results/domaingap_analysis/A/2_motivation/
+#   D        domaingap_analysis/D_coae.py table         -> results/domaingap_analysis/D/3_variants/
+#   S        domaingap_analysis/S_phasetiles.py         -> results/domaingap_analysis/S/{1_phasetiles_search,2_routes,3_ladder}/
+#   main     main_table/report.py all                   -> results/main_table/{main,stage1,stage3,vit_size}/
+#   matcher  matcher_scope/report.py                    -> results/matcher_scope/
+#   each writes long.tsv, table.md and table_<layout>.tex (booktabs; the thesis \input's them)
 #SBATCH --job-name=ExpScreenTable
 #SBATCH --partition=8gpus
 #SBATCH --time=00:30:00
@@ -16,21 +19,25 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH -o ../log/%x
 #SBATCH -e ../log/%x
-TABLE="${TABLE:?TABLE=<table files <experiment>/tables/<name>.tsv, space separated>}"
+TABLES="${TABLES:-A D S main matcher}"
 ml purge
 ml load miniconda3/26.1.1
 ml load cuda/12.6
 conda activate locascope
 cd "${LOCASCOPE_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}" || exit 2
 source deploy/slurm/_env.sh
-ROOT=$(python -m ExpAndVisualization.core.paths ROOT)
-RESULTS=$(python -m ExpAndVisualization.core.paths RESULTS)
 rc=0
-for t in $TABLE; do                        # <experiment>/tables/<name>.tsv (relative to ROOT) -> results/<experiment>/<name>/
-  exp=${t%%/*}
-  name=$(basename "$t" .tsv)
-  echo "======== table $t -> $RESULTS/$exp/$name ========"
-  python -u -m ExpAndVisualization.core.screening "$ROOT/$t" "$RESULTS/$exp/$name" || rc=$?
+for t in $TABLES; do
+  case "$t" in
+    A)       mod=(ExpAndVisualization.domaingap_analysis.A_phenomenon table) ;;
+    D)       mod=(ExpAndVisualization.domaingap_analysis.D_coae table) ;;
+    S)       mod=(ExpAndVisualization.domaingap_analysis.S_phasetiles) ;;
+    main)    mod=(ExpAndVisualization.main_table.report all) ;;
+    matcher) mod=(ExpAndVisualization.matcher_scope.report) ;;
+    *) echo "unknown table generator '$t' (A D S main matcher)"; rc=2; continue ;;
+  esac
+  echo "======== $t: python -m ${mod[*]} ========"
+  python -u -m "${mod[@]}" || rc=$?
 done
 [ $rc -eq 0 ] && echo "ALL PASS" || echo "FAILED (exit $rc)"
 exit $rc

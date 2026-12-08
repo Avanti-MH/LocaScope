@@ -42,6 +42,7 @@ NOT BUILT: the split by `h_origin` and the removal of the validation photos (the
 training slides (not checked). Excluded by a table here: the ground truth's position error (`shift`), the interpolation (`photo-rt`).
 
     python -m ExpAndVisualization.domaingap_analysis.A_phenomenon <score|report> [all] [resume|fresh]
+    python -m ExpAndVisualization.domaingap_analysis.A_phenomenon table     -> A/2_motivation (the motivating table, from the RealTest caches)
 """
 from __future__ import annotations
 
@@ -61,6 +62,7 @@ from ExpAndVisualization.core.figures import FigureSpec, figure                 
 from ExpAndVisualization.domaingap_analysis.common.arms import RAW_SIMS, SW_UNI2, WV_UNI2, run              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.examples import ExampleImage, Place, domain_picture, source_picture, write_examples   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                  # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.screen_tables import TABLE_STEP, write_screen_table     # noqa: E402
 
 REAL: str = 'realistic'
 KNOWN: str = 'turn-known'
@@ -217,10 +219,17 @@ def gain_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     return written[0]
 
 
+#: the motivating table: the pipeline's found rate on the real photos with uni2 features, untrained slidewin against the two window embeddings trained on simulated photos
+TABLE_NAME: str = 'A2_motivation'
+TABLE_FILE: Path = Path(__file__).parent / 'tables' / f'{TABLE_NAME}.tsv'
+TABLE_LAYOUTS: Tuple[str, ...] = ('found', 'long', 'time')
+
 EXPERIMENT: Experiment = experiment()
 
 
 def main() -> int:
+    if sys.argv[1] == TABLE_STEP:
+        return write_screen_table(TABLE_NAME, TABLE_FILE, TABLE_LAYOUTS)
     mode: str = sys.argv[1]
     run_kind: str = sys.argv[3] if len(sys.argv) > 3 else 'resume'      # run.sh MODE=analysis passes: STEP NAMES RUN
     return run(EXPERIMENT, mode, run_kind)

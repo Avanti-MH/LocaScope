@@ -3,12 +3,17 @@ D1 (`D1_zplane`, `zplane`): the z plane of the variants (uni2, xP2, xV, RP2, RV2
 gap plane tables (the "why": the feature makes the gap smaller against the positions' spacing).
 D2 (`D2_offset`, `offset_coae`, report only, not in `all`; never `score` it): the offset curves of C5 (`common/offset.py`) for uni2, xV, xP2, RPV2 (the tile specs of
 `coae_factors.VARIANTS`, one cosine each), from the `tile256` score files D1 wrote.
+D3 (`D3_variants`, `table`): the found rate of the CoAE variants and untrained uni2 under slidewin and WinViT vit512 on the real photos (`tables/D3_variants.tsv`, counted from
+the RealTest caches; a variant not yet run is a TODO row).
+
+    python -m ExpAndVisualization.domaingap_analysis.D_coae table
 
     python -m ExpAndVisualization.domaingap_analysis.D_coae <score|report> [zplane|offset_coae|all] [resume|fresh] [k/n]
 """
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Dict, Tuple
 
 import pandas as pd
@@ -17,6 +22,7 @@ from ExpAndVisualization.core.experiment import Experiment                      
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                        # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.coae_factors import FOV_FEATURES, VARIANTS             # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                        # noqa: E402  (the import registers the `offset` figure)
+from ExpAndVisualization.domaingap_analysis.common.screen_tables import TABLE_STEP, write_screen_table     # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import (GAP_EVALSET, GAP_SOURCES, SEARCHED, gap_rule_lower, gap_tables, gap_verdict, z_plane_figures)   # noqa: E402
 
 ZPLANE_CLAIM: str = """THE GAP PLANE (`outside.py`, spec_fixes 14). CoAE xP2 is still outside the simulations on `effect` (the distance of the photo is divided by an unseen simulation's, and CoAE is
@@ -84,7 +90,15 @@ NAMED: Dict[str, Experiment] = {**EXPERIMENTS, **{e.name: e for e in (offset_coa
 ALIASES: Dict[str, str] = {'zplane': 'D1_zplane', 'offset_coae': 'D2_offset'}
 
 
+#: D3: the CoAE variants' found rate on the real photos, untrained uni2 beside them, from the RealTest caches (no scoring)
+TABLE_NAME: str = 'D3_variants'
+TABLE_FILE: Path = Path(__file__).parent / 'tables' / f'{TABLE_NAME}.tsv'
+TABLE_LAYOUTS: Tuple[str, ...] = ('variants', 'long', 'time')
+
+
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == TABLE_STEP:
+        return write_screen_table(TABLE_NAME, TABLE_FILE, TABLE_LAYOUTS)
     return run_named(NAMED, tuple(EXPERIMENTS), ALIASES, sys.argv)
 
 

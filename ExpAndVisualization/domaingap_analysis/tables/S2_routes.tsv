@@ -1,0 +1,5 @@
+row	col	stage3	s2	s3	cache	sample
+Sliding-Window Retrieval	UNI2 cls_avg	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
+Sliding-Window Retrieval on the latent map	CoAE xP2	Cascaded Verification	slidewin-Uni2CoAE-xP2-latent-map-move96-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
+Phase-Tile Retrieval	local phase	Cascaded Verification	phasetiles-raw-localphase-cf65f987a76f50ec	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
+WinViT vit1024	CoAE xP2	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen

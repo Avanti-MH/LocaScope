@@ -1,9 +1,0 @@
-row	col	stage3	s2	s3	s1	cache	sample
-deploy	FullScan ds4	sift	fullscan-8192px-ds4-	sift-nn-ratio-magsac-ncc-stop-e603	level0	RealTest	screen
-deploy	FullScan ds8	sift	fullscan-16384px-ds8-	sift-nn-ratio-magsac-ncc-stop-e603	level0	RealTest	screen
-deploy	WinViT xP2 vit512	cascade	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-39d8	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-		ExpRealTest	screen
-deploy	slidewin uni2 cls_avg	cascade	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-		ExpRealTest	screen
-deploy	slidewin gigapath cls_avg	cascade	slidewin-gigapath-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-		ExpRealTest	screen
-deploy	WinViT xP2 vit512	sift	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-39d8	sift-nn-ratio-magsac-ncc-stop-		ExpRealTest	screen
-deploy	slidewin uni2 cls_avg	sift	slidewin-uni2-cls-avg-edge1024-mean-	sift-nn-ratio-magsac-ncc-stop-		ExpRealTest	screen
-deploy	slidewin gigapath cls_avg	sift	slidewin-gigapath-cls-avg-edge1024-mean-	sift-nn-ratio-magsac-ncc-stop-		ExpRealTest	screen

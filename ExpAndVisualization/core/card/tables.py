@@ -1,9 +1,10 @@
 """The tables of the factor card: a `TableSpec` names a table kind (`TABLES`), the rows and the strata it is made of; the per-query frame (`stats.per_query`) and the per-twin frame
-(`stats.per_twin`) go in, one frame a table comes out, and `write_tables` writes them as `long.tsv` and `table.md` (the sentence under a heading is `TABLE_NOTES`). Pure numpy and
+(`stats.per_twin`) go in, one frame a table comes out, and `write_tables` writes them as `long.tsv`, `table.md` (the sentence under a heading is `TABLE_NOTES`) and `tex/<table>.tex` (booktabs). Pure numpy and
 pandas (no torch, no locascope, no image)."""
 from __future__ import annotations
 
 import fnmatch
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -16,6 +17,7 @@ from ExpAndVisualization.core.card.negatives import KS
 from ExpAndVisualization.core.card.stats import LATTICE_KS, derived
 from ExpAndVisualization.core.contract import ID_SOURCE
 from ExpAndVisualization.core.registry import register
+from ExpAndVisualization.core.table_render import tex
 
 
 @dataclass(frozen=True)
@@ -560,6 +562,14 @@ def lookup(long: pd.DataFrame, stage3: str, row: str, col: str) -> Optional[pd.S
     return hit.iloc[0] if len(hit) else None
 
 
+TEX_DIR: str = 'tex'                     # under a report folder: one booktabs file a card table
+
+
+def tex_name(name: str) -> str:
+    """A table's heading as a file name: every run of characters other than letters and digits becomes one '_'."""
+    return re.sub(r'[^A-Za-z0-9]+', '_', name).strip('_')
+
+
 def write_tables(frames: Sequence[Tuple[str, pd.DataFrame]], out: Path, header: str = '') -> None:
     """long.tsv (`long_table`) and table.md (`header` first, then each table with its note)."""
     out.mkdir(parents=True, exist_ok=True)
@@ -578,5 +588,27 @@ def write_tables(frames: Sequence[Tuple[str, pd.DataFrame]], out: Path, header: 
         md.append('')
     long_table(frames).to_csv(out / 'long.tsv', sep='\t', index=False)
     (out / 'table.md').write_text('\n'.join(md))
+    write_tex(frames, out / TEX_DIR)
+
+
+def write_tex(frames: Sequence[Tuple[str, pd.DataFrame]], tex_dir: Path) -> None:
+    """One booktabs file a table in `tex_dir`, named by `tex_name`; the folder belongs to this function: the last report's files go first, so a renamed table leaves no
+    stale file. Two tables with one file name stop."""
+    names: List[str] = [tex_name(name) for name, fr in frames if len(fr)]
+    if len(set(names)) != len(names):
+        raise ValueError(f'write_tex: two tables share a file name: {sorted(n for n in names if names.count(n) > 1)}')
+    tex_dir.mkdir(parents=True, exist_ok=True)
+    old: Path
+    for old in tex_dir.glob('*.tex'):
+        old.unlink()
+    name: str
+    fr: pd.DataFrame
+    for name, fr in frames:
+        if not len(fr):
+            continue
+        head: List[str] = [str(c) for c in fr.columns]
+        rows: List[List[str]] = [[f'{v:.4g}' if isinstance(v, (float, np.floating)) else str(v) for v in r] for _, r in fr.iterrows()]
+        text: int = next((i for i, c in enumerate(fr.columns) if pd.api.types.is_numeric_dtype(fr[c])), len(head))      # leading non-numeric columns: left
+        (tex_dir / f'{tex_name(name)}.tex').write_text(tex((head, rows), 'l' * text + 'r' * (len(head) - text)))
 
 

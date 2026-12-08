@@ -18,10 +18,13 @@ WinViT does it.
    enough: "the found rate is the same and the time a photo lies between the two". Not claimed: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
    photo, below FullScan: it is the benchmark for accuracy, not an infeasible method).
 
-Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (not changed) reads them. This file is the table file
+Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (counting) and `core/screen_layouts.py` (the tables) read them. This file is the table file
 `tables/S_phasetiles.tsv` (the columns `core/screening.py` documents: row, col, stage3, s2, s3, cache, s1), the paired counts and one figure, `found_vs_cost`.
 
     python -m ExpAndVisualization.domaingap_analysis.S_phasetiles     -> its folder in common/layout.py: {long.tsv,table.md,paired.tsv,found_vs_cost.png}
+
+Two more tables are counted the same way and written to their own folders: `S2_routes` (the found rate of four routes, the seconds a photo from the cache's `t_s` (different nodes) and the map
+size a slide from `results/measurements/map_size.tsv`, TODO until that file has the row) and `S3_ladder` (UNI2 and CoAE xP2 under slidewin, WinConv and WinViT vit1024).
 
 Conditions to state with the numbers: phasetiles searches the level stage 1 gives; the times are the cache's `t_s`, taken on different nodes in different jobs. If C's winner is not (8, 24)
 the extra line comes from one more screening run (-J ExpRealTest, STAGE2=phasetiles:localphase EXTRA="--stage2-freqs <f...>"), a validation, not a choice on real photos.
@@ -40,13 +43,18 @@ import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
-from ExpAndVisualization.core import screening                                             # noqa: E402
+from ExpAndVisualization.core import measurements, screen_layouts, screening                # noqa: E402
 from ExpAndVisualization.core.figures import style_axes                                    # noqa: E402
-from ExpAndVisualization.core.screening import Found, Key, Line, Population                             # noqa: E402
+from ExpAndVisualization.core.screen_layouts import render                                 # noqa: E402
+from ExpAndVisualization.core.screening import Found, Key, Line, Population, measure                    # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                             # noqa: E402
 
 NAME: str = 'S_phasetiles'
 TABLE: Path = Path(__file__).parent / 'tables' / f'{NAME}.tsv'
+ROUTES_NAME: str = 'S2_routes'
+LADDER_NAME: str = 'S3_ladder'
+ROUTES_TABLE: Path = Path(__file__).parent / 'tables' / f'{ROUTES_NAME}.tsv'
+LADDER_TABLE: Path = Path(__file__).parent / 'tables' / f'{LADDER_NAME}.tsv'
 
 RowKey = Tuple[str, str]                                           # (row, col) of a line of the table file
 PHASE: RowKey = ('phasetiles localphase (8, 24)', 'screening list')
@@ -70,7 +78,7 @@ READING: str = '\n'.join([
     '2. The times come from different jobs and nodes (`t_s`): read a difference only when it is a factor of two or more.',
     '3. The speed advantage over phasetiles is a photo\'s; the map build is cheaper for phasetiles (right panel).',
     '4. CoAE xP2 + WinViT vit1024 was chosen after the real photos were seen; the other cells of its family (xP2 / RP2 x WinViT vit512) find within 3 hard photos of it '
-    '(results/story/story02_coae_variants); the 531 hard photos are all on the screening list, there is no held-out hard photo.',
+    '(results/domaingap_analysis/D/3_variants); the 531 hard photos are all on the screening list, there is no held-out hard photo.',
     '5. Population 1819 (inside the region and its edge); the level comes from stage 1; one microscope; one training seed.', ''])
 
 
@@ -85,20 +93,18 @@ def seconds(r: pd.Series) -> float:
 
 
 def found_by_line(table: Path) -> Dict[RowKey, Found]:
-    """The found photos of every line of the table file (the same reading `screening.screen_report` does)."""
+    """The found photos of every line of the table file (the same reading `screening.measure` does)."""
     out: Dict[RowKey, Found] = {}
     line: Line
     for line in screening.read_lines(table):
-        entries: Dict[str, List[Tuple[str, Path]]] = screening.entry_names(line.cache, line.s1)
-        s2: str = screening.one(line.s2, sorted(entries), f'stage 2 ({line.cache})')
-        out[(line.row, line.col)] = screening.found_of(entries[s2], line.s3)
+        out[(line.row, line.col)] = screening.line_found(line)[1]
     return out
 
 
 def paired_counts(table: Path, pairs: Sequence[Tuple[RowKey, RowKey]]) -> pd.DataFrame:
     """For each pair (a, b) and each group (hard, easy) the photos both found / only a / only b / neither, counted on the screening list's photos (a photo of the master list that
     both lines ran: the hard photos all, the easy photos those listed; the easy count is the listed photos', not scaled)."""
-    pop: Population = screening.population()
+    pop: Population = screening.ki67_population()
     found: Dict[RowKey, Found] = found_by_line(table)
     rows: List[Dict[str, Any]] = []
     a: RowKey
@@ -179,7 +185,7 @@ def found_vs_cost(long: pd.DataFrame, out: Path) -> Path:
 
 def main() -> int:
     out: Path = report_dir(NAME)
-    rc: int = screening.screen_report(TABLE, out)
+    rc: int = screen_layouts.screen_report(TABLE, out, ('long', 'time'))
     long: pd.DataFrame = pd.read_csv(out / 'long.tsv', sep='\t')
     found_vs_cost(long, out)
     paired: pd.DataFrame = paired_counts(TABLE, PAIRS)
@@ -194,6 +200,12 @@ def main() -> int:
     print(long[cols].to_string(), flush=True)
     print(paired.to_string(), flush=True)
     print(f'verdict: {result}', flush=True)
+    routes: pd.DataFrame
+    pops: Dict[str, Population]
+    routes, pops = measure(ROUTES_TABLE)
+    routes = measurements.attach(routes, 'map_size')
+    render(routes, pops, ('routes', 'long', 'time'), report_dir(ROUTES_NAME), ROUTES_NAME)
+    rc = max(rc, screen_layouts.screen_report(LADDER_TABLE, report_dir(LADDER_NAME), ('grid', 'long', 'time'), LADDER_NAME))
     return rc
 
 

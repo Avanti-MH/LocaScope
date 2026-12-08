@@ -35,8 +35,8 @@ class Feature:
         return f'winembed{"@" + self.numerics if self.numerics else ""}:{self.encoder}:WinEmbed::{self.pooling}-edge1024+vit1024-RankInfoNCE+SubJitter'
 
 
-#: the factor table; the arm names are those of story/tables/story02_coae_variants.tsv (cache prefixes `Uni2CoAE-<variant>`; the weights of a variant are found by its name)
-#: every variant of the story (D1 draws them all); the names follow story/tables/story02_coae_variants.tsv (xV = xV2.weightV1)
+#: the factor table; the arm names are those of domaingap_analysis/tables/D3_variants.tsv (cache prefixes `Uni2CoAE-<variant>`; the weights of a variant are found by its name)
+#: every variant of the story (D1 draws them all); the names follow domaingap_analysis/tables/D3_variants.tsv (xV = xV2.weightV1)
 VARIANTS: Dict[str, Feature] = {f.name: f for f in (
     Feature('uni2', 'uni2', 'cls_avg', False, False, 'fm:uni2-cls_avg', 'bf16'),
     Feature('xP2', 'Uni2CoAE+xP2', 'cls', True, False, COAE_XP2),

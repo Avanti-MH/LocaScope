@@ -12,7 +12,7 @@
 #   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh scores the leaves this job asks for again; every other leaf stays. Two jobs may run at once when they score different features.
-#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the story programs A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders); S_phasetiles (not in the story); X_stain (not in the story: the CoAE heads on H&E beside Ki67).
+#   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the analyses A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders; A, D and S also write thesis tables, realtest/run.sh); S_phasetiles (not in the story); X_stain (not in the story: the CoAE heads on H&E beside Ki67).
 #SBATCH --job-name=ExpEvalSet
 #SBATCH --partition=8gpus
 #SBATCH --time=01:00:00

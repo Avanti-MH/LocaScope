@@ -14,6 +14,7 @@ OUT: Path = report_root('domaingap_analysis')      # the root of the domain-gap 
 #: experiment (or report) name -> its folder, relative to OUT; one entry a name that writes a report, no two the same, none inside another (tests/test_layout.py)
 FOLDERS: Dict[str, str] = {
     'A_phenomenon': 'A/1_gain_by_domain',                       # step A: A_phenomenon.py
+    'A2_motivation': 'A/2_motivation',                           # A's motivating table: A_phenomenon.py table
     'B1_arms_by_source': 'B/1_arms_by_source',                  # step B: B_intervention.py
     'C1_phase_or_amplitude': 'C/1_phase_or_amplitude',          # step C, the signals: C_signals.py
     'C2_tolerance_sim': 'C/2_tolerance/sim',
@@ -26,7 +27,10 @@ FOLDERS: Dict[str, str] = {
     'XC5_offset': 'XC/5_offset',
     'D1_zplane': 'D/1_zplane',                                  # step D, the CoAE check: D_coae.py
     'D2_offset': 'D/2_offset',
+    'D3_variants': 'D/3_variants',                              # D's variants table: D_coae.py table
     'S_phasetiles': 'S/1_phasetiles_search',                    # not in the story
+    'S2_routes': 'S/2_routes',
+    'S3_ladder': 'S/3_ladder',
     'X1_head_scan': 'X/1_head_scan',                            # not in the story: X_stain.py
     'X2_head_photo': 'X/2_head_photo',
     'M1Real': 'M1Real',
