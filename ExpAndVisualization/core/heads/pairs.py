@@ -34,8 +34,8 @@ from ExpAndVisualization.core.evalsets import context
 from ExpAndVisualization.core.evalsets.sets import EvalSet
 from ExpAndVisualization.core.paths import EVALSET_ROOT
 from ExpAndVisualization.core.registry import register
-from ExpAndVisualization.core.slides.homographies import stage3_entries, stage3_h_l0, stage3_rows
-from ExpAndVisualization.core.slides.photos import BOX_MARGIN, PhotoGeometry, photo_geometry
+from ExpAndVisualization.core.slides.homographies import found_rows, stage3_entries, stage3_h_l0, stage3_rows
+from ExpAndVisualization.core.slides.photos import BOX_MARGIN, PhotoGeometry, photo_geometry, photo_scale, scan_read
 from ExpAndVisualization.core.slides.reading import open_slide
 
 if TYPE_CHECKING:
@@ -227,18 +227,9 @@ def tile256_photos(c: PhotoPairConfig) -> List[PhotoRow]:
         slide: str = str(q['slide'])
         index: int = int(q['index'])
         centre_yx: Tuple[float, float] = (float(q['tile_y']) + (TILE - 1) / 2, float(q['tile_x']) + (TILE - 1) / 2)
-        out.append(PhotoRow(slide, context.DATASET, index, context.photo_path(slide, index), [(context.h_of(q), str(q['h_origin']), float('nan'))],
+        out.append(PhotoRow(slide, es.slide_dataset, index, context.photo_path(slide, index, es.photos), [(context.h_of(q), str(q['h_origin']), float('nan'))],
                             str(q['qid']), centre_yx, {'h_origin': str(q['h_origin']), 'group': str(q['group'])}))
     return out
-
-
-def found_rows(table: pd.DataFrame, index: int, min_conf: float) -> pd.DataFrame:
-    """The answer rows of photo `index` that count as found, best rank first: a fit (not retrieval only, `h00`) with confidence >= `min_conf`; NaN is never found."""
-    if not len(table) or 'h00' not in table.columns:
-        return table.iloc[0:0]
-    hit: pd.DataFrame = table[(table['index'] == index) & (table['retrieval_only'] == 0) & table['h00'].notna()
-                              & table['confidence'].notna() & (table['confidence'] >= min_conf)]
-    return hit.sort_values('rank')
 
 
 @register(PHOTO_LISTS, 'stage3')
@@ -281,21 +272,6 @@ def stage3_photos(c: PhotoPairConfig) -> List[PhotoRow]:
 # ----------------------------------------------------------------------------------------------------------------------------------
 # the real photos against their scan on the photo's grid
 # ----------------------------------------------------------------------------------------------------------------------------------
-
-def photo_scale(h_l0: np.ndarray, w: int, h: int) -> float:
-    """s0: level-0 px a photo px at the centre of a w x h photo, the square root of the area scale (the Jacobian of h_l0 there)."""
-    pts: np.ndarray = h_l0 @ np.array([[w / 2.0, w / 2.0 + 1.0, w / 2.0], [h / 2.0, h / 2.0, h / 2.0 + 1.0], [1.0, 1.0, 1.0]])
-    pts = pts[:2] / pts[2]
-    return float(np.sqrt(abs(np.linalg.det(np.stack([pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0]])))))
-
-
-def scan_read(h_l0: np.ndarray, w: int, h: int, reader: SlideReader) -> Tuple[int, float]:
-    """The pyramid level nearest the photo's own scale: s0 = level-0 px a photo px at the photo's centre (`photo_scale`), level = argmin_l |log(level_downsamples[l] / s0)|
-    (the finer on a tie), read at that level's own ds (a native read)."""
-    lds: List[float] = reader.level_downsamples
-    level: int = int(np.argmin(np.abs(np.log(np.asarray(lds, dtype=np.float64) / photo_scale(h_l0, w, h)))))
-    return level, float(lds[level])
-
 
 class ReadRecord:
     """A reader that notes what `photo_geometry` asked it for, so that a photo it gives no geometry for is told apart by why."""

@@ -8,11 +8,13 @@ photo's own scale and turn (filled, `photo:raw`, `realistic`: the conclusion), w
 the xP2 target's signals as one matcher) beside them, report only.
 C4 (`C4_confusion`, `confusion`, report only, not in `all`; never `score` it): per signal of C3 the scores of the true place against those of the confusers (`score_dist`) and
 example photos with their top confusers (`confusers`; `common/confusion_figures.py`), from the existing score files.
-C5 (`C5_offset`, `offset`, report only, not in `all`; never `score` it unless the user asks for the P group's wsi:raw): per signal of C3 the z and R@100 of the true
+C5 (`C5_offset`, `offset`, report only, not in `all`; score only to fill the wsi:raw leaves of OFFSET_ORDER): per signal of OFFSET_ORDER (the kept signals, uni2 and the counter-example poc-4-48) the z and R@100 of the true
 place against the offset of its centre, for the same domain (`wsi:raw`), the photo aligned by H and the photo as it is, with the searched-shift and the shift-0 measure
-(`common/offset.py`), from the existing score files. The same curves for the CoAE features are D3 (`D_coae.py`).
+(`common/offset.py`), from the existing score files. The same curves for the CoAE features are D2 (`D_coae.py`).
+XC (`XC3_signal_r100`, `XC4_confusion`, `XC5_offset`; `xc_r100`, `xc_confusion`, `xc_offset`): the reports of C3, C4 and C5 on the PLISM evaluation set (`plism256`), written to `XC/`, by name only, never part of `all`:
+`score xc_r100,xc_offset` (XC4 reads the same leaves and is never scored), `report xc_r100,xc_confusion,xc_offset`.
 
-    python -m ExpAndVisualization.domaingap_analysis.C_signals <score|report> [a|tol_sim|tol_photo|r100|confusion|offset|all] [resume|fresh] [k/n]
+    python -m ExpAndVisualization.domaingap_analysis.C_signals <score|report> [a|tol_sim|tol_photo|r100|confusion|offset|xc_r100|xc_confusion|xc_offset|all] [resume|fresh] [k/n]
 """
 from __future__ import annotations
 
@@ -23,7 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib
 
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
@@ -39,7 +41,7 @@ from ExpAndVisualization.domaingap_analysis.common.examples import Place, domain
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                           # noqa: E402  (the import registers the figure)
 from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, SEARCHED, SHIFT0, ink_of, red_lines   # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.signals import (CONTEXT, KNOWN, P_GROUP, PHASE_SIGNALS, R100_CEILING, R100_REAL, REAL, STRATA, back_srcs,   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.signals import (CONTEXT, EVALSET_KI67, EVALSET_PLISM, KNOWN, P_GROUP, PHASE_SIGNALS, R100_CEILING, R100_REAL, REAL, STRATA, back_srcs,   # noqa: E402
                                                                    combine, grid_srcs, interval_of, paired, row_of, turn_of)
 from ExpAndVisualization.domaingap_analysis.common.tolerance import photo_experiment, sim_experiment          # noqa: E402
 
@@ -174,31 +176,32 @@ CLAIMS['r100'] = ('CONTEXT. C2 sim chooses the signal on the simulations; C2 pho
                   'stand-in for what the target holds, not the training loss.')
 
 
-def exp_r100() -> Experiment:
+def exp_r100(name: str = 'C3_signal_r100', evalset: str = EVALSET_KI67, claim: str = CLAIMS['r100']) -> Experiment:
     """C3: the rank tables of the lines of R100_ORDER on `photo:H` (turn-known) and `photo:raw` (realistic), the searched-shift measure of a `sig:`, and their figure."""
     rows: Dict[str, Tuple[str, ...]] = {r: tuple(row_of(f, s) for f in R100_ORDER) for r, s in (R100_CEILING, R100_REAL)}
-    return Experiment('C3_signal_r100', 'R@100 of each signal (one band) and of uni2 on the real photos: aligned by H (a ceiling) and as they are (the conclusion)', 'tile256',
+    return Experiment(name, 'R@100 of each signal (one band) and of uni2 on the real photos: aligned by H (a ceiling) and as they are (the conclusion)', evalset,
                       R100_SOURCES, turn_of(R100_SOURCES), R100_ORDER, (REAL, KNOWN),
                       (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN]),
                        *(paired(r, row_of('sig:lp-8+24', s), row_of(f, s)) for r, s in (R100_REAL, R100_CEILING) for f in R100_ORDER if f != 'sig:lp-8+24')),
-                      (FigureSpec('signal_r100', REAL),), claim=CLAIMS['r100'])
+                      (FigureSpec('signal_r100', REAL),), claim=claim)
 
 
 @figure('signal_r100')
 def signal_r100(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """x = the lines of R100_ORDER, y = R@100_lattice with its 95 % interval over slides; filled = `photo:raw` under `realistic` (the conclusion), hollow = `photo:H` under
-    `turn-known` (aligned by H: a ceiling), one colour a signal (`ink_of`), hard and easy panels on one y range. Read from the rank tables of long.tsv; nothing is computed
+    `turn-known` (aligned by H: a ceiling), one colour a signal (`ink_of`), a panel a group of the set (hard and easy; PLISM: phone) on one y range. Read from the rank tables of long.tsv; nothing is computed
     here. A (signal, source, stratum) without a row is not drawn and is named in red."""
     labels: Dict[str, str] = dict(spec.labels)
     tabs: Dict[Tuple[str, str], pd.DataFrame] = {k: long_rows(out, 'rank', k[0]) for k in (R100_CEILING, R100_REAL)}
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(1, len(STRATA), figsize=(11.0, 4.6), squeeze=False, sharey=True)
+    groups: List[str] = [g for g, _ in spec.group_weights]
+    fig, axes = plt.subplots(1, len(groups), figsize=(5.5 * len(groups), 4.6), squeeze=False, sharey=True)
     fig.subplots_adjust(left=0.07, right=0.98, top=0.88, bottom=0.22, wspace=0.06)
     missing: List[str] = []
     p: int
     st: str
-    for p, st in enumerate(STRATA):
+    for p, st in enumerate(groups):
         ax: plt.Axes = axes[0][p]
         style_axes(ax)
         i: int
@@ -282,23 +285,34 @@ PAIRS_ROWS: Tuple[str, ...] = tuple(row_of(f, 'photo:raw') for f in ('sig:lp-8+2
                                                                       'phase:cofig-tw1-8', 'sig:grey', P_GROUP))
 
 
-def exp_confusion() -> Experiment:
-    """Report only: the rank tables of C3 (the numbers the panels print) and the two figures."""
+#: the figures of C4: the score distributions, the examples of grey and lp, the examples where one family finds and the other does not, the pairs
+CONFUSION_FIGURES: Tuple[FigureSpec, ...] = (
+    FigureSpec(SCORE_DIST, REAL, rows=CONFUSION_ROWS, frame=SCORE_DIST, columns=(R100_CEILING, R100_REAL)),
+    FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in CONFUSER_FEATURES), frame=CONFUSERS),
+    FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in FAMILY_FEATURES), frame=CONFUSERS, tag='_families', select=FAMILY_SELECT),
+    FigureSpec(PAIRS, REAL, rows=PAIRS_ROWS, frame=PAIRS))
+#: the figures of XC4 (PLISM): C4's score distributions, families examples (the group `phone`) and pairs; no grey / lp examples
+CONFUSION_FIGURES_XC: Tuple[FigureSpec, ...] = (
+    FigureSpec(SCORE_DIST, REAL, rows=CONFUSION_ROWS, frame=SCORE_DIST, columns=(R100_CEILING, R100_REAL)),
+    FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in FAMILY_FEATURES), frame=CONFUSERS, tag='_families', select='one-finds-the-other-phone'),
+    FigureSpec(PAIRS, REAL, rows=PAIRS_ROWS, frame=PAIRS))
+
+
+def exp_confusion(name: str = 'C4_confusion', evalset: str = EVALSET_KI67, claim: str = CLAIMS['confusion'], figures: Tuple[FigureSpec, ...] = CONFUSION_FIGURES) -> Experiment:
+    """Report only: the rank tables of C3 (the numbers the panels print) and the figures `figures`."""
     rows: Dict[str, Tuple[str, ...]] = {r: tuple(row_of(f, s) for f in R100_ORDER) for r, s in (R100_CEILING, R100_REAL)}
-    return Experiment('C4_confusion', 'Where do the true place and the confusers overlap, per signal, and what do the confusers of grey and of lp look like?', 'tile256',
+    return Experiment(name, 'Where do the true place and the confusers overlap, per signal, and what do the confusers of grey and of lp look like?', evalset,
                       R100_SOURCES, turn_of(R100_SOURCES), R100_ORDER, (REAL, KNOWN),
                       (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN])),
-                      (FigureSpec(SCORE_DIST, REAL, rows=CONFUSION_ROWS, frame=SCORE_DIST, columns=(R100_CEILING, R100_REAL)),
-                       FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in CONFUSER_FEATURES), frame=CONFUSERS),
-                       FigureSpec(CONFUSERS, REAL, rows=tuple(row_of(f, 'photo:raw') for f in FAMILY_FEATURES), frame=CONFUSERS, tag='_families', select=FAMILY_SELECT),
-                       FigureSpec(PAIRS, REAL, rows=PAIRS_ROWS, frame=PAIRS)),
-                      claim=CLAIMS['confusion'])
+                      figures, claim=claim)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# C5: the score and R@100 of the true place against the offset of its centre (report only, from the existing score files; D3 draws the same for the CoAE features)
+# C5: the score and R@100 of the true place against the offset of its centre (report only, from the existing score files; D2 draws the same for the CoAE features)
 # ----------------------------------------------------------------------------------------------------------------------------------
 
+#: C5's columns, in C3's order; poc-4-48 is the counter-example (poor on photo:raw in C3, not chosen)
+OFFSET_ORDER: Tuple[str, ...] = ('sig:grey', 'sig:poc-4-48', 'sig:lp-8+24') + PHASE_SIGNALS + (SIGNAL_ORDER[-1],)
 OFFSET_KINDS: Tuple[Tuple[str, str], ...] = (('_searched', SEARCHED), ('_shift0', SHIFT0))     # (file tag, measure kind); the searched one is C3's
 CLAIMS['offset'] = ('CONTEXT. C3 gives R@100_lattice of each signal; this draws what it is made of: the true place offset from the centre by 0, 8, ..., 96 level px, per '
                     'signal, for the same domain (wsi:raw: the scan tile against the scan shifted; turn-known), the photo aligned by H (photo:H, turn-known: a ceiling) and the '
@@ -306,14 +320,38 @@ CLAIMS['offset'] = ('CONTEXT. C3 gives R@100_lattice of each signal; this draws 
                     'construction) and the mean rank-100 line; bottom: the share of the soft positives of a ring within rank 100. Exactly: R@100_lattice = Σ_r p_r R@100(r) on '
                     'the same queries, p = the lattice weights (stride 128: p_0 about 0.003, p_96 = 0), so the centre hardly enters C3\'s number; R@100(0) is the rank table\'s '
                     'centre-aligned R@100. Two files a stratum: the searched-shift measure (C3\'s; flat within +-64 px by construction, shaded) and shift 0 (the signal\'s own '
-                    'tolerance); uni2 has one measure (cosine). The negatives lie >= 1.5 tiles away, so offsets between 96 and 384 px are not measured. Descriptive: no verdict. '
+                    'tolerance); uni2 has one measure (cosine). The negatives lie >= 1.5 tiles away, so offsets between 96 and 384 px are not measured. '
+                    'The features: the signals of C3 that the story keeps (grey, lp 8 + 24, pc, bp1-8-wimg) and uni2, with sig:poc-4-48 as the counter-example (poor on photo:raw in C3, not chosen); '
+                    'bp-8+24, mono-8+24 and the P group are not drawn here. This set was fixed on 2026-12-07 after C3\'s numbers had been seen. Descriptive: no verdict. '
                     'Report only, from the existing score files.')
 
 
-def exp_offset() -> Experiment:
-    """C5_offset: the signals of C3; its searched photo rows are C3's, number for number."""
-    return offset_experiment('C5_offset', 'How do the score and R@100 of the true place fall as its centre is offset, per signal, in the same domain and across it?', R100_ORDER,
-                             OFFSET_KINDS, CLAIMS['offset'])
+def exp_offset(name: str = 'C5_offset', evalset: str = EVALSET_KI67, claim: str = CLAIMS['offset']) -> Experiment:
+    """C5_offset: the signals of C3 that were kept and the counter-example poc-4-48; its searched photo rows are C3's, number for number."""
+    return offset_experiment(name, 'How do the score and R@100 of the true place fall as its centre is offset, per signal, in the same domain and across it?', OFFSET_ORDER,
+                             OFFSET_KINDS, claim, evalset)
+
+
+# ----------------------------------------------------------------------------------------------------------------------------------
+# XC: the C3 / C4 / C5 reports on PLISM
+# ----------------------------------------------------------------------------------------------------------------------------------
+
+CONTEXT_XC: str = ('CONTEXT. XC asks whether the signals chosen on Ki67 (C) hold across the H&E stain x phone gap of PLISM: 13 stain conditions scanned by the Aperio AT2 (the WSI side: the true place '
+                   'and every negative read from the scan) and photographed by 6 phones through a microscope, 20 places a condition drawn on the AT2 images. The truth: PLISM registered every '
+                   'phone image onto the AT2 image of its place (AKAZE, manual check); each AT2 image is put on its scan by its own stage 3 H, kept where the AT2 image and the scan correlate '
+                   '(NCC >= 0.6). A place is kept only where all 6 phones are placed on one centre, so every phone has the same places. No phone photo sets anything. Group: one, `phone`, each of '
+                   'a place\'s 6 queries weighted 1/6 (a place weighs 1); the tables also split by phone (`device=<phone>`, weight 1 a query); the interval is over the 13 slides (= stain '
+                   'conditions). NOT SHOWN: the phone tiles are PLISM\'s registered and centre-cropped images, not raw photos: their scale differs from the scan by about 0.87 and their turn is '
+                   'about 0, so `photo:raw, realistic` here carries a milder geometry than Ki67\'s and the main gap is photometric (stain and device). How it is written (fixed before any XC '
+                   'number): the signals rank as in C3 on photo:raw -> the choice holds on H&E phones; another signal beats sig:lp-8+24 on photo:raw -> said so; uni2 is the FM reference. '
+                   'Descriptive: no verdict.')
+CLAIMS['xc_r100'] = (CONTEXT_XC + ' XC3 lists R@100_lattice of each signal at one band (8 + 24), pc, bp1-8-wimg, the P group and uni2: aligned by H (photo:H, turn-known: a ceiling) and as they are '
+                     '(photo:raw, realistic: the conclusion), with the paired tables of lp-8+24 against each other signal.')
+CLAIMS['xc_confusion'] = (CONTEXT_XC + ' XC4 draws, per signal of XC3, the scores of the true place against those of the confusers (score_dist), the pairs of signals (pairs: lp-bp1-8-wimg, lp-pc, '
+                          'lp-uni2, bp1-8-wimg-grey; the counts are weighted, a place 1) and the examples where one of lp and bp1-8-wimg finds the place and the other does not '
+                          '(confusers_families: 2 a stratum, the seeded rule of C4). Report only.')
+CLAIMS['xc_offset'] = (CONTEXT_XC + ' XC5 draws the z and R@100 of the true place against the offset of its centre, for the same domain (wsi:raw), photo:H and photo:raw, on the signals of C5 '
+                       '(the kept signals, uni2 and the counter-example poc-4-48). Report only.')
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -322,9 +360,12 @@ def exp_offset() -> Experiment:
 
 #: the experiments of `all`, in folder order: C2 sim before C2 photo (C2 photo's verdict reads C2 sim's report)
 EXPERIMENTS: Dict[str, Experiment] = {e.name: e for e in (exp_a(), sim_experiment(), photo_experiment(), exp_r100())}
-NAMED: Dict[str, Experiment] = {**EXPERIMENTS, **{e.name: e for e in (exp_confusion(), exp_offset())}}      # C4, C5: report only, by name, never part of `all`
+XC: Tuple[Experiment, ...] = (exp_r100('XC3_signal_r100', EVALSET_PLISM, CLAIMS['xc_r100']),
+                              exp_confusion('XC4_confusion', EVALSET_PLISM, CLAIMS['xc_confusion'], CONFUSION_FIGURES_XC),
+                              exp_offset('XC5_offset', EVALSET_PLISM, CLAIMS['xc_offset']))      # PLISM: by name only, never part of `all`
+NAMED: Dict[str, Experiment] = {**EXPERIMENTS, **{e.name: e for e in (exp_confusion(), exp_offset()) + XC}}      # C4, C5, XC: report only (XC3, XC5 are scored), by name, never part of `all`
 ALIASES: Dict[str, str] = {'a': 'C1_phase_or_amplitude', 'tol_sim': 'C2_tolerance_sim', 'tol_photo': 'C2_tolerance_photo', 'r100': 'C3_signal_r100',
-                           'confusion': 'C4_confusion', 'offset': 'C5_offset'}
+                           'confusion': 'C4_confusion', 'offset': 'C5_offset', 'xc_r100': 'XC3_signal_r100', 'xc_confusion': 'XC4_confusion', 'xc_offset': 'XC5_offset'}
 
 
 def main() -> int:

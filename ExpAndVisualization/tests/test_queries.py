@@ -24,7 +24,7 @@ def main() -> int:
     es: EvalSet = EvalSet.load(TEST_OUT / 'datasets' / 'a')
     q: pd.Series = es.queries.iloc[0]
     reader: SlideReader = open_slide(str(q['slide']), DATASET)
-    ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader))
+    ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader, DATASET))
     got: Dict[str, Optional[Tuple[np.ndarray, float]]] = tile_queries(ctx, ['photo:raw', 'photo:H'])
     tiles: Optional[List[PhotoTile]] = tiles_at(ctx.geo, str(q['slide']), int(q['index']), int(q['tile_y']), int(q['tile_x']))
     assert tiles is not None

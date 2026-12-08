@@ -1,6 +1,7 @@
 """Test 1: the card's identities on synthetic scores (no GPU, no slide)."""
 from __future__ import annotations
 
+import dataclasses
 import sys
 from typing import Dict, List, Tuple
 
@@ -87,7 +88,7 @@ def main() -> int:
     ck.ok(Boot(units).interval(x, np.ones(15)) == Boot(units).interval(x, np.ones(15)), 'Boot: the same seed, the same interval')
     # decompose: the two terms add up to mean log z
     queries: pd.DataFrame = pd.DataFrame({'qid': c.arrays['qid'], 'slide': [str(q).split('|')[0] for q in c.arrays['qid']], 'group': ['hard', 'easy'] * (Q // 2),
-                                          'h_origin': 'gt', 'ncc': 0.9, 'in_val96': ''})
+                                          'h_origin': 'gt', 'ncc': 0.9, 'in_val96': '', 'qweight': 1.0})
     pq: pd.DataFrame = per_query([c], 'realistic', queries)
     t: pd.DataFrame = decompose_table(pq, TableSpec('decompose', 'realistic'))
     diff: float = float((t['mean_log_z'] - t['mean_log_spread'] - t['mean_log_1mc']).abs().max())
@@ -122,6 +123,7 @@ def main() -> int:
     confusion(ck)
     example_choice(ck)
     offset(ck)
+    weights(ck)
     return ck.finish()
 
 
@@ -140,7 +142,7 @@ def two_sources() -> ScoreCell:
 
 def synthetic_queries(c: ScoreCell) -> pd.DataFrame:
     return pd.DataFrame({'qid': c.arrays['qid'], 'slide': [str(q).split('|')[0] for q in c.arrays['qid']], 'group': ['hard', 'easy'] * (Q // 2),
-                         'h_origin': 'gt', 'ncc': 0.9, 'in_val96': ''})
+                         'h_origin': 'gt', 'ncc': 0.9, 'in_val96': '', 'qweight': 1.0})
 
 
 def turns(ck: Checks) -> None:
@@ -203,7 +205,7 @@ def contrast(ck: Checks) -> None:
 
 def synthetic_places(c: ScoreCell, same_place_px: float) -> CellPlaces:
     """Hand places of the synthetic file: pool tile n at (2n, 2n + 1), query q's true place at (2000q, 2000q + 1000), no soft shift."""
-    return CellPlaces('cell', c.arrays['qid'].astype(str), synthetic_queries(c)['group'].to_numpy().astype(str), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
+    return CellPlaces('cell', c.arrays['qid'].astype(str), synthetic_queries(c)['group'].to_numpy().astype(str), np.ones(Q), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
                       np.arange(N * 2, dtype=np.float64).reshape(N, 2), np.zeros((Q, 2, 2, 2), dtype=np.int16), same_place_px)
 
 
@@ -320,6 +322,48 @@ def offset(ck: Checks) -> None:
     except ValueError:
         raised = True
     ck.ok(raised, 'lattice_by_feature: two files of one feature with different lattices raise')
+
+
+def weights(ck: Checks) -> None:
+    """A query's weight counts in its group: score_dist's share is the weighted mean of the queries' own shares; a frame whose every query appears twice at weight 0.5 gives the rank
+    table's R@100_lattice and the offset curves of the same frame at weight 1."""
+    c: ScoreCell = synthetic()
+    c.arrays['s_soft'] = np.random.default_rng(2).uniform(0.0, 0.4, c.arrays['s_soft'].shape).astype(np.float16)
+    wanted: List[Tuple[str, str]] = [('realistic', 'syn|m|a')]
+    hard: List[int] = [0, 2, 4]                              # synthetic_queries: hard, easy, hard, easy, ...
+
+    def shares(w: np.ndarray) -> np.ndarray:
+        pl: CellPlaces = dataclasses.replace(synthetic_places(c, 1.0), weight=w)
+        d: pd.DataFrame = score_dist([c], {'cell': pl}, wanted, ('hard', 'easy'))
+        return d[d['stratum'] == 'hard'].sort_values(['kind', 'bin_lo'])['share'].to_numpy(np.float64)
+
+    w: np.ndarray = np.array([0.5, 1.0, 2.0, 1.0, 1.5, 1.0])
+    own: Dict[int, np.ndarray] = {}
+    q: int
+    for q in hard:
+        one: np.ndarray = np.ones(Q)
+        one[[h for h in hard if h != q]] = 0.0                # the hard stratum is this query alone
+        own[q] = shares(one)
+    expect: np.ndarray = sum(w[q] * own[q] for q in hard) / sum(w[q] for q in hard)
+    ck.close(float(np.abs(shares(w) - expect).max()), 0.0, 1e-12, 'score_dist: the share of a stratum is the weighted mean of its queries\' own shares')
+    qs: pd.DataFrame = synthetic_queries(c)
+    pq: pd.DataFrame = pd.concat([per_query([c], r, qs) for r in ('realistic', 'turn-known')], ignore_index=True)
+    twice: pd.DataFrame = pq.copy()
+    twice['qid'] = twice['qid'] + '#2'
+    twice = pd.concat([pq, twice], ignore_index=True)
+    twice['qweight'] = 0.5
+    recipe: str
+    for recipe in ('realistic', 'turn-known'):
+        one_rank: pd.DataFrame = rank_table(pq, TableSpec('rank', recipe))
+        two_rank: pd.DataFrame = rank_table(twice, TableSpec('rank', recipe))
+        ck.close(float(np.nanmax(np.abs(one_rank['R@100_lattice'].to_numpy(np.float64) - two_rank['R@100_lattice'].to_numpy(np.float64)))), 0.0, 1e-12,
+                 f'rank table [{recipe}]: two queries of weight 0.5 = one of weight 1 (R@100_lattice)')
+    band: pd.DataFrame = confuser_band(score_dist([c], {'cell': synthetic_places(c, 1.0)}, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')], ('hard', 'easy')), BAND_QS)
+    both: List[Tuple[str, str]] = [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')]
+    one_curve: pd.DataFrame = offset_curve(pq, band, both, ('hard', 'easy'), lattice_by_feature([c]))
+    two_curve: pd.DataFrame = offset_curve(twice, band, both, ('hard', 'easy'), lattice_by_feature([c]))
+    worst: float = max(float(np.nanmax(np.abs(one_curve[col].to_numpy(np.float64) - two_curve[col].to_numpy(np.float64)))) for col in ('z', 'share'))
+    ck.close(worst, 0.0, 1e-12, 'offset_curve: two queries of weight 0.5 = one of weight 1 (z, share)')
 
 
 if __name__ == '__main__':

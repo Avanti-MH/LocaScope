@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+import pandas as pd
 import torch
 
 
@@ -75,6 +76,7 @@ def main() -> int:
     st: str = leaf_status(e, own, leaf_record(es.set_id, own, 'another content', {}))[0]
     ck.ok(st == 'stale', 'a leaf of another feature identity is stale')
     adding(ck, es, scorer, cell)
+    shared_place(ck, es, scorer, cell)
     return ck.finish()
 
 
@@ -95,6 +97,30 @@ def adding(ck: Checks, es: EvalSet, scorer: TileScorer, cell: str) -> None:
     c: Optional[ScoreCell] = ScoreCell.fetch(made, es.root.name, es.set_id, cell, FEATURE, None, None)
     ck.ok(c is not None and c.sources == ['photo:raw', 'wsi:invH', 'wsi:raw'] and c.arrays['s_pos'].shape[2] == 3 and c.arrays['s_pool_wrong'].shape[2] == 3,
           'every source and its wrong turns are read back')
+
+
+def shared_place(ck: Checks, es: EvalSet, scorer: TileScorer, cell: str) -> None:
+    """Two queries of one place (the same top-left) share their rows of the candidate array: the copy of a query scores as the query does (to the tolerance of fp16 and of a GPU batch
+    that is made up differently), whatever the source."""
+    made: str = 'TestScorerDup'
+    shutil.rmtree(SCORE_CACHE / made, ignore_errors=True)
+    rows: np.ndarray = es.rows_of(cell)
+    dup: pd.DataFrame = es.queries.iloc[rows[:1]].copy()
+    qid: str = str(dup['qid'].iloc[0])
+    dup['qid'] = qid + '#dup'
+    twin: EvalSet = EvalSet(es.root, es.manifest, pd.concat([es.queries, dup], ignore_index=True), np.concatenate([es.soft, es.soft[rows[:1]]]))
+    scorer.fill(twin, [Need(FEATURE, 'scores', s) for s in SOURCES], made, 'fresh')
+    c: Optional[ScoreCell] = ScoreCell.fetch(made, es.root.name, es.set_id, cell, FEATURE, SOURCES, None)
+    ck.ok(c is not None, 'the cell with a copied query is read back')
+    if c is None:
+        return
+    qids: List[str] = [str(s) for s in c.arrays['qid']]
+    i: int = qids.index(qid)
+    j: int = qids.index(qid + '#dup')
+    name: str
+    for name in ('s_pos', 's_soft', 's_pool'):
+        a: np.ndarray = c.arrays[name].astype(np.float64)
+        ck.ok(bool(np.allclose(a[:, i], a[:, j], atol=2e-3, equal_nan=True)), f'a query and its copy at one place score alike: {name} (tolerance 2e-3: fp16 and the batch\'s makeup)')
 
 
 if __name__ == '__main__':

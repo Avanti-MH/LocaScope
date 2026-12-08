@@ -1,7 +1,9 @@
 #!/bin/bash
 # ExpAndVisualization: the comparison tables of the arms listed in table files (core/screening.py), any experiment's tables.
 #   TABLE="story/tables/story01_fm_training.tsv story/tables/story02_coae_variants.tsv" sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh
-#   -> results/<experiment>/<table name>/{long.tsv,table.md}, each table in turn, then the marked tables of results/story/Story.md are filled (story/fill_tables.py)
+#   -> results/<experiment>/<table name>/{long.tsv,table.md}, each table in turn
+#   TABLE=story/tables/deploy_speed.tsv sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh
+#   -> results/story/deploy_speed/{long.tsv,table.md,table_deploy.tex}
 #   each table line names its cache (column cache: ExpRealTest = the screening list, RealTest = every photo).
 #SBATCH --job-name=ExpScreenTable
 #SBATCH --partition=8gpus
@@ -30,7 +32,5 @@ for t in $TABLE; do                        # <experiment>/tables/<name>.tsv (rel
   echo "======== table $t -> $RESULTS/$exp/$name ========"
   python -u -m ExpAndVisualization.core.screening "$ROOT/$t" "$RESULTS/$exp/$name" || rc=$?
 done
-echo "======== fill the tables of the story ========"
-python -u -m ExpAndVisualization.story.fill_tables "$RESULTS/story/Story.md" "$RESULTS" || rc=$?
 [ $rc -eq 0 ] && echo "ALL PASS" || echo "FAILED (exit $rc)"
 exit $rc

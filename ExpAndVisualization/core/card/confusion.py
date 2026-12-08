@@ -39,6 +39,7 @@ class CellPlaces:
     cell: str
     qid: np.ndarray            # str [Q]
     group: np.ndarray          # str [Q]
+    weight: np.ndarray         # float64 [Q]: the query's weight within its group (the set's `qweight`)
     query_tl: np.ndarray       # float64 [Q, 2]
     pool_tl: np.ndarray        # float64 [N, 2]
     soft: np.ndarray           # int16 [Q, R, D, 2]
@@ -131,11 +132,11 @@ def clipped_histogram(z: np.ndarray, w: np.ndarray) -> np.ndarray:
 
 
 def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wanted: Sequence[Tuple[str, str]], groups: Sequence[str]) -> pd.DataFrame:
-    """One row per (row, recipe, stratum, kind, bin): `share` = the mean over the stratum's queries of the query's mass in the bin (each query mass 1: a confuser weighs its
+    """One row per (row, recipe, stratum, kind, bin): `share` = the weighted mean over the stratum's queries (weight `CellPlaces.weight`) of the query's mass in the bin (each query mass 1: a confuser weighs its
     recipe weight / the query's total, the true place as `positive_points`); kind 'positive' | 'confuser'; with n_queries and the quartiles t100_p25 / p50 / p75 of the
     queries' own rank-DIST_K line in z. `wanted` is (recipe, row id); the queries are those with a finite hit<DIST_K>_lattice (as the rank table's)."""
     n_bins: int = len(DIST_EDGES) - 1
-    acc: Dict[Tuple[str, str, str], Dict[str, Any]] = {}       # (rid, recipe, group) -> {'positive': float [B], 'confuser': float [B], 'n': int, 't': List[float]}
+    acc: Dict[Tuple[str, str, str], Dict[str, Any]] = {}       # (rid, recipe, group) -> {'positive': float [B], 'confuser': float [B], 'w': the weights' sum, 'n': int, 't': List[float]}
     c: ScoreCell
     for c in cells:
         pl: CellPlaces = places[c.cell]
@@ -174,9 +175,11 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
                     pv: np.ndarray
                     pw: np.ndarray
                     pv, pw = positive_points(c, m, si, int(q))   # pw sums to 1 for a kept query
-                    a: Dict[str, Any] = acc.setdefault((rid, recipe_name, str(pl.group[q])), {'positive': np.zeros(n_bins), 'confuser': np.zeros(n_bins), 'n': 0, 't': []})
-                    a['confuser'] += clipped_histogram(zn, wn)
-                    a['positive'] += clipped_histogram((pv - mu) / sd, pw)
+                    a: Dict[str, Any] = acc.setdefault((rid, recipe_name, str(pl.group[q])), {'positive': np.zeros(n_bins), 'confuser': np.zeros(n_bins), 'w': 0.0, 'n': 0, 't': []})
+                    wq: float = float(pl.weight[q])
+                    a['confuser'] += wq * clipped_histogram(zn, wn)
+                    a['positive'] += wq * clipped_histogram((pv - mu) / sd, pw)
+                    a['w'] += wq
                     a['n'] += 1
                     a['t'].append(float((nt.tails[DIST_K][m, q, si] - mu) / sd))
     rows: List[Dict[str, Any]] = []
@@ -194,7 +197,7 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
                 b: int
                 for b in range(n_bins):
                     rows.append({'row': rid, 'recipe': recipe_name, 'stratum': g, 'kind': kind, 'bin_lo': float(DIST_EDGES[b]), 'bin_hi': float(DIST_EDGES[b + 1]),
-                                 'share': float(got[kind][b]) / got['n'], 'n_queries': got['n'], 't100_p25': quart[0], 't100_p50': quart[1], 't100_p75': quart[2]})
+                                 'share': float(got[kind][b]) / got['w'], 'n_queries': got['n'], 't100_p25': quart[0], 't100_p50': quart[1], 't100_p75': quart[2]})
     return pd.DataFrame(rows, columns=list(DIST_COLUMNS))
 
 
@@ -202,7 +205,7 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
 # are two signals complementary
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-PAIR_COLUMNS: Tuple[str, ...] = ('recipe', 'a_row', 'b_row', 'cell', 'qid', 'group', 'z_a', 'z_b', 't100_a', 't100_b', 'hit_a', 'hit_b', 'hit_p', 'neg_corr', 'top_overlap')
+PAIR_COLUMNS: Tuple[str, ...] = ('recipe', 'a_row', 'b_row', 'cell', 'qid', 'group', 'z_a', 'z_b', 't100_a', 't100_b', 'hit_a', 'hit_b', 'hit_p', 'neg_corr', 'top_overlap', 'qweight')
 
 
 @dataclass(frozen=True)
@@ -298,7 +301,7 @@ def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], rec
                                 't100_a': float((ra.nt.tails[DIST_K][ra.m, q, ra.si] - ra.nt.mu[ra.m, q, ra.si]) / ra.nt.sd[ra.m, q, ra.si]),
                                 't100_b': float((rb.nt.tails[DIST_K][rb.m, q, rb.si] - rb.nt.mu[rb.m, q, rb.si]) / rb.nt.sd[rb.m, q, rb.si]),
                                 'hit_a': float(ra.hit[q]), 'hit_b': float(rb.hit[q]), 'hit_p': float(rp.hit[q]),
-                                'neg_corr': weighted_corr(va, vb, wa), 'top_overlap': overlap})
+                                'neg_corr': weighted_corr(va, vb, wa), 'top_overlap': overlap, 'qweight': float(pl.weight[q])})
     return pd.DataFrame(out, columns=list(PAIR_COLUMNS))
 
 
@@ -410,15 +413,17 @@ class RankedAndSeeded:
 
 FAMILY_DRAWS: int = 2                                          # photos drawn a stratum of the one-finds-the-other examples
 FAMILY_SEED: int = 20261205                                     # the draws' seed (a redraw: the draw of seed 20261204 was seen first)
-FAMILY_GROUPS: Tuple[str, ...] = ('hard',)
 
 
 class OneFindsTheOther:
-    """Only the strata where exactly one row finds (hit) and the others do not, in the group `FAMILY_GROUPS` only (written before the photos were seen): FAMILY_DRAWS
+    """Only the strata where exactly one row finds (hit) and the others do not, in the groups `groups_listed` only (written before the photos were seen): FAMILY_DRAWS
     queries of each, `random.Random(f'{FAMILY_SEED}:{stratum label}').sample` over the qids sorted (the stratum label = `outcome_label`)."""
 
+    def __init__(self, groups: Tuple[str, ...]) -> None:
+        self.groups_listed: Tuple[str, ...] = groups
+
     def groups(self, groups: Sequence[str]) -> List[str]:
-        return [g for g in groups if g in FAMILY_GROUPS]
+        return [g for g in groups if g in self.groups_listed]
 
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
         return [o for o in outcomes_of(n_rows) if sum(o) == 1]
@@ -431,7 +436,7 @@ class OneFindsTheOther:
         return SEEDED
 
     def rule(self, features: Sequence[str]) -> str:
-        return (f'Only the strata where one signal finds and the other does not, group {"/".join(FAMILY_GROUPS)}: {FAMILY_DRAWS} photos a stratum, a seeded draw '
+        return (f'Only the strata where one signal finds and the other does not, group {"/".join(self.groups_listed)}: {FAMILY_DRAWS} photos a stratum, a seeded draw '
                 f'(random.Random("{FAMILY_SEED}:<stratum label>")) among those that qualify, over the qids in order. ')
 
     def title(self, features: Sequence[str], counts: Mapping[str, int]) -> str:
@@ -440,7 +445,8 @@ class OneFindsTheOther:
 
 SELECTIONS: Dict[str, Selection] = {}                          # FigureSpec.select -> its strategy ('' = RankedAndSeeded)
 register(SELECTIONS, '')(RankedAndSeeded())
-register(SELECTIONS, 'one-finds-the-other')(OneFindsTheOther())
+register(SELECTIONS, 'one-finds-the-other')(OneFindsTheOther(('hard',)))
+register(SELECTIONS, 'one-finds-the-other-phone')(OneFindsTheOther(('phone',)))
 
 
 def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids: np.ndarray, group: np.ndarray, groups: Sequence[str],

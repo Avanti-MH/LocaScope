@@ -24,14 +24,14 @@ import pandas as pd
 from locascope.paths import RESULT_DIR
 
 from ExpAndVisualization.core.paths import CHECKLISTS
-from ExpAndVisualization.core.slides.homographies import confirmed_rows, stage3_entries, stage3_rows
+from ExpAndVisualization.core.slides.homographies import CHECKLIST_TOL_PX, confirmed_rows, stage3_entries, stage3_rows
 
 CACHE_JOB: str = 'RealTest'
 STAGE1_GLOB: str = 'prototype-uni2-attn-set-transformer-attn-score-cross-on-*'
 STAGE2_GLOB: str = 'phasetiles-raw-localphase-cf65f987a76f50ec'           # the entry of LocalizationReport's phasetiles row
 STAGE3_ID: str = 'sift-nn-ratio-magsac-ncc-stop-b98e8f7c9605ab00'         # its stage 3 (sift ncc-stop)
 CK_DIR: str = str(CHECKLISTS)
-TOL_PX: float = 24.0                                                      # found = the answer within 24 level-0 px of the checklist's place
+TOL_PX: float = CHECKLIST_TOL_PX                                                # found = the answer within CHECKLIST_TOL_PX level-0 px of the checklist's place
 PSEUDO_GT: str = os.path.join(RESULT_DIR, 'ExpStage3Scope', 'pseudo_gt.csv')
 ZOOM_MAIN: Tuple[float, float] = (1.08, 1.16)                             # the main example's zoom: this dataset's typical ~1.12
 DEEP: Tuple[int, int] = (20, 200)                                         # the contrast's rank

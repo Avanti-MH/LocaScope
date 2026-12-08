@@ -17,8 +17,6 @@ from ExpAndVisualization.core.card.stats import LATTICE_KS, derived
 from ExpAndVisualization.core.contract import ID_SOURCE
 from ExpAndVisualization.core.registry import register
 
-STRATA: Tuple[str, ...] = ('hard', 'easy', 'all')
-
 
 @dataclass(frozen=True)
 class TableSpec:
@@ -37,14 +35,26 @@ class TableSpec:
     y_source: str = 'photo:H'          # gap_plane: the source whose `consumed` is y; its geometry names the twin group of x
     sim_y: Tuple[str, ...] = ('sim-ad-chroma4:invH-H',)      # gap_plane: the simulation's y: the first of these sources the feature's file has; must be in the geometry of y_source's twin group (photo:H -> invH-H)
     sim_more: Tuple[str, ...] = ()     # gap_plane: further simulated sources drawn when the file has them
+    splits: Tuple[str, ...] = ()       # queries.tsv columns the table is also split by (`<column>=<value>`, each query weight 1), set by the report
 
 
 def strata(pq: pd.DataFrame, spec: TableSpec) -> Dict[str, Tuple[pd.DataFrame, np.ndarray]]:
-    """hard, easy and all (population-weighted) subsets of the per-query frame, each with its weight vector."""
+    """The subsets of the per-query frame, each with its weight vector: every group of `spec.group_weights` (each query weighs its `qweight`), then every value of each of `spec.splits`
+    (`<column>=<value>`, each query weighs 1), then `all` (the groups' population weights x `qweight`)."""
     gw: Dict[str, float] = dict(spec.group_weights)
-    w_all: np.ndarray = pq['group'].map(gw).fillna(1.0).to_numpy(dtype=np.float64)
-    return {'hard': (pq[pq['group'] == 'hard'], np.ones(int((pq['group'] == 'hard').sum()))),
-            'easy': (pq[pq['group'] == 'easy'], np.ones(int((pq['group'] == 'easy').sum()))), 'all': (pq, w_all)}
+    out: Dict[str, Tuple[pd.DataFrame, np.ndarray]] = {}
+    g: str
+    for g in gw:
+        sub: pd.DataFrame = pq[pq['group'] == g]
+        out[g] = (sub, sub['qweight'].to_numpy(dtype=np.float64))
+    col: str
+    for col in spec.splits:
+        v: Any
+        for v in sorted(pq[col].unique()):
+            part: pd.DataFrame = pq[pq[col] == v]
+            out[f'{col}={v}'] = (part, np.ones(len(part)))
+    out['all'] = (pq, pq['group'].map(gw).fillna(1.0).to_numpy(dtype=np.float64) * pq['qweight'].to_numpy(dtype=np.float64))
+    return out
 
 
 def select_rows(pq: pd.DataFrame, spec: TableSpec) -> List[str]:

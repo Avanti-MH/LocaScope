@@ -22,7 +22,7 @@ from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, Twi
 from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, confusers, pair_frame, score_dist
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
-from ExpAndVisualization.core.card.stats import per_query, per_twin
+from ExpAndVisualization.core.card.stats import QUERY_COLUMNS, per_query, per_twin
 from ExpAndVisualization.core.card.tables import TABLES, TableSpec, long_table, write_tables
 from ExpAndVisualization.core.contract import TILE
 from ExpAndVisualization.core.evalsets.sets import EvalSet, query_topleft
@@ -31,7 +31,6 @@ from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORE_CACHE
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scorecache import MADE_BY, Need, cell_address
 from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, FillOptions
-from ExpAndVisualization.core.screening import GROUPS, master_counts
 
 
 @dataclass(frozen=True)
@@ -64,8 +63,8 @@ REPORT_HEADER: str = (
 
 
 def group_weights(es: EvalSet) -> Tuple[Tuple[str, float], ...]:
-    """A query of group g weighs (the photos of g in the master list) / (the queries of g in the set): every group is scaled to the photos it stands for."""
-    pop: Dict[str, int] = master_counts()                 # core.screening; the keys are GROUPS = ('hard', 'easy')
+    """A query of group g weighs (the photos g stands for, `EvalSet.population`) / (the queries of g in the set): every group is scaled to the photos it stands for."""
+    pop: Dict[str, int] = es.population()                 # the keys are `es.groups`
     n: Dict[str, int] = {g: int((es.queries['group'] == g).sum()) for g in pop}
     return tuple((g, pop[g] / n[g] if n[g] else 1.0) for g in pop)
 
@@ -224,13 +223,13 @@ def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], gw: Tuple[Tupl
                 fetched: Optional[ScoreCell] = got[(f, cell)]
                 if fetched is not None:
                     cells.append(fetched)
-        memo[key] = (per_query(cells, fs.recipe, es.queries), group_weights(es), tuple(f for f in fs.features if f in av.dropped_features))
+        memo[key] = (per_query(cells, fs.recipe, es.queries, QUERY_COLUMNS + es.splits), group_weights(es), tuple(f for f in fs.features if f in av.dropped_features))
     return memo[key]
 
 
 def query_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     """The per-query frame of the experiment's pool score files under each of its recipes (`made` unused: made from the score files)."""
-    pq: pd.DataFrame = pd.concat([per_query(cells, r, es.queries) for r in exp.recipes], ignore_index=True)
+    pq: pd.DataFrame = pd.concat([per_query(cells, r, es.queries, QUERY_COLUMNS + es.splits) for r in exp.recipes], ignore_index=True)
     return pq[pq['source'].isin(exp.sources)].reset_index(drop=True)      # the cells hold the experiment's own sources; the filter is harmless
 
 
@@ -291,7 +290,7 @@ def places_of(es: EvalSet, cells: Sequence[ScoreCell]) -> Dict[str, CellPlaces]:
     for name in dict.fromkeys(c.cell for c in cells):
         rows: np.ndarray = es.rows_of(name)
         qs: pd.DataFrame = es.queries.iloc[rows]
-        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['group'].to_numpy().astype(str), query_topleft(qs), es.pool(name).centres.astype(np.float64),
+        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['group'].to_numpy().astype(str), qs['qweight'].to_numpy(np.float64), query_topleft(qs), es.pool(name).centres.astype(np.float64),
                                es.soft[rows], float(es.config['same_place']) * TILE)
     return out
 
@@ -310,14 +309,14 @@ def figure_rows(exp: Experiment, name: str) -> List[Tuple[str, str]]:
 
 def score_dist_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     """The score distributions the `score_dist` figures of the experiment draw (`card.confusion.score_dist`)."""
-    return score_dist(cells, places_of(es, cells), figure_rows(exp, 'score_dist'), GROUPS)
+    return score_dist(cells, places_of(es, cells), figure_rows(exp, 'score_dist'), es.groups)
 
 
 def confusers_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     """The drawn examples and their confusers of the `confusers` figures (`card.confusion.confusers`); `evalset` names the set the figure reads the tiles of."""
     places: Dict[str, CellPlaces] = places_of(es, cells)
     have: Set[str] = {c.feature for c in cells}
-    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), GROUPS, fs.select) for fs in exp.figures
+    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), es.groups, fs.select) for fs in exp.figures
                                  if fs.frame == 'confusers']
     out: pd.DataFrame = pd.concat(parts, ignore_index=True)
     out.insert(0, 'evalset', exp.evalset)
@@ -341,7 +340,7 @@ def pairs_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: Lis
             pairs: List[Tuple[str, str]]
             found_by: str
             pairs, found_by = pair_rows(fs)
-            parts.append(pair_frame(cells, places, fs.recipe, pairs, found_by, GROUPS))
+            parts.append(pair_frame(cells, places, fs.recipe, pairs, found_by, es.groups))
     return pd.concat(parts, ignore_index=True)
 
 
@@ -354,8 +353,8 @@ def offset_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: Li
     """The offset curves of the `offset` figures (`card.offset.offset_curve`): from the per-query frame (`made['query']`, made before: 'query' is registered first), the
     confusers' band from `card.confusion.score_dist` of the same rows."""
     wanted: List[Tuple[str, str]] = figure_rows(exp, 'offset')
-    band: pd.DataFrame = confuser_band(score_dist(cells, places_of(es, cells), wanted, GROUPS))
-    return offset_curve(made['query'], band, wanted, GROUPS, lattice_by_feature(cells))
+    band: pd.DataFrame = confuser_band(score_dist(cells, places_of(es, cells), wanted, es.groups))
+    return offset_curve(made['query'], band, wanted, es.groups, lattice_by_feature(cells))
 
 
 register(FRAME_SOURCES, 'offset')(FrameSource(wants_frame('offset'), offset_frame, 'offset.tsv'))
@@ -414,7 +413,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
             skipped.append((title, table_needs(ts)))
             print(f'MISSING {exp.name}: table {title} skipped: it needs {sorted(table_needs(ts) & av.dropped_features)}', flush=True)
             continue
-        tables.append((title, TABLES[ts.table](frames[ts.frame], replace(narrowed, group_weights=gw))))
+        tables.append((title, TABLES[ts.table](frames[ts.frame], replace(narrowed, group_weights=gw, splits=es.splits))))
     head: str = REPORT_HEADER
     if av.partial:
         head = partial_head(av, skipped, dict(labels)) + '\n\n' + head
@@ -448,7 +447,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
         print('\n'.join('MIXED IDENTITIES (the report is not valid): ' + m for m in mixed), flush=True)
         return 1
     (out / 'run.json').write_text(json.dumps({'experiment': asdict(exp), 'set_id': es.set_id, 'group_weights': gw,
-                                              'n_group': {g: int((es.queries['group'] == g).sum()) for g in GROUPS}}, indent=1, default=json_value))
+                                              'n_group': {g: int((es.queries['group'] == g).sum()) for g in es.groups}}, indent=1, default=json_value))
     if av.partial:
         print(f'PARTIAL REPORT {exp.name}: {len(av.kept)} of {len(av.groups)} groups; exit {PARTIAL_RC}', flush=True)
         return PARTIAL_RC

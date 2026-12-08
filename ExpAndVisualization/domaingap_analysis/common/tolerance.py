@@ -9,7 +9,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import matplotlib
 
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402

@@ -11,8 +11,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from locascope.cli.locate_photo import photo_files
-from locascope.core.slides.AccessDatasets import locate
+from locascope.core.slides.AccessDatasets import photos_of
 from locascope.core.slides.ReadGeometry import ReadSpec
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.slides.SlideReader import WORKER_KINDS, SlideReader
@@ -21,7 +20,7 @@ from ExpAndVisualization.core.contract import TILE, Condition
 from ExpAndVisualization.core.slides.photos import BOX_MARGIN, PhotoGeometry, photo_geometry
 from ExpAndVisualization.core.slides.reading import tile_at
 
-DATASET: str = 'ki67_with_photo'
+DATASET: str = 'ki67_with_photo'       # the Ki67 sets' dataset; readers take the set's own (`EvalSet.slide_dataset` / `.photos`)
 READ_WORKERS: int = 12
 QUERY_WORKERS_MAX: int = 8             # threads that make queries: each holds one photo's geometry (the photo, its box, the photo on the box), so memory bounds them, not the cpus
 WSI_COVER: float = 0.999                   # a wsi / simulated image needs the scan to cover at least this share of the photo
@@ -63,14 +62,14 @@ def read_tiles(reader: SlideReader, topleft: np.ndarray, level: int, ds: float, 
 # a query's photo and its geometry
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-_PHOTO_FILES: Dict[str, Dict[int, Path]] = {}
+_PHOTO_FILES: Dict[Tuple[str, str], Dict[int, Path]] = {}
 
 
-def photo_path(slide: str, index: int) -> Path:
-    """The file of photo `index` of `slide`."""
-    if slide not in _PHOTO_FILES:
-        _PHOTO_FILES[slide] = dict(photo_files(locate(slide, dataset=DATASET).related['photos']))
-    return _PHOTO_FILES[slide][index]
+def photo_path(slide: str, index: int, photos: str) -> Path:
+    """The file of photo `index` of `slide` in the dataset `photos`."""
+    if (photos, slide) not in _PHOTO_FILES:
+        _PHOTO_FILES[(photos, slide)] = dict(photos_of(slide, dataset=photos))
+    return _PHOTO_FILES[(photos, slide)][index]
 
 
 def h_of(q: pd.Series) -> np.ndarray:
@@ -78,9 +77,9 @@ def h_of(q: pd.Series) -> np.ndarray:
     return np.array([[q[f'h{i}{j}'] for j in range(3)] for i in range(3)], dtype=np.float64)
 
 
-def load_geometry(q: pd.Series, reader: SlideReader) -> PhotoGeometry:
-    """The geometry of a query's photo on the scan: the same call the evaluation set was built with (`photos.photo_geometry`)."""
-    real: np.ndarray = cv2.cvtColor(cv2.imread(str(photo_path(str(q['slide']), int(q['index'])))), cv2.COLOR_BGR2RGB)
+def load_geometry(q: pd.Series, reader: SlideReader, photos: str) -> PhotoGeometry:
+    """The geometry of a query's photo (of the dataset `photos`) on the scan: the same call the evaluation set was built with (`photos.photo_geometry`)."""
+    real: np.ndarray = cv2.cvtColor(cv2.imread(str(photo_path(str(q['slide']), int(q['index']), photos))), cv2.COLOR_BGR2RGB)
     h_l0: np.ndarray = h_of(q)
     mid: np.ndarray = h_l0 @ np.array([real.shape[1] / 2.0, real.shape[0] / 2.0, 1.0])
     geo: Optional[PhotoGeometry] = photo_geometry(real, h_l0, (float(mid[0] / mid[2]), float(mid[1] / mid[2])), reader, int(q['level']), float(q['ds']), BOX_MARGIN)
@@ -146,10 +145,11 @@ class QueryJobs:
     """The queries of one cell as a map-style dataset (what `SlideReader.WORKER_KINDS` reads): item i is `make` of query i's context. A thread works on its own shallow copy
     (`_by_threads`), which opens its own slide handle on first use: a handle is not shared between threads."""
 
-    def __init__(self, qs: pd.DataFrame, slide: SafeSlide, make: Callable[[QueryContext], Any]) -> None:
+    def __init__(self, qs: pd.DataFrame, slide: SafeSlide, make: Callable[[QueryContext], Any], photos: str) -> None:
         self.qs: pd.DataFrame = qs
         self.slide: SafeSlide = slide
         self.make: Callable[[QueryContext], Any] = make
+        self.photos: str = photos
         self._reader: Optional[SlideReader] = None
 
     def __len__(self) -> int:
@@ -159,11 +159,11 @@ class QueryJobs:
         if self._reader is None:
             self._reader = SlideReader(self.slide.sibling())
         q: pd.Series = self.qs.iloc[i]
-        return self.make(QueryContext(q, self._reader, load_geometry(q, self._reader)))      # the context is dropped here: only what `make` returns is kept
+        return self.make(QueryContext(q, self._reader, load_geometry(q, self._reader, self.photos)))      # the context is dropped here: only what `make` returns is kept
 
 
-def each_query(qs: pd.DataFrame, reader: SlideReader, make: Callable[[QueryContext], Any], workers: int) -> Iterator[Any]:
+def each_query(qs: pd.DataFrame, reader: SlideReader, make: Callable[[QueryContext], Any], workers: int, photos: str) -> Iterator[Any]:
     """`make(context)` of every query of `qs`, in the order of `qs`, made on min(workers, QUERY_WORKERS_MAX) threads; at most 1 + 2 x threads results wait to be taken.
     Order and values do not depend on the threads: a query's pixels come from its own row, its draws from its own seed (`domains`), the simulator's noise from the shot's seed
     under a lock (`locascope.core.query_sim.device`)."""
-    yield from WORKER_KINDS['threads'](QueryJobs(qs, reader.slide, make), max(1, min(int(workers), QUERY_WORKERS_MAX)), None, None)
+    yield from WORKER_KINDS['threads'](QueryJobs(qs, reader.slide, make, photos), max(1, min(int(workers), QUERY_WORKERS_MAX)), None, None)

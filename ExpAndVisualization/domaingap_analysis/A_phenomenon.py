@@ -1,4 +1,4 @@
-"""A_phenomenon -- the question: is what stops WinViT the domain gap? An attribution by exclusion, not a description (spec_evalset 7, B).
+"""A_phenomenon -- the observed phenomenon: the search trained on simulated photos gains on simulations and loses on the real photos, where the untrained search does not (spec_evalset 7, B).
 
 CONTEXT. Observation (A): at the same place and geometry, the search trained on simulated photos (uni2 + WinViT) finds the simulated photo and not the real one; the untrained uni2 + slidewin
 does not show the gap. B asks for the cause. Its result (even simulators that match the real photos in the FM's scalar statistics are not enough) goes to C.
@@ -114,7 +114,7 @@ def experiment() -> Experiment:
         tables += [paired(r, row(WINVIT, s), row(SLIDEWIN, s)) for s in RAW_SIMS]       # the simulators' own FoVs: the scorer difference on the same query's own draw (never against photo:raw: not pixel-paired)
         tables += [did(r, 'photo:raw', grid_source(d)) for d in DOMAINS if d != 'photo']
     tables += [TableSpec('parts', REAL), TableSpec('decompose', REAL), TableSpec('rank', KNOWN)]
-    # B2: what a domain costs each scorer: photo against each simulator, per scorer (slidewin equal in every term, WinViT not = the scalar statistics of the simulation are aligned)
+    # what a domain costs each scorer: photo against each simulator, per scorer (slidewin equal in every term, WinViT not = the scalar statistics of the simulation are aligned)
     tables += [paired(REAL, row(f, 'photo:raw'), row(f, grid_source(d))) for f in (WINVIT, SLIDEWIN) for d in DOMAINS if d != 'photo']
     tables += [paired(REAL, row(f, 'photo:H'), row(f, 'sim-ad-chroma4:invH-H')) for f in (WINVIT, SLIDEWIN)]
     # B3: photometry alone (twins on the scan's grid), geometry alone (siblings), and the dose of the real gap

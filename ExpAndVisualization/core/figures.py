@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-import matplotlib
+from locascope.core.PlotStyle import GRID, GRID_LW, INK, INK_SOFT, style_axes  # noqa: F401  (re-exported)
 
-matplotlib.use('Agg')
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
@@ -34,7 +33,7 @@ class FigureSpec:
     by_source: bool = False              # shift: one panel a source (a line a feature)
     x_order: Tuple[str, ...] = ()        # arms_by_source: the sources on the x axis, in this order
     labels: Tuple[Tuple[str, str], ...] = ()          # feature spec -> its short name (set by the experiment's report)
-    group_weights: Tuple[Tuple[str, float], ...] = (('hard', 1.0), ('easy', 1.0))      # the population weight of a query of each group (set by the report)
+    group_weights: Tuple[Tuple[str, float], ...] = (('hard', 1.0), ('easy', 1.0))      # the set's groups and their weights (set by the report): figures draw one stratum per group, in this order
     frame: str = 'query'                 # 'query' | 'twin': the per-query or the per-twin frame it draws
     cells: Tuple[Tuple[str, ...], ...] = ()      # arms_by_source: a grid, a row of the grid per tuple and a cell per feature spec in it (one figure a stratum); empty: one cell of every feature
     evalset: str = ''                    # draw the score files of this evaluation set (read by the report, with `features`) instead of the experiment's own frame; empty: the experiment's
@@ -65,10 +64,7 @@ def feature_label(feature: str, labels: Dict[str, str]) -> str:
 #: the one extra the label rule has: the photo's raw is the photo turned to the WSI's quarter turn, nothing else (mathtext)
 PHOTO_RAW_NOTE: str = r'$^{\mathrm{rot2wsi}}$'
 
-#: the ink of every text (never a series colour), the recessive grey of the axes and the grid, the neutral grey of the e30 = 0 reference
-INK: str = '#1a1a1a'
-INK_SOFT: str = '#5c5c5c'
-GRID: str = '#e3e3e3'
+#: the neutral grey of the e30 = 0 reference
 REFERENCE: str = '#8c8c8c'
 MISSING_INK: str = '#c00000'          # the text that names what is not drawn
 NOTE_FONT_PT: float = 8.0             # the red note under a figure drawn from partial data
@@ -191,21 +187,6 @@ def feature_of(rid: str) -> str:
 
 def source_of(rid: str) -> str:
     return rid.rpartition('|')[2]
-
-
-def style_axes(ax: plt.Axes) -> None:
-    """Recessive frame: a light grid under the marks, soft spines and ticks, the text in the neutral ink."""
-    ax.grid(True, color=GRID, lw=0.6)
-    ax.set_axisbelow(True)
-    spine: str
-    for spine in ('top', 'right'):
-        ax.spines[spine].set_visible(False)
-    for spine in ('left', 'bottom'):
-        ax.spines[spine].set_color(INK_SOFT)
-    ax.tick_params(colors=INK_SOFT, labelsize=8)
-    ax.xaxis.label.set_color(INK)
-    ax.yaxis.label.set_color(INK)
-    ax.title.set_color(INK)
 
 
 def wrapped_suptitle(fig: plt.Figure, text: str, fontsize: float) -> None:

@@ -1,4 +1,4 @@
-"""The offset curves of C5 and D3: per (row, recipe, stratum) the mean z and the share within the top OFFSET_K of the true place at the centre and at each soft
+"""The offset curves of C5 and D2: per (row, recipe, stratum) the mean z and the share within the top OFFSET_K of the true place at the centre and at each soft
 radius, the rank-OFFSET_K line, the confusers' band and the lattice weights; Σ p_r · share(r) is R@OFFSET_K_lattice of the rank table (one set of queries: finite
 hit<K>_lattice). Reads the per-query frame (`stats.per_query`): z, z_r, hit, hit_r, t come from the card's STATS, nothing is recomputed. Pure numpy and pandas."""
 from __future__ import annotations
@@ -36,7 +36,7 @@ def lattice_by_feature(cells: Sequence[ScoreCell]) -> Dict[str, Lattice]:
 
 def offset_curve(pq: pd.DataFrame, band: pd.DataFrame, wanted: Sequence[Tuple[str, str]], groups: Sequence[str], lattice: Mapping[str, Lattice]) -> pd.DataFrame:
     """One row per (recipe, row id) of `wanted`, stratum of `groups` and offset (0, then each radius): see OFFSET_COLUMNS. The queries are the stratum's with a finite
-    hit<K>_lattice (each weight 1, as the rank table's hard / easy); z and share are the weighted means with the slide-bootstrap interval (`Boot`, as the rank table);
+    hit<K>_lattice (each weighing its `qweight`, as the rank table's strata); z and share are the weighted means with the slide-bootstrap interval (`Boot`, as the rank table);
     `n` = queries with a finite value at that offset; `n_rank` = the stratum's queries with a finite centre hit (the rank table's R@K set); t = the mean of t<K>;
     band_* from `band` (`confuser_band`; NaN where absent); lattice_sum = Σ p · share over the offsets with p > 0 (= R_lattice, the mean of hit<K>_lattice)."""
     k: int = OFFSET_K
@@ -61,7 +61,7 @@ def offset_curve(pq: pd.DataFrame, band: pd.DataFrame, wanted: Sequence[Tuple[st
             f: pd.DataFrame = in_g[np.isfinite(in_g[f'hit{k}_lattice'].to_numpy(np.float64))]
             if not len(f):
                 continue
-            w: np.ndarray = np.ones(len(f))
+            w: np.ndarray = f['qweight'].to_numpy(np.float64)
             boot: Boot = Boot(f['slide'].to_numpy())
             t: np.ndarray = f[f't{k}'].to_numpy(np.float64)
             t_lo: float

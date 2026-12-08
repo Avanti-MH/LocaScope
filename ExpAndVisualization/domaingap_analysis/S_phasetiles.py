@@ -1,7 +1,7 @@
 """S_phasetiles -- the question: is there a method as accurate as phasetiles and as fast as slidewin? The candidate is CoAE (the P family) + WinViT.
 
-CONTEXT. Observation: the signal C chose, searched directly (phasetiles), finds the photos, but costs more a photo than slidewin. Claim: both can be had at once. Its result (CoAE +
-WinViT does it) is explained by D2.
+CONTEXT. Observation: the signal C chose, searched directly (phasetiles), finds the photos, but costs more a photo than slidewin. Claim: both can be had at once. Its result: CoAE +
+WinViT does it.
 
 1. CLAIM. One method finds as many photos as phasetiles and costs as many seconds a photo as slidewin: CoAE xP2 + WinViT vit1024.
 2. THE TEST THAT CAN FAIL (same stage 1, same stage 3 (cascade), same screening list; the bounds are the constants below).
@@ -15,7 +15,7 @@ WinViT does it) is explained by D2.
 4. NOT SHOWN. This cell was chosen after the real results were seen and the hard photos have no held-out part (all 531 are on the screening list); the order quality differs (R@1 86 against
    97); photos outside the region; the level comes from stage 1; one training seed.
 5. IF IT DOES NOT HOLD. Both "only" counts large: "equally many are found but not the same ones: the two are complementary", and the main line is rewritten to combine them. Not fast
-   enough: "the found rate is the same and the time a photo lies between the two". The chain: D2 is not affected. Not claimed: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
+   enough: "the found rate is the same and the time a photo lies between the two". Not claimed: "phasetiles finds them but is too slow" (phasetiles costs 2.6 s a
    photo, below FullScan: it is the benchmark for accuracy, not an infeasible method).
 
 Nothing is scored here: the RealTest caches already hold every number, and `core/screening.py` (not changed) reads them. This file is the table file
@@ -34,13 +34,14 @@ from typing import Any, Dict, List, Sequence, Tuple
 
 import matplotlib
 
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core import screening                                             # noqa: E402
+from ExpAndVisualization.core.figures import style_axes                                    # noqa: E402
 from ExpAndVisualization.core.screening import Found, Key, Line, Population                             # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                             # noqa: E402
 
@@ -165,6 +166,8 @@ def found_vs_cost(long: pd.DataFrame, out: Path) -> Path:
     handles += [Line2D([], [], linestyle='', marker='o', color=DEMO_GREY, markerfacecolor=face_of, label=text)
                 for face_of, text in ((DEMO_GREY, 'filled = cascade'), ('white', 'hollow = sift300'))]
     bx.set_xscale('log')
+    style_axes(ax)
+    style_axes(bx)
     bx.set_xlabel('photos n on one slide')
     bx.set_ylabel('seconds a photo with the map build / n')
     fig.legend(handles=handles, fontsize=7, handlelength=4.0, loc='upper left', bbox_to_anchor=(0.91, 0.88))

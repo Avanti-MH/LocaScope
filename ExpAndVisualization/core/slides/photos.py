@@ -20,11 +20,12 @@ from locascope.core.slides.ReadGeometry import ReadSpec
 from locascope.core.stage2_retrieval.Context import query_dims
 
 from ExpAndVisualization.core.contract import TILE, Condition
+from ExpAndVisualization.core.slides.homographies import CHECKLIST_TOL_PX
 from ExpAndVisualization.core.slides.reading import grey_np
 
 SCALES: Tuple[float, ...] = (0.71, 0.80, 0.89, 0.95, 1.05, 1.12, 1.25, 1.41)      # `H*s<f>`: the H tile magnified by f
 TURNS: Tuple[int, ...] = (2, 5, 10, 20)   # `H*r<d>`: the H tile turned d degrees more (10, 20: C1 / D1's turn axis)
-SAME_PX: float = 24.0             # level-0 px: an H must put the photo's centre within this of the checklist's confirmed place
+SAME_PX: float = CHECKLIST_TOL_PX             # level-0 px: an H must put the photo's centre within this of the checklist's confirmed place
 BOX_MARGIN: int = 32              # level-0 px added each side of the footprint box
 
 
@@ -228,6 +229,21 @@ def photo_geometry(real: np.ndarray, h_l0: np.ndarray, centre_l0: Tuple[float, f
     real_in_box: np.ndarray = cv2.warpPerspective(real, hb, (bw, bh), flags=cv2.INTER_LINEAR)
     real_cover: np.ndarray = cv2.erode(cv2.warpPerspective(np.ones((h_img, w_img), np.uint8), hb, (bw, bh), flags=cv2.INTER_NEAREST), np.ones((5, 5), np.uint8))
     return PhotoGeometry(real, hb, ox, oy, bw, bh, ds, cx, cy, face[1], face[2], ncc, valid, real_in_box, real_cover, raw_turn(hb))
+
+
+def photo_scale(h_l0: np.ndarray, w: int, h: int) -> float:
+    """s0: level-0 px a photo px at the centre of a w x h photo, the square root of the area scale (the Jacobian of h_l0 there)."""
+    pts: np.ndarray = h_l0 @ np.array([[w / 2.0, w / 2.0 + 1.0, w / 2.0], [h / 2.0, h / 2.0, h / 2.0 + 1.0], [1.0, 1.0, 1.0]])
+    pts = pts[:2] / pts[2]
+    return float(np.sqrt(abs(np.linalg.det(np.stack([pts[:, 1] - pts[:, 0], pts[:, 2] - pts[:, 0]])))))
+
+
+def scan_read(h_l0: np.ndarray, w: int, h: int, reader: Any) -> Tuple[int, float]:
+    """The pyramid level nearest the photo's own scale: s0 = level-0 px a photo px at the photo's centre (`photo_scale`), level = argmin_l |log(level_downsamples[l] / s0)|
+    (the finer on a tie), read at that level's own ds (a native read)."""
+    lds: List[float] = reader.level_downsamples
+    level: int = int(np.argmin(np.abs(np.log(np.asarray(lds, dtype=np.float64) / photo_scale(h_l0, w, h)))))
+    return level, float(lds[level])
 
 
 def tiles_at(g: PhotoGeometry, name: str, index: int, y: int, x: int) -> Optional[List[PhotoTile]]:

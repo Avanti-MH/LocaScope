@@ -1,4 +1,4 @@
-"""The offset curves (C5 on the signals, D3 on the CoAE features): the experiment builder `offset_experiment` and the offset figure (registered into
+"""The offset curves (C5 on the signals, D2 on the CoAE features): the experiment builder `offset_experiment` and the offset figure (registered into
 `core.figures.FIGURES`): per feature (a signal, an FM, a CoAE usage) the z and the R@K of the true place against the offset of its centre, in the same domain and across it.
 The figure draws the `offset` frame of `core.card.offset`; it computes no statistic. One module for both, as `tolerance.py`."""
 from __future__ import annotations
@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 import matplotlib
 
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
@@ -22,9 +22,8 @@ from ExpAndVisualization.core.experiment import Experiment                      
 from ExpAndVisualization.core.features.sig import SEARCH_PX                                                                     # noqa: E402
 from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
                                               LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec, feature_label, figure, mark, source_colour, style_axes, wrapped_suptitle)
-from ExpAndVisualization.core.screening import GROUPS                                                                           # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED, SHIFT0, red_lines                                   # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.signals import KNOWN, R100_CEILING, R100_REAL, REAL, row_of                  # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.signals import EVALSET_KI67, KNOWN, R100_CEILING, R100_REAL, REAL, row_of                  # noqa: E402
 
 OFFSET: str = 'offset'
 OFFSET_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H', 'wsi:raw')
@@ -116,14 +115,14 @@ def legend_handles(spec: FigureSpec, searched: bool, row: str) -> List[object]:
 
 @figure(OFFSET)
 def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file a stratum (GROUPS), `offset<tag>_<stratum>.png`: a column per feature of `spec.rows` (order of appearance), the z row over the share row; a line per
+    """One file a stratum (`spec.group_weights`: the set's groups), `offset<tag>_<stratum>.png`: a column per feature of `spec.rows` (order of appearance), the z row over the share row; a line per
     (recipe, source) of `spec.columns`. Draws the `offset` frame only (no statistic here). A (feature, line, stratum) without rows is named in red. Returns the last path."""
     labels: Dict[str, str] = dict(spec.labels)
     features: List[str] = list(dict.fromkeys(row_parts(r)[0] for r in spec.rows))
     rid_of: Dict[Tuple[str, str], str] = {(row_parts(r)[0], row_parts(r)[2]): r for r in spec.rows}
     path: Path = out
     stratum: str
-    for stratum in GROUPS:
+    for stratum in [g for g, _ in spec.group_weights]:
         sub: pd.DataFrame = frame[frame['stratum'] == stratum]
         fig: plt.Figure
         axes: np.ndarray
@@ -212,12 +211,12 @@ def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     return path
 
 
-def offset_experiment(name: str, question: str, features: Tuple[str, ...], kinds: Tuple[Tuple[str, str], ...], claim: str) -> Experiment:
-    """Report only (C5, D3): the rank tables of every drawn row of `features` and one offset figure per (file tag, measure kind) of `kinds`, on the lines of OFFSET_LINES."""
+def offset_experiment(name: str, question: str, features: Tuple[str, ...], kinds: Tuple[Tuple[str, str], ...], claim: str, evalset: str = EVALSET_KI67) -> Experiment:
+    """Report only (C5, D2): the rank tables of every drawn row of `features` and one offset figure per (file tag, measure kind) of `kinds`, on the lines of OFFSET_LINES."""
     def rows(source: str) -> Tuple[str, ...]:
         return tuple(dict.fromkeys(row_of(f, source, k) for f in features for _, k in kinds))
     tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL, rows=rows('photo:raw')),
                                      TableSpec('rank', KNOWN, rows=rows('photo:H') + rows('wsi:raw')))
     figures: Tuple[FigureSpec, ...] = tuple(FigureSpec(OFFSET, REAL, rows=tuple(row_of(f, s, k) for f in features for _, s in OFFSET_LINES), frame=OFFSET,
                                                        columns=OFFSET_LINES, tag=tag) for tag, k in kinds)
-    return Experiment(name, question, 'tile256', OFFSET_SOURCES, OFFSET_TURN_SOURCES, features, (REAL, KNOWN), tables, figures, claim=claim)
+    return Experiment(name, question, evalset, OFFSET_SOURCES, OFFSET_TURN_SOURCES, features, (REAL, KNOWN), tables, figures, claim=claim)

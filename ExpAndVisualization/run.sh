@@ -6,6 +6,7 @@
 #                                                                                         -> results/domaingap_analysis/<folder of EXP in domaingap_analysis/common/layout.py>/{per_query.tsv,long.tsv,table.md,*.png,run.json} (STEP=report)
 #   M1Real: MODE=analysis ANALYSIS=M1_real STEP=score|report RUN=resume
 #   X_stain: MODE=analysis ANALYSIS=X_stain STEP=score|report|score,report NAMES=X1_head_scan,X2_head_photo|all RUN=fresh   (score is always fresh)
+#   C_signals on PLISM: STEP=score NAMES=xc_r100,xc_offset | STEP=report NAMES=xc_r100,xc_confusion,xc_offset
 #   MODE=test TESTS=card,outside,datasets,queries,scorer,layout sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
 #   TESTS=heads: the head-fidelity measurement (core/heads/), CPU only
 #   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)

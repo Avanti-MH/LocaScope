@@ -51,13 +51,13 @@ from locascope.core.stage3_localization.PointFit import FitFrame
 from locascope.core.stage3_localization.PointLocalizer import PairVerdict, verify_pairs
 
 from ExpAndVisualization.core.paths import CHECKLISTS
-from ExpAndVisualization.core.slides.homographies import checklist_arm_pairs, chosen_checklist, stage3_entries
+from ExpAndVisualization.core.slides.homographies import CHECKLIST_TOL_PX, checklist_arm_pairs, chosen_checklist, stage3_entries
 
 # ── constants (fixed before any result is seen) ──────────────────────────────
 
 DATASET: str = 'ki67_with_photo'
 CK_DIR: str = str(CHECKLISTS)
-SELECT_TOL_PX: float = 24.0                # `chosen_checklist`'s tol: the cached answer within 24 level-0 px of the checklist
+SELECT_TOL_PX: float = CHECKLIST_TOL_PX         # `chosen_checklist`'s tol: the cached answer within CHECKLIST_TOL_PX level-0 px of the checklist
 SOURCE_JOBS: Tuple[str, ...] = ('RealTest', 'ExpRealTest')     # the caches the photo-to-slide mapping and the stage 1 answer are looked for in (RealTest first)
 PROTOTYPE_STAGE1: str = 'prototype-uni2-attn-set-transformer-attn-score-cross-on-dc132d8fc6aa7833'   # the stage 1 whose answer is a photo's level (the scale "1")
 UNIT: int = 224

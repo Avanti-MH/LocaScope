@@ -25,7 +25,7 @@ from locascope.core.slides.SlideReader import SlideReader
 from ExpAndVisualization.core.contract import ID_SOURCE, TILE, FeatureIdentity, FeatureProvider
 from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool, query_topleft
 from ExpAndVisualization.core.features.registry import build_feature, feature_identity, release_memos, score_kind
-from ExpAndVisualization.core.evalsets.context import DATASET, READ_WORKERS, QueryContext, each_query, read_tiles
+from ExpAndVisualization.core.evalsets.context import READ_WORKERS, QueryContext, each_query, read_tiles
 from ExpAndVisualization.core.evalsets.queries import tile_queries
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scoring.prefetch import prefetched
@@ -250,11 +250,14 @@ class TileCell:
     qs: pd.DataFrame
     pool: Pool
     pos_tl: np.ndarray                                   # float64 [Q, 2]
+    pos_ix: np.ndarray                                   # int64 [Q]: each query's positive in `cand` (queries that share a top-left share the row)
+    soft_ix: np.ndarray                                  # int64 [Q, R * D]: each query's soft positives in `cand`
+    rep: np.ndarray                                      # int64 [Q]: the first query with the same positive top-left (itself when none): ID_SOURCE's query tile is scored once a place
     n_q: int
     n_pool: int
     n_r: int
     n_d: int
-    cand: Optional[np.ndarray]                           # uint8 [N + Q + Q * R * D, TILE, TILE, 3]; None when the cell has only twin leaves to score
+    cand: Optional[np.ndarray]                           # uint8 [N + P, TILE, TILE, 3] (P = the distinct top-lefts of the positives and soft positives); None when the cell has only twin leaves to score
     cand_ok: Optional[np.ndarray]
     tiles: Dict[Tuple[int, str], np.ndarray]             # (query number, source) -> its tile at the right turn; absent = the source has no tile of that query
     clock: StageClock                                    # the cell's clock (`fill`'s), for the blocks of `score` / `score_twins`
@@ -298,11 +301,22 @@ class TileScorer(CellScorer):
         n_d: int = soft.shape[2]
         level: int = int(qs['level'].iloc[0])
         ds: float = float(qs['ds'].iloc[0])
-        reader: SlideReader = open_slide(str(qs['slide'].iloc[0]), DATASET)
-        # the candidate array: the pool, each query's positive, each query's soft positives (top-left, level px)
+        reader: SlideReader = open_slide(str(qs['slide'].iloc[0]), es.slide_dataset)
+        # the candidate array: the pool, then the distinct top-lefts of the queries' positives and soft positives (level px). Queries of one place share their rows: the WSI side
+        # of each position is read once and encoded once per feature (`Memo` keys on the array object).
         pos_tl: np.ndarray = query_topleft(qs)
         soft_tl: np.ndarray = (pos_tl[:, None, None, :] + soft.astype(np.float64)).reshape(-1, 2)
-        all_tl: np.ndarray = np.concatenate([pool.centres.astype(np.float64), pos_tl, soft_tl])
+        places_tl: np.ndarray
+        inverse: np.ndarray
+        places_tl, inverse = np.unique(np.concatenate([pos_tl, soft_tl]), axis=0, return_inverse=True)
+        inverse = inverse.reshape(-1).astype(np.int64)
+        all_tl: np.ndarray = np.concatenate([pool.centres.astype(np.float64), places_tl])
+        pos_ix: np.ndarray = n_pool + inverse[:n_q]
+        soft_ix: np.ndarray = (n_pool + inverse[n_q:]).reshape(n_q, n_r * n_d)
+        first: np.ndarray
+        pos_inverse: np.ndarray
+        _, first, pos_inverse = np.unique(pos_tl, axis=0, return_index=True, return_inverse=True)
+        rep: np.ndarray = first[pos_inverse.reshape(-1)].astype(np.int64)
         cand: Optional[np.ndarray] = None
         cand_ok: Optional[np.ndarray] = None
         if wanted.rows:
@@ -328,7 +342,7 @@ class TileScorer(CellScorer):
         i: int
         got: Dict[str, Optional[Tuple[np.ndarray, float]]]
         with clock.time(STAGE_QUERY):
-            for i, got in enumerate(each_query(qs, reader, make, options.workers)):
+            for i, got in enumerate(each_query(qs, reader, make, options.workers, es.photos)):
                 s: str
                 for s in sources:
                     cond: Optional[Tuple[np.ndarray, float]] = got[s]
@@ -338,7 +352,7 @@ class TileScorer(CellScorer):
                         tiles[(i, s)] = cond[0]
         clock.add(STAGE_QUERY, '', 0.0, len(tiles))          # n = the query tiles made (known after the loop)
         print(f'cell {cell}: {len(tiles)} query tiles of {n_q} queries x {len(sources)} sources; missing {missing}', flush=True)
-        return TileCell(es, cell, qs, pool, pos_tl, n_q, n_pool, n_r, n_d, cand, cand_ok, tiles, clock)
+        return TileCell(es, cell, qs, pool, pos_tl, pos_ix, soft_ix, rep, n_q, n_pool, n_r, n_d, cand, cand_ok, tiles, clock)
 
     def open(self, loaded: TileCell, wanted: Wanted, clock: StageClock) -> TileCell:
         f: str
@@ -384,7 +398,7 @@ class TileScorer(CellScorer):
         i: int
         for i in range(n_q):
             for source, kind in rows:
-                if (i, source) in ctx.tiles:
+                if (i, source) in ctx.tiles and not (source == ID_SOURCE and kind == 'scores' and ctx.rep[i] != i):
                     entries += [(i, source, 0)] if kind == 'scores' else [(i, source, k) for k in (1, 2, 3)]
         c0: int
         for c0 in range(0, len(entries), CHUNK):
@@ -403,10 +417,10 @@ class TileScorer(CellScorer):
                     e: int
                     for e, (qi, s, turn) in enumerate(part):
                         row: np.ndarray = sc[e]
-                        pos_row: np.ndarray = row[n_pool:n_pool + n_q]
+                        pos_row: np.ndarray = row[ctx.pos_ix]
                         if turn == 0:
                             a: Dict[str, np.ndarray] = leaves[(s, 'scores')]
-                            soft_row: np.ndarray = row[n_pool + n_q:].reshape(n_q, n_r * n_d)
+                            soft_row: np.ndarray = row[ctx.soft_ix]
                             a['s_pos'][mi, qi] = pos_row[qi]
                             a['s_soft'][mi, qi] = soft_row[qi].reshape(n_r, n_d)
                             a['s_pool'][mi, qi] = row[:n_pool]
@@ -416,6 +430,13 @@ class TileScorer(CellScorer):
                             b: Dict[str, np.ndarray] = leaves[(s, 'turns')]
                             b['s_pos_wrong'][mi, qi, turn - 1] = pos_row[qi]
                             b['s_pool_wrong'][mi, qi, turn - 1] = row[:n_pool]
+        if (ID_SOURCE, 'scores') in leaves:          # the query tile of ID_SOURCE is the same for every query of a place, and so are its candidates: copy the representative's scores
+            ids: Dict[str, np.ndarray] = leaves[(ID_SOURCE, 'scores')]
+            name: str
+            for name in ids:
+                for i in range(n_q):
+                    if ctx.rep[i] != i:
+                        ids[name][:, i] = ids[name][:, ctx.rep[i]]
         return measures, leaves
 
     def score_twins(self, ctx: TileCell, feature: str, groups: List[Tuple[str, ...]]) -> Tuple[List[str], TwinLeaves]:

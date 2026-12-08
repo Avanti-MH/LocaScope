@@ -15,8 +15,8 @@ from locascope.training.CoAE.Config import CoFigureConfig
 
 from ExpAndVisualization.core.card.boot import Boot
 from ExpAndVisualization.core.heads.fidelity import PlaceStats, Summary, descriptor_groups, paired_diff, place_stats, summarize
-from ExpAndVisualization.core.heads.pairs import found_rows, scan_read
-from ExpAndVisualization.core.slides.homographies import HCandidate, HSourceConfig, Stage3Homography, stage3_h_l0
+from ExpAndVisualization.core.slides.photos import scan_read
+from ExpAndVisualization.core.slides.homographies import HCandidate, HSourceConfig, Stage3Homography, found_rows, stage3_h_l0
 from ExpAndVisualization.tests.harness import Checks
 
 

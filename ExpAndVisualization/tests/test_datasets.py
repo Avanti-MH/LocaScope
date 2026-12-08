@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
@@ -9,8 +10,8 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
-from ExpAndVisualization.core.evalsets.sets import EVALSETS, EvalSet, EvalSetConfig, Pool, PoolConfig, build
-from ExpAndVisualization.core.paths import TEST_OUT
+from ExpAndVisualization.core.evalsets.sets import EVALSETS, ChecklistPlacer, EvalSet, EvalSetConfig, Pool, PoolConfig, build, identity_text
+from ExpAndVisualization.core.paths import EVALSET_ROOT, TEST_OUT
 from ExpAndVisualization.tests.harness import Checks
 
 SLIDE: str = 'S1130809'
@@ -27,8 +28,19 @@ def make(name: str) -> EvalSetConfig:
     return dataclasses.replace(base, photo_list=ROOT / 'photos.tsv', slides=(SLIDE,), pool=PoolConfig(per_slide=400))
 
 
+def ids_unchanged(ck: Checks) -> None:
+    """The sets already built keep their ids: the settings of `tile256` and `fov` as `identity_text` writes them are the manifest's `config`, and their placer gives the manifest's `upstream`."""
+    name: str
+    for name in ('tile256', 'fov'):
+        manifest: Dict[str, Any] = json.loads((EVALSET_ROOT / name / 'manifest.json').read_text())
+        placer: ChecklistPlacer = ChecklistPlacer(EVALSETS[name])
+        ck.ok(json.loads(identity_text(EVALSETS[name])) == manifest['config'], f'{name}: the settings are the manifest\'s config (the id does not move)')
+        ck.ok(placer.upstream(sorted(placer.listed())) == manifest['upstream'], f'{name}: the placer\'s upstream is the manifest\'s upstream')
+
+
 def main() -> int:
     ck: Checks = Checks('datasets')
+    ids_unchanged(ck)
     cfg: EvalSetConfig = make('a')
     build(cfg, ROOT / 'a', 'fresh')
     build(cfg, ROOT / 'b', 'fresh')

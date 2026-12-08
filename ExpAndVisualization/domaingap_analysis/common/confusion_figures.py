@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 import matplotlib
 
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
@@ -20,7 +20,6 @@ from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, HIT_K, 
                                                      outcome_label)
 from ExpAndVisualization.core.figures import (DPI, INK, INK_SOFT, LEGEND_FONT, REFERENCE, FigureSpec, feature_label, figure, style_axes,   # noqa: E402
                                               wrapped_suptitle)
-from ExpAndVisualization.core.screening import GROUPS                                                                        # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import ink_of, red_lines                                          # noqa: E402
 
@@ -52,7 +51,7 @@ COLUMN_TITLES: Dict[Tuple[str, str], str] = {('turn-known', 'photo:H'): 'photo:H
 
 @figure(SCORE_DIST)
 def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file a stratum (`GROUPS`), `score_dist_<stratum>.png`: a row per feature of `spec.rows` (in the order of appearance), a column per (recipe, source) of
+    """One file a stratum (`spec.group_weights`: the set's groups), `score_dist_<stratum>.png`: a row per feature of `spec.rows` (in the order of appearance), a column per (recipe, source) of
     `spec.columns`; each panel the shares of the true place (the feature's colour) and of the confusers (grey) over z, log y, the rank-DIST_K line (median over queries, band =
     quartiles) and R@DIST_K_lattice read from the rank tables of long.tsv. A (feature, column) without rows is not drawn and is named in red. Returns the last path."""
     labels: Dict[str, str] = dict(spec.labels)
@@ -62,7 +61,7 @@ def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     column: str = f'R@{DIST_K}_lattice'
     path: Path = out
     stratum: str
-    for stratum in GROUPS:
+    for stratum in [g for g, _ in spec.group_weights]:
         sub: pd.DataFrame = frame[frame['stratum'] == stratum]
         shown: pd.DataFrame = sub[sub['share'] > 0]
         x0: float = float(shown['bin_lo'].min()) - X_PAD if len(shown) else float(DIST_EDGES[0])
@@ -130,7 +129,7 @@ def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
 
 @figure(PAIRS)
 def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """`pairs_<recipe>.png`: a row of panels per pair of signals (A, B; the pairs of `frame`, in its order), per stratum (`GROUPS`) three panels: (scatter) x = z of A, y = z of B,
+    """`pairs_<recipe>.png`: a row of panels per pair of signals (A, B; the pairs of `frame`, in its order), per stratum (`spec.group_weights`) three panels: (scatter) x = z of A, y = z of B,
     one dot a query, dashed lines at the medians of the queries' own rank-DIST_K lines (the four quadrants; below the panel, under its x label, the counts and, on a second line,
     'neither' with how many of them the marking row finds), a dot filled dark when the marking row (hit<DIST_K>_lattice >= PAIR_FOUND) finds the place, hollow grey when not; (histograms) neg_corr and
     top_overlap of the queries in one neutral grey, the median printed. Draws the frame of `core.card.confusion.pair_frame`; computes no statistic but the counts and medians printed. Returns the path
@@ -141,11 +140,12 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         print(f'{PAIRS} [{spec.recipe}]: no pair rows; no figure', flush=True)
         return out
     pairs: List[Tuple[str, str]] = list(dict.fromkeys(zip(data['a_row'], data['b_row'])))
-    n_cols: int = 3 * len(GROUPS)
+    groups: List[str] = [g for g, _ in spec.group_weights]
+    n_cols: int = 3 * len(groups)
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(len(pairs), n_cols, figsize=(PAIRS_IN[0] * len(GROUPS), PAIRS_IN[1] * len(pairs)), squeeze=False,
-                             gridspec_kw={'width_ratios': [2.2, 1.0, 1.0] * len(GROUPS)})
+    fig, axes = plt.subplots(len(pairs), n_cols, figsize=(PAIRS_IN[0] * len(groups), PAIRS_IN[1] * len(pairs)), squeeze=False,
+                             gridspec_kw={'width_ratios': [2.2, 1.0, 1.0] * len(groups)})
     fig.subplots_adjust(left=0.05, right=0.99, top=0.95, bottom=0.07, wspace=0.32, hspace=0.95)
     pi: int
     a_row: str
@@ -155,7 +155,7 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         fb: str = row_parts(b_row)[0]
         gi: int
         group: str
-        for gi, group in enumerate(GROUPS):
+        for gi, group in enumerate(groups):
             sub: pd.DataFrame = data[(data['a_row'] == a_row) & (data['b_row'] == b_row) & (data['group'] == group)]
             ax: plt.Axes = axes[pi][3 * gi]
             style_axes(ax)
@@ -171,6 +171,7 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             tx: float = float(sub['t100_a'].median())
             ty: float = float(sub['t100_b'].median())
             found: np.ndarray = sub['hit_p'].to_numpy(np.float64) >= PAIR_FOUND
+            wt: np.ndarray = sub['qweight'].to_numpy(np.float64)
             ax.scatter(x[~found], y[~found], s=PAIRS_DOT, facecolors='none', edgecolors=CONFUSER_INK, linewidths=0.6, zorder=2)
             ax.scatter(x[found], y[found], s=PAIRS_DOT, color=INK, linewidths=0.0, zorder=3)
             ax.axvline(tx, color=REFERENCE, ls='--', lw=1.0, zorder=1)
@@ -179,9 +180,9 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             b_ok: np.ndarray = y >= ty
             neither: np.ndarray = ~a_ok & ~b_ok
             # below the panel, under the x label: the counts of the four quadrants, then the neither line (inside the panel they lay over the dots)
-            counts: List[str] = [f'both: {int((a_ok & b_ok).sum())}', f'{feature_label(fa, labels)} only: {int((a_ok & ~b_ok).sum())}',
-                                 f'{feature_label(fb, labels)} only: {int((~a_ok & b_ok).sum())}']
-            below: List[str] = ['   '.join(counts), f'neither: {int(neither.sum())}, found by the P group: {int((neither & found).sum())}']
+            counts: List[str] = [f'both: {float(wt[a_ok & b_ok].sum()):g}', f'{feature_label(fa, labels)} only: {float(wt[a_ok & ~b_ok].sum()):g}',
+                                 f'{feature_label(fb, labels)} only: {float(wt[~a_ok & b_ok].sum()):g}']
+            below: List[str] = ['   '.join(counts), f'neither: {float(wt[neither].sum()):g}, found by the P group: {float(wt[neither & found].sum()):g}']
             li: int
             line: str
             for li, line in enumerate(below):
@@ -192,8 +193,9 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 hx: plt.Axes = axes[pi][3 * gi + 1 + ci]
                 style_axes(hx)
                 vals: np.ndarray = sub[col].to_numpy(np.float64)
-                vals = vals[np.isfinite(vals)]
-                hx.hist(vals, bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=INK, alpha=PAIRS_HIST_ALPHA)
+                shown: np.ndarray = np.isfinite(vals)
+                vals = vals[shown]
+                hx.hist(vals, weights=wt[shown], bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=INK, alpha=PAIRS_HIST_ALPHA)
                 hx.set_xlabel(name, fontsize=7)
                 hx.set_title(f'median {float(np.median(vals)):.2f}' if len(vals) else 'no value', fontsize=7, loc='left')
                 if ci == 0:
@@ -225,7 +227,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     says none; the query's title says how it was chosen), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. A candidate scored against the query turned k times is shown
     turned back (np.rot90(tile, -k)): in the query's direction. Returns the last path (`out` when nothing is drawn)."""
     from ExpAndVisualization.core.contract import TILE                                                     # noqa: PLC0415
-    from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry, read_tiles  # noqa: PLC0415  (datasets needs locascope)
+    from ExpAndVisualization.core.evalsets.context import QueryContext, load_geometry, read_tiles  # noqa: PLC0415  (datasets needs locascope)
     from ExpAndVisualization.core.evalsets.queries import tile_queries                                      # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.sets import EvalSet                                              # noqa: PLC0415
     from ExpAndVisualization.core.paths import EVALSET_ROOT                                                 # noqa: PLC0415
@@ -247,7 +249,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     blank: np.ndarray = np.full((TILE, TILE, 3), UNREAD_GREY, dtype=np.uint8)
     path: Path = out
     group: str
-    for group in selection.groups(GROUPS):
+    for group in selection.groups([g for g, _ in spec.group_weights]):
         sub: pd.DataFrame = data[data['group'] == group]
         lines: List[Tuple[str, Optional[int]]] = []                 # (outcome, draw); draw None: the outcome has no query
         counts: Dict[str, int] = {}                                 # outcome label -> how many queries of the group qualify
@@ -273,8 +275,8 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             got: pd.DataFrame = sub[(sub['outcome'] == name) & (sub['draw'] == draw)]
             qid: str = str(got['qid'].iloc[0])
             q: pd.Series = es.queries[es.queries['qid'].astype(str) == qid].iloc[0]
-            reader: Any = open_slide(str(q['slide']), DATASET)
-            made: Any = tile_queries(QueryContext(q, reader, load_geometry(q, reader)), [source])[source]
+            reader: Any = open_slide(str(q['slide']), es.slide_dataset)
+            made: Any = tile_queries(QueryContext(q, reader, load_geometry(q, reader, es.photos)), [source])[source]
             cand: pd.DataFrame = got.drop_duplicates(['row', 'slot']).set_index(['row', 'slot'])
             true_key: Optional[Tuple[str, int]] = next(((r, 0) for r in rids if (r, 0) in cand.index), None)       # the first row id that has the true place
             wanted: List[Tuple[str, int]] = ([] if true_key is None else [true_key]) + [(r, s) for r in rids for s in range(1, TOP + 1)]     # the true place, then each row's confusers

@@ -51,7 +51,7 @@ def write_examples(tag: str, evalset: str, places: Sequence[Place], images: Sequ
     """One PNG per (place, image) in `out`: `<prefix>_<slide8>_<index>_<image name>.png` (`<slide8>` the first 8 characters of the slide name), the image at its native pixels. `places`
     are queries of the evaluation set `evalset`; a place that is not a query of it raises. An image a place does not have is said (one line, with `tag`) and not written. Returns the
     paths written, in order."""
-    from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, load_geometry             # noqa: PLC0415
+    from ExpAndVisualization.core.evalsets.context import QueryContext, load_geometry             # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.sets import EvalSet                                             # noqa: PLC0415
     from ExpAndVisualization.core.paths import EVALSET_ROOT                                                # noqa: PLC0415
     from ExpAndVisualization.core.slides.reading import open_slide                                         # noqa: PLC0415
@@ -68,8 +68,8 @@ def write_examples(tag: str, evalset: str, places: Sequence[Place], images: Sequ
         slide: str = str(q['slide'])[:8]
         index: int = int(q['index'])
         print(f'{tag}: {prefix}: {slide} #{index} (qid {qid}){note}', flush=True)
-        reader: Any = open_slide(str(q['slide']), DATASET)
-        ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader))
+        reader: Any = open_slide(str(q['slide']), es.slide_dataset)
+        ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader, es.photos))
         image: ExampleImage
         for image in images:
             img: Optional[np.ndarray] = image.render(ctx)

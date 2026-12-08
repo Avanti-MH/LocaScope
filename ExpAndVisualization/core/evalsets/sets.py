@@ -8,6 +8,8 @@ positions of the cell's regions; a sampled pool stands for the whole population,
 
     EvalSet.load(dir)  ->  queries (a DataFrame), soft, pool(cell), cells()
     build(cfg, dir)    ->  queries.tsv, soft.npy, pool_<cell>.npz, left_out.tsv, manifest.json
+
+How the photos are put on their slide, the scope of the same-place dedupe and which picked queries a place keeps are decided by `PLACERS`, `dedupe_key` and `PLACE_RULES`.
 """
 from __future__ import annotations
 
@@ -18,15 +20,16 @@ import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, ClassVar, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, ClassVar, Dict, List, Optional, Protocol, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
 import pandas as pd
 
-from locascope.cli.locate_photo import photo_files
+from locascope.cli.build_cache.make_dataset import PLISM_PHONES
+from locascope.core.cache.Cache import Address
 from locascope.core.config.ConfigIdentity import IdentifiedConfig, file_fingerprint, short_id
-from locascope.core.slides.AccessDatasets import locate
+from locascope.core.slides.AccessDatasets import list_names, photos_of, vdataset_file
 from locascope.core.slides.ReadGeometry import ReadSpec
 from locascope.core.slides.SlideReader import SlideReader
 from locascope.paths import RESULT_DIR
@@ -34,13 +37,15 @@ from locascope.core.tiles.TissueMask import SlideMask, TissueMask
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker, TissueMaskConfig
 
 from ExpAndVisualization.core.contract import TILE
-from ExpAndVisualization.core.slides.homographies import H_SOURCES, HCandidate, HSource, HSourceConfig, confirmed_rows
+from ExpAndVisualization.core.slides.homographies import (H_SOURCES, HCandidate, HSource, HSourceConfig, confirmed_rows, found_rows, stage3_entries, stage3_h_l0,
+                                                          stage3_rows)
 from ExpAndVisualization.core.slides.photos import (BOX_MARGIN, SAME_PX, PhotoGeometry, PhotoTile, PlacedPhoto, centre_tile, photo_geometry, photo_grid, photo_window, region_holding,
-                                        tiles_at)
-from ExpAndVisualization.core.evalsets.context import DATASET, read_tiles
+                                        scan_read, tiles_at)
+from ExpAndVisualization.core.evalsets.context import read_tiles
 from ExpAndVisualization.core.slides.reading import grey_np, open_slide, tile_at
 from ExpAndVisualization.core.paths import CHECKLISTS, EVALSET_ROOT, REALTEST_LISTS, report_root
 from ExpAndVisualization.core.registry import register
+from ExpAndVisualization.core.screening import GROUPS, master_counts
 
 QUERY_FILES: Tuple[str, ...] = ('queries.tsv', 'soft.npy', 'left_out.tsv', 'manifest.json')
 
@@ -62,7 +67,8 @@ class PoolConfig(IdentifiedConfig):
 
 @dataclass(frozen=True)
 class EvalSetConfig(IdentifiedConfig):
-    BASELINE: ClassVar[Dict[str, Any]] = {}
+    BASELINE: ClassVar[Dict[str, Any]] = {'placer': 'checklist', 'slide_dataset': 'ki67_with_photo', 'photos': 'ki67_with_photo', 'groups': 'screening', 'dedupe_key': '', 'place_rule': '',
+                                          'frame_job': '', 'frame_photos': '', 'frame_stage1': '*', 'frame_stage2': '', 'frame_min_conf': 0.6, 'frame_min_ncc': 0.6}
     NOT_IDENTITY: ClassVar[Tuple[str, ...]] = ('photo_list', 'checklists', 'gt_dir', 'mask_job', 'val_list')   # where files are; what they hold is in the manifest's upstream
 
     mode: str = 'tile'                                   # 'tile' | 'fov'
@@ -84,21 +90,74 @@ class EvalSetConfig(IdentifiedConfig):
     pool: PoolConfig = field(default_factory=PoolConfig)
     slides: Tuple[str, ...] = ()                         # only the slides whose name starts with one of these (empty = every slide of the list)
     seed: int = 0
+    placer: str = 'checklist'                            # PLACERS key: how the listed photos are put on their slide
+    slide_dataset: str = 'ki67_with_photo'               # the dataset the slides are opened from (`reading.open_slide`)
+    photos: str = 'ki67_with_photo'                      # the dataset whose photos the queries are (`AccessDatasets.photos_of`)
+    groups: str = 'screening'                            # GROUP_SOURCES key: the query groups, their populations, the query weights, the table-only splits
+    dedupe_key: str = ''                                 # '' = same-place dedupe over the whole cell; else a key of `Placed.extra`: only among photos sharing its value
+    place_rule: str = ''                                 # PLACE_RULES key: which picked queries a place keeps ('' = every one)
+    frame_job: str = ''                                  # plism-at2: the RealTest cache job holding the AT2 images' stage 3 answers
+    frame_photos: str = ''                               # plism-at2: the virtual dataset of the AT2 images
+    frame_stage1: str = '*'                              # plism-at2: glob of the stage 1 value
+    frame_stage2: str = ''                               # plism-at2: glob of the ONE stage 2 arm; empty is a ValueError for that placer
+    frame_min_conf: float = 0.6                          # plism-at2: an AT2 answer counts when its confidence >= this (NaN never)
+    frame_min_ncc: float = 0.6                           # plism-at2: NCC of the AT2 image against its scan under H (scanner against scanner; no phone photo is read)
 
 
 EVALSETS: Dict[str, EvalSetConfig] = {
     'tile256': EvalSetConfig(),
     'fov': EvalSetConfig(mode='fov', picker='whole-photo', radii=(16, 32, 64, 96, 128, 256)),
+    'plism256': EvalSetConfig(placer='plism-at2', slide_dataset='plism', photos='@plism-photo1560', groups='plism-phone', dedupe_key='device',
+                              place_rule='all-devices', frame_job='ExpPlismAt2Frame', frame_photos='@plism-at2-260',
+                              frame_stage2='slidewin-uni2-cls-avg-edge1024-mean-*'),
 }
 
 
 def identity_text(cfg: EvalSetConfig) -> str:
-    """The settings that make a different set (everything but NOT_IDENTITY), as one text."""
+    """The settings that make a different set (everything but NOT_IDENTITY, and the fields equal to their BASELINE: ConfigIdentity rule 2, a field added later leaves the existing
+    sets' ids as they were), as one text."""
     d: Dict[str, Any] = asdict(cfg)
     n: str
     for n in cfg.NOT_IDENTITY:
         d.pop(n)
+    v: Any
+    for n, v in cfg.BASELINE.items():
+        if d[n] == v:
+            d.pop(n)
     return json.dumps(d, sort_keys=True, default=str)
+
+
+@dataclass(frozen=True)
+class GroupSource:
+    """The groups of a set's queries (`group`; the strata figures draw), the photos each stands for, the weight of each query within its group, and the queries.tsv columns a
+    table also splits by (each query weight 1 there)."""
+    names: Tuple[str, ...]
+    population: Callable[['EvalSet'], Dict[str, int]]
+    weights: Callable[[pd.DataFrame], np.ndarray]           # queries -> float64 [Q]
+    splits: Tuple[str, ...] = ()
+
+
+def screening_population(es: 'EvalSet') -> Dict[str, int]:
+    return master_counts()
+
+
+def own_population(es: 'EvalSet') -> Dict[str, int]:
+    """Each group stands for its own queries: weight 1."""
+    return {g: int((es.queries['group'] == g).sum()) for g in es.groups}
+
+
+def unit_weights(qs: pd.DataFrame) -> np.ndarray:
+    return np.ones(len(qs), dtype=np.float64)
+
+
+def per_place_weights(qs: pd.DataFrame) -> np.ndarray:
+    """1 / (queries of the same `place`): a place weighs 1 in its group whatever the number of its shots."""
+    return 1.0 / qs.groupby('place')['qid'].transform('count').to_numpy(dtype=np.float64)
+
+
+GROUP_SOURCES: Dict[str, GroupSource] = {
+    'screening': GroupSource(GROUPS, screening_population, unit_weights),
+    'plism-phone': GroupSource(('phone',), own_population, per_place_weights, splits=('device',))}
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -114,6 +173,7 @@ class Placed:
     ds: float
     group: str
     draw: int
+    extra: Dict[str, str] = field(default_factory=dict)      # extra queries.tsv columns of the photo (tile256: none)
 
 
 def place_photo(slide: str, index: int, row: pd.Series, files: Dict[int, Path], chain: List[HSource], reader: SlideReader) -> Union[PlacedPhoto, str]:
@@ -300,17 +360,46 @@ def pick_whole_photo(p: Placed, regions: List[Any], mask: TissueMask, reader: Sl
     return Picked(p, float('nan'), float('nan'), centre[1] / p.ds, centre[0] / p.ds, rg, frac, rows, cols, rows_h, cols_h)
 
 
+def dedupe_scope(p: Picked, key: str) -> str:
+    """The value two queries must share to be compared by the same-place dedupe: '' (every query of the cell) without a `key`, else the query's `Placed.extra[key]`."""
+    return '' if not key else p.placed.extra[key]
+
+
 def dedupe_same_place(picked: List[Picked], cfg: EvalSetConfig) -> Tuple[List[Picked], List[Picked]]:
-    """`(kept, dropped)`: of two queries whose centres are closer (Chebyshev) than `same_place x` the place's short side the first (in order) stays."""
+    """`(kept, dropped)`: of two queries (of one `dedupe_scope`) whose centres are closer (Chebyshev) than `same_place x` the place's short side the first (in order) stays."""
     kept: List[Picked] = []
     dropped: List[Picked] = []
     a: Picked
     for a in picked:
-        if any(max(abs(a.cy - b.cy), abs(a.cx - b.cx)) < cfg.same_place * cfg.tile_px * min(a.side, b.side) for b in kept):
+        if any(dedupe_scope(a, cfg.dedupe_key) == dedupe_scope(b, cfg.dedupe_key) and max(abs(a.cy - b.cy), abs(a.cx - b.cx)) < cfg.same_place * cfg.tile_px * min(a.side, b.side)
+               for b in kept):
             dropped.append(a)
         else:
             kept.append(a)
     return kept, dropped
+
+
+PlaceRule = Callable[[List[Picked], EvalSetConfig], Tuple[List[Picked], List[Picked]]]     # (kept, dropped)
+PLACE_RULES: Dict[str, PlaceRule] = {}
+
+
+@register(PLACE_RULES, '')
+def every_query(picked: List[Picked], cfg: EvalSetConfig) -> Tuple[List[Picked], List[Picked]]:
+    """Every picked query stays."""
+    return picked, []
+
+
+@register(PLACE_RULES, 'all-devices')
+def all_devices(picked: List[Picked], cfg: EvalSetConfig) -> Tuple[List[Picked], List[Picked]]:
+    """A place (`extra['place']`) is kept only when every phone of PLISM_PHONES has exactly one query there and all of them stand on one centre (cy, cx): the phones share
+    their places, so the WSI side of a place is one and the same for all of them."""
+    by_place: Dict[str, List[Picked]] = {}
+    p: Picked
+    for p in picked:
+        by_place.setdefault(p.placed.extra['place'], []).append(p)
+    whole: set = {place for place, ps in by_place.items()
+                  if sorted(q.placed.extra['device'] for q in ps) == sorted(PLISM_PHONES) and len({(q.cy, q.cx) for q in ps}) == 1}
+    return [p for p in picked if p.placed.extra['place'] in whole], [p for p in picked if p.placed.extra['place'] not in whole]
 
 
 def soft_offsets(qids: Sequence[str], cfg: EvalSetConfig) -> np.ndarray:
@@ -536,6 +625,7 @@ def query_row(p: Picked, cell: str, val: set) -> Dict[str, Any]:
                 'tile_y': p.tile_y, 'tile_x': p.tile_x, 'cy': p.cy, 'cx': p.cx, 'x0': p.cx * pl.ds, 'y0': p.cy * pl.ds,
                 'region': f'{p.region.x},{p.region.y},{p.region.w},{p.region.h}', 'mask_frac': p.mask_frac, 'rows': p.rows, 'cols': p.cols,
                 'rows_h': p.rows_h, 'cols_h': p.cols_h, 'in_val96': (pl.slide, photo.index) in val if val else ''})
+    row.update(pl.extra)
     return row
 
 
@@ -545,6 +635,163 @@ def read_val(path: Path) -> set:
         return set()
     t: pd.DataFrame = pd.read_csv(path, sep='\t')
     return {(str(s), int(i)) for s, i in zip(t['slide'], t['index'])}
+
+
+class Placer(Protocol):
+    """How the listed photos of a set are put on their slides."""
+
+    def listed(self) -> Dict[str, List[int]]: ...           # slide -> its listed photo indices
+    def place(self, slide: str, reader: SlideReader) -> Tuple[List[Placed], List[Tuple[str, int, str]]]: ...   # (placed, left out: slide, index, reason)
+    def upstream(self, slides: Sequence[str]) -> Dict[str, str]: ...       # what the set's id depends on besides the config
+
+
+PLACERS: Dict[str, Callable[[EvalSetConfig], Placer]] = {}
+
+
+@register(PLACERS, 'checklist')
+class ChecklistPlacer:
+    """The screening list's photos, each on its slide by the first homography of the chain that the person-confirmed checklist accepts (`place_photo`)."""
+
+    def __init__(self, cfg: EvalSetConfig) -> None:
+        self.cfg: EvalSetConfig = cfg
+        self.chain: List[HSource] = [H_SOURCES[k](HSourceConfig(gt_dir=cfg.gt_dir)) for k in cfg.h_sources]
+        table: pd.DataFrame = pd.read_csv(cfg.photo_list, sep='\t')
+        table['draw'] = table['draw'].fillna(0).astype(int)          # hard photos belong to no easy draw: draw 0
+        self.info: Dict[Tuple[str, int], Tuple[str, int]] = {(str(r.slide), int(r.index)): (str(r.group), int(r.draw)) for r in table.itertuples()}
+
+    def listed(self) -> Dict[str, List[int]]:
+        out: Dict[str, List[int]] = {}
+        key: Tuple[str, int]
+        for key in self.info:
+            if not self.cfg.slides or any(key[0].startswith(s) for s in self.cfg.slides):
+                out.setdefault(key[0], []).append(key[1])
+        return out
+
+    def place(self, slide: str, reader: SlideReader) -> Tuple[List[Placed], List[Tuple[str, int, str]]]:
+        ck: pd.DataFrame = confirmed_rows(str(self.cfg.checklists), slide).drop_duplicates('index').set_index('index', drop=False)
+        files: Dict[int, Path] = dict(photos_of(slide, dataset=self.cfg.photos))
+        placed: List[Placed] = []
+        left: List[Tuple[str, int, str]] = []
+        index: int
+        for index in sorted(self.listed()[slide]):
+            if index not in ck.index:
+                left.append((slide, index, 'not confirmed'))
+                continue
+            row: pd.Series = ck.loc[index]
+            got: Union[PlacedPhoto, str] = place_photo(slide, index, row, files, self.chain, reader)
+            if isinstance(got, str):
+                left.append((slide, index, got))
+            else:
+                placed.append(Placed(got, slide, int(row['level']), float(row['ds']), self.info[(slide, index)][0], self.info[(slide, index)][1]))
+        return placed, left
+
+    def upstream(self, slides: Sequence[str]) -> Dict[str, str]:
+        upstream: Dict[str, str] = {'photo_list': file_fingerprint(self.cfg.photo_list)}
+        gt: Path = self.cfg.gt_dir / 'pseudo_gt.csv'
+        if gt.is_file():
+            upstream['pseudo_gt'] = file_fingerprint(gt)
+        s: str
+        for s in slides:
+            ckf: Path = self.cfg.checklists / f"{s.replace(',', '_')}_mrxs.csv"
+            upstream[f'checklist:{s}'] = file_fingerprint(ckf) if ckf.is_file() else ''
+        return upstream
+
+
+def answer_files(entry: Path) -> Optional[Tuple[Path, Path]]:
+    """The stage 3 entry's `(answer_<id>.csv, output_<id>.csv)`; None where it has no answer, a ValueError where it has more than one (their rows would mix)."""
+    answers: List[Path] = sorted(entry.glob('answer_*.csv'))
+    if len(answers) > 1:
+        raise ValueError(f'more than one stage 3 answer file in {entry}, their rows would mix: {[p.name for p in answers]}')
+    return (answers[0], entry / f'output_{answers[0].stem[len("answer_"):]}.csv') if answers else None
+
+
+def geometry_at_h(real: np.ndarray, h_l0: np.ndarray, reader: SlideReader, level: int, ds: float) -> Optional[PhotoGeometry]:
+    """The geometry of the photo `real` (RGB) on the scan under `h_l0` at (level, ds), the box centred where the photo's centre lands (`photo_geometry`)."""
+    mid: np.ndarray = h_l0 @ np.array([real.shape[1] / 2.0, real.shape[0] / 2.0, 1.0])
+    return photo_geometry(real, h_l0, (float(mid[0] / mid[2]), float(mid[1] / mid[2])), reader, level, ds, BOX_MARGIN)
+
+
+@register(PLACERS, 'plism-at2')
+class PlismAt2Placer:
+    """PLISM's phone photos on their slide (the AT2 scan of their condition). A phone image is registered onto the AT2 image of its place pixel for pixel, so the stage 3 H of the AT2
+    image (found with confidence >= `frame_min_conf`, correlating with its scan by `frame_min_ncc`) is the H of every phone's photo of that place. No phone photo sets any H."""
+
+    def __init__(self, cfg: EvalSetConfig) -> None:
+        if not cfg.frame_stage2:
+            raise ValueError('the plism-at2 placer needs one stage 2 arm (EvalSetConfig.frame_stage2)')
+        self.cfg: EvalSetConfig = cfg
+        found: Dict[str, List[Path]] = {}
+        a: Address
+        d: Path
+        for a, d in stage3_entries(cfg.frame_job, cfg.frame_stage1, cfg.frame_stage2):
+            found.setdefault(dict(a.levels)['slide'], []).append(d)
+        slide: str
+        dirs: List[Path]
+        for slide, dirs in found.items():
+            if len(dirs) > 1:
+                raise ValueError(f'{slide}: more than one {cfg.frame_job} stage 3 entry for stage 1 {cfg.frame_stage1}, stage 2 {cfg.frame_stage2}: {[str(x) for x in dirs]}')
+        self.entries: Dict[str, Path] = {s: paths[0] for s, paths in found.items()}
+
+    def listed(self) -> Dict[str, List[int]]:
+        names: List[str] = [n for n in list_names(dataset=self.cfg.photos) if not self.cfg.slides or any(n.startswith(s) for s in self.cfg.slides)]
+        return {name: [i for i, _ in photos_of(name, dataset=self.cfg.photos)] for name in names}
+
+    def place(self, slide: str, reader: SlideReader) -> Tuple[List[Placed], List[Tuple[str, int, str]]]:
+        cfg: EvalSetConfig = self.cfg
+        left: List[Tuple[str, int, str]] = []
+        answers: pd.DataFrame = pd.DataFrame()
+        files_of: Optional[Tuple[Path, Path]] = answer_files(self.entries[slide]) if slide in self.entries else None
+        if files_of is not None:
+            answers = stage3_rows(self.entries[slide], files_of[0].stem[len('answer_'):])
+        at2: Dict[int, Tuple[np.ndarray, str, int, float]] = {}      # place k -> (H, its origin, level, ds) of the place's AT2 image
+        j: int
+        file: Path
+        for j, file in photos_of(slide, dataset=cfg.frame_photos):       # k = j - 1
+            hit: pd.DataFrame = found_rows(answers, j, cfg.frame_min_conf)
+            if not len(hit):
+                left.append((slide, j, 'AT2 not found'))
+                continue
+            h_l0: np.ndarray = stage3_h_l0(hit.iloc[0])
+            at2_img: np.ndarray = cv2.cvtColor(cv2.imread(str(file)), cv2.COLOR_BGR2RGB)
+            level: int
+            ds: float
+            level, ds = scan_read(h_l0, at2_img.shape[1], at2_img.shape[0], reader)
+            geo: Optional[PhotoGeometry]
+            geo = geometry_at_h(at2_img, h_l0, reader, level, ds)
+            if geo is None:
+                left.append((slide, j, 'AT2 box does not read'))
+                continue
+            if not geo.ncc >= cfg.frame_min_ncc:
+                left.append((slide, j, 'AT2 low ncc'))
+                continue
+            at2[j - 1] = (h_l0, f'plism-at2:{self.entries[slide].parent.name}', level, ds)
+        placed: List[Placed] = []
+        i: int
+        for i, file in photos_of(slide, dataset=cfg.photos):
+            k: int = (i - 1) // len(PLISM_PHONES)                      # make_dataset: index = 1 + 6k + d
+            device: str = PLISM_PHONES[(i - 1) % len(PLISM_PHONES)]
+            if k not in at2:
+                left.append((slide, i, 'no AT2 H'))
+                continue
+            h_l0, origin, level, ds = at2[k]                          # PLISM registered each phone image onto its place's AT2 image pixel for pixel
+            real: np.ndarray
+            real = cv2.cvtColor(cv2.imread(str(file)), cv2.COLOR_BGR2RGB)
+            geo = geometry_at_h(real, h_l0, reader, level, ds)      # the phone's ncc is recorded in queries.tsv, never a gate
+            if geo is None:
+                left.append((slide, i, 'box does not read'))
+                continue
+            placed.append(Placed(PlacedPhoto(i, real, geo, origin, h_l0), slide, level, ds, 'phone', k, {'device': device, 'place': f'{slide}#{k}'}))
+        return placed, left
+
+    def upstream(self, slides: Sequence[str]) -> Dict[str, str]:
+        cfg: EvalSetConfig = self.cfg
+        upstream: Dict[str, str] = {'photos': file_fingerprint(vdataset_file(cfg.photos)), 'frame_photos': file_fingerprint(vdataset_file(cfg.frame_photos))}
+        s: str
+        for s in slides:
+            files_of: Optional[Tuple[Path, Path]] = answer_files(self.entries[s]) if s in self.entries else None
+            if files_of is not None:
+                upstream[f'frame:{s}'] = short_id([file_fingerprint(files_of[0]), file_fingerprint(files_of[1])])
+        return upstream
 
 
 def build(cfg: EvalSetConfig, out: Path, run: str = 'fresh') -> None:
@@ -560,36 +807,19 @@ def build(cfg: EvalSetConfig, out: Path, run: str = 'fresh') -> None:
         for old in list(out.glob('pool_*.npz')) + [out / n for n in QUERY_FILES]:
             if old.is_file():
                 old.unlink()
-    chain: List[HSource] = [H_SOURCES[k](HSourceConfig(gt_dir=cfg.gt_dir)) for k in cfg.h_sources]
-    table: pd.DataFrame = pd.read_csv(cfg.photo_list, sep='\t')
-    table['draw'] = table['draw'].fillna(0).astype(int)          # hard photos belong to no easy draw: draw 0
-    info: Dict[Tuple[str, int], Tuple[str, int]] = {(str(r.slide), int(r.index)): (str(r.group), int(r.draw)) for r in table.itertuples()}
-    listed: Dict[str, List[int]] = {}
-    key: Tuple[str, int]
-    for key in info:
-        if not cfg.slides or any(key[0].startswith(s) for s in cfg.slides):
-            listed.setdefault(key[0], []).append(key[1])
+    placer: Placer = PLACERS[cfg.placer](cfg)
+    listed: Dict[str, List[int]] = placer.listed()
     val: set = read_val(cfg.val_list)
     left: List[Tuple[str, int, str]] = []
     cells: Dict[str, Cell] = {}
     t0: float = time.time()
     slide: str
     for slide in sorted(listed):
-        reader: SlideReader = open_slide(slide, DATASET)
-        ck: pd.DataFrame = confirmed_rows(str(cfg.checklists), slide).drop_duplicates('index').set_index('index', drop=False)
-        files: Dict[int, Path] = dict(photo_files(locate(slide, dataset=DATASET).related['photos']))
-        placed: List[Placed] = []
-        index: int
-        for index in sorted(listed[slide]):
-            if index not in ck.index:
-                left.append((slide, index, 'not confirmed'))
-                continue
-            row: pd.Series = ck.loc[index]
-            got: Union[PlacedPhoto, str] = place_photo(slide, index, row, files, chain, reader)
-            if isinstance(got, str):
-                left.append((slide, index, got))
-            else:
-                placed.append(Placed(got, slide, int(row['level']), float(row['ds']), info[(slide, index)][0], info[(slide, index)][1]))
+        reader: SlideReader = open_slide(slide, cfg.slide_dataset)
+        placed: List[Placed]
+        left_s: List[Tuple[str, int, str]]
+        placed, left_s = placer.place(slide, reader)
+        left += left_s
         mask: Optional[TissueMask] = load_mask(reader, slide, cfg.mask, cfg.mask_job) if placed else None
         levels: Dict[int, set] = {}
         pl: Placed
@@ -615,6 +845,9 @@ def build(cfg: EvalSetConfig, out: Path, run: str = 'fresh') -> None:
             dropped: List[Picked]
             kept, dropped = dedupe_same_place(picked, cfg)
             left += [(slide, d.placed.photo.index, 'same place') for d in dropped]
+            broken: List[Picked]
+            kept, broken = PLACE_RULES[cfg.place_rule](kept, cfg)
+            left += [(slide, b.placed.photo.index, 'place incomplete') for b in broken]
             if not kept:
                 continue
             cell: Cell = Cell(name, slide, level, ds, kept)
@@ -649,19 +882,12 @@ def build(cfg: EvalSetConfig, out: Path, run: str = 'fresh') -> None:
             pool: Pool = Pool.load(path)
         else:
             if c.slide not in readers:
-                readers = {c.slide: open_slide(c.slide, DATASET)}
+                readers = {c.slide: open_slide(c.slide, cfg.slide_dataset)}
             pool = POOLS[cfg.pool.kind](c.pop, f, PoolContext(c.name, readers[c.slide], c.level, c.ds, cfg))
             pool.save(path)
         stats[c.name] = {'Q': len(c.queries), 'N': len(pool.centres), 'n_population': pool.n_population, 'n_drawn': pool.n_drawn, 'weight': pool.weight}
         print(f'{c.name}: pool {len(pool.centres)} of {pool.n_drawn} drawn of {pool.n_population}, weight {pool.weight:.3f}, {time_since(t0):.0f} s', flush=True)
-    upstream: Dict[str, str] = {'photo_list': file_fingerprint(cfg.photo_list)}
-    gt: Path = cfg.gt_dir / 'pseudo_gt.csv'
-    if gt.is_file():
-        upstream['pseudo_gt'] = file_fingerprint(gt)
-    s: str
-    for s in sorted(listed):
-        ckf: Path = cfg.checklists / f"{s.replace(',', '_')}_mrxs.csv"
-        upstream[f'checklist:{s}'] = file_fingerprint(ckf) if ckf.is_file() else ''
+    upstream: Dict[str, str] = placer.upstream(sorted(listed))
     set_id: str = short_id([identity_text(cfg)] + [f'{k}={v}' for k, v in sorted(upstream.items())])
     manifest: Dict[str, Any] = {'set_id': set_id, 'config': json.loads(identity_text(cfg)), 'upstream': upstream, 'f': f, 'cells': stats,
                                 'left_out': dict(Counter(r for _, _, r in left)), 'n_queries': len(rows), 'n_listed': sum(len(v) for v in listed.values())}
@@ -691,14 +917,37 @@ class EvalSet:
         self.manifest: Dict[str, Any] = manifest
         self.set_id: str = str(manifest['set_id'])
         self.config: Dict[str, Any] = manifest['config']
+        self.settings: Dict[str, Any] = {**EvalSetConfig.BASELINE, **manifest['config']}      # the one reading of the set's settings: a field the manifest lacks is its BASELINE
         self.queries: pd.DataFrame = queries
         self.soft: np.ndarray = soft
+
+    @property
+    def slide_dataset(self) -> str:
+        return str(self.settings['slide_dataset'])
+
+    @property
+    def photos(self) -> str:
+        return str(self.settings['photos'])
+
+    @property
+    def groups(self) -> Tuple[str, ...]:
+        return GROUP_SOURCES[self.settings['groups']].names
+
+    @property
+    def splits(self) -> Tuple[str, ...]:
+        return GROUP_SOURCES[self.settings['groups']].splits
+
+    def population(self) -> Dict[str, int]:
+        """The photos each group stands for."""
+        return GROUP_SOURCES[self.settings['groups']].population(self)
 
     @staticmethod
     def load(root: Path) -> 'EvalSet':
         manifest: Dict[str, Any] = json.loads((root / 'manifest.json').read_text())
         queries: pd.DataFrame = pd.read_csv(root / 'queries.tsv', sep='\t', keep_default_na=False, na_values=['nan'])
-        return EvalSet(root, manifest, queries, np.load(root / 'soft.npy'))
+        es: EvalSet = EvalSet(root, manifest, queries, np.load(root / 'soft.npy'))
+        queries['qweight'] = GROUP_SOURCES[es.settings['groups']].weights(queries)            # the weight of each query within its group, set by the set's group source
+        return es
 
     def cells(self) -> List[str]:
         return list(self.manifest['cells'])

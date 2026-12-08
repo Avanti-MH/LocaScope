@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 import numpy as np
 import pandas as pd
 
-from locascope.cli.metrics.LocalizationAccuracy import (HUMAN_DIR, PSEUDO_GT_FILE, PSEUDO_GT_LOO_FILE, GtTable, photo_to_level0, read_combined_gt,
+from locascope.cli.metrics.LocalizationAccuracy import (CENTRE_TOL_PX, HUMAN_DIR, PSEUDO_GT_FILE, PSEUDO_GT_LOO_FILE, GtTable, photo_to_level0, read_combined_gt,
                                                         read_gt_geometry)
 from locascope.core.cache.Cache import Address
 from locascope.core.config.ConfigIdentity import file_fingerprint, short_id
@@ -68,6 +68,9 @@ def stage3_entries(job: str, s1: str, s2: str) -> List[Tuple[Address, Path]]:
 #: an arm id carries `|`. A row a person placed by hand has the cell `manual`.
 ARM_SEP: str = ';'
 
+#: level-0 px: an answer (or an H) is at the checklist's confirmed place when its centre is within this (the repo's centre32 rule)
+CHECKLIST_TOL_PX: float = CENTRE_TOL_PX
+
 
 def checklist_arms(cell: Any) -> List[Tuple[str, str, str]]:
     """The (stage 1 id, stage 2 id, stage 3 id) of every arm of a checklist row's `arm` cell, in the cell's order (`ARM_SEP`); an arm with no stage 1 or no stage 2
@@ -113,6 +116,15 @@ def stage3_h_l0(r: pd.Series) -> np.ndarray:
     ds: float = float(r['ds'])
     to_l0: np.ndarray = np.array([[ds, 0.0, float(r['crop_x0'])], [0.0, ds, float(r['crop_y0'])], [0.0, 0.0, 1.0]])
     return to_l0 @ h
+
+
+def found_rows(table: pd.DataFrame, index: int, min_conf: float) -> pd.DataFrame:
+    """The answer rows of photo `index` that count as found, best rank first: a fit (not retrieval only, `h00`) with confidence >= `min_conf`; NaN is never found."""
+    if not len(table) or 'h00' not in table.columns:
+        return table.iloc[0:0]
+    hit: pd.DataFrame = table[(table['index'] == index) & (table['retrieval_only'] == 0) & table['h00'].notna()
+                              & table['confidence'].notna() & (table['confidence'] >= min_conf)]
+    return hit.sort_values('rank')
 
 
 def confirmed_rows(ck_dir: str, slide: str) -> pd.DataFrame:

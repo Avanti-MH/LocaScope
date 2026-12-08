@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import matplotlib
 
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
@@ -612,7 +612,7 @@ def gap_row_of(long: pd.DataFrame, recipe: str, feature: str, st: str) -> Option
 
 
 def gap_rule_lower(feature: str, fm: str) -> GapRule:
-    """D2's "why" (the feature makes the gap smaller against the positions' spacing), against the FM `fm`: consumed(feature) - consumed(fm) and z_loss(feature) - z_loss(fm) both have the upper end
+    """The gap plane's "why" (the feature makes the gap smaller against the positions' spacing), against the FM `fm`: consumed(feature) - consumed(fm) and z_loss(feature) - z_loss(fm) both have the upper end
     of their interval below 0 (only the first = `consumed only`). x is not in the rule."""
     def word(long: pd.DataFrame, recipe: str, st: str) -> Optional[str]:
         r: Optional[pd.Series] = gap_row_of(long, recipe, feature, st)

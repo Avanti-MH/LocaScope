@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 
 from ExpAndVisualization.core import experiment
 from ExpAndVisualization.core.availability import worst_rc
@@ -19,7 +19,7 @@ COAE_RV2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls'
 COAE_RPV2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls'             # CoAE RPV2 (reconstruction + descriptor loss + view contrast)
 COAE_XPV2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1:cls'   # CoAE xPV2.weightV1 (descriptor loss + view contrast at weight 1, no local loss)
 COAE_SIGGREY: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0-siggrey:cls'     # CoAE xP2 whose only signal is grey (the control target)
-#: the four window scorers of the whole-photo set (`windows.py`; the arm text of `tables/B_intervention.tsv` without `arm:` and `@300`)
+#: the four window scorers of the whole-photo set (`windows.py`; the screening's arm text without `arm:` and `@300`)
 SW_UNI2: str = 'slidewin:uni2:SlidingWindow::cls_avg-edge1024+mean'
 WV_UNI2: str = 'winembed:uni2:WinEmbed::cls_avg-edge1024+vit1024-RankInfoNCE+SubJitter'
 SW_XP2: str = 'slidewin:Uni2CoAE+xP2:SlidingWindow::cls-edge1024+mean'
@@ -50,9 +50,10 @@ def part_of(exp: Experiment, part: str) -> Experiment:
     return dataclasses.replace(exp, features=exp.features[int(k) - 1::int(n)])
 
 
-def run_named(named: Dict[str, Experiment], everyday: Tuple[str, ...], aliases: Dict[str, str], argv: List[str]) -> int:
+def run_named(named: Dict[str, Experiment], everyday: Tuple[str, ...], aliases: Dict[str, str], argv: List[str], runner: Callable[[Experiment, str, str], int] = run) -> int:
     """The command line of a file with several experiments: `<score|report> [names|all] [resume|fresh] [k/n]`. `all` (or no name) = `everyday`; a name is an
-    experiment name of `named` or a key of `aliases`; `k/n` (score only) takes every n-th feature from the k-th (`part_of`). Score mode fills all the names at once."""
+    experiment name of `named` or a key of `aliases`; `k/n` (score only) takes every n-th feature from the k-th (`part_of`). Score mode fills all the names at once.
+    `runner` runs one experiment in a mode (default `run`: the report goes to its folder of `layout.FOLDERS`)."""
     mode: str = argv[1]
     names: List[str] = list(everyday) if len(argv) < 3 or argv[2] == 'all' else [aliases.get(n, n) for n in argv[2].split(',')]
     run_kind: str = argv[3] if len(argv) > 3 else 'resume'
@@ -68,5 +69,5 @@ def run_named(named: Dict[str, Experiment], everyday: Tuple[str, ...], aliases: 
     for n in names:
         exp: Experiment = named[n]
         print(f'{n}: {len(exp.features)} features, {len(exp.sources)} sources, mode {mode} {part}', flush=True)
-        rc = worst_rc(rc, run(exp, mode, run_kind))
+        rc = worst_rc(rc, runner(exp, mode, run_kind))
     return rc

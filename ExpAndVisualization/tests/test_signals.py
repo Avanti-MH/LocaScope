@@ -37,7 +37,7 @@ def main() -> int:
     for i in range(min(4, len(es.queries))):
         q: pd.Series = es.queries.iloc[i]
         reader: SlideReader = open_slide(str(q['slide']), DATASET)
-        ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader))
+        ctx: QueryContext = QueryContext(q, reader, load_geometry(q, reader, DATASET))
         tiles.append(ctx.scan_tile())
         if photo is None:
             photo = ctx.geo.real

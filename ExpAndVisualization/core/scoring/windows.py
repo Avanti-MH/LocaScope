@@ -32,7 +32,7 @@ from locascope.core.stage2_retrieval.RetrieverWinEmbed import WindowEmbeddings
 
 from ExpAndVisualization.core.contract import ID_SOURCE, FeatureIdentity
 from ExpAndVisualization.core.evalsets.sets import EvalSet, Pool
-from ExpAndVisualization.core.evalsets.context import DATASET, QueryContext, each_query, read_tiles
+from ExpAndVisualization.core.evalsets.context import QueryContext, each_query, read_tiles
 from ExpAndVisualization.core.evalsets.queries import fov_queries
 from ExpAndVisualization.core.features.trunks import shared_pool
 from ExpAndVisualization.core.slides.reading import open_slide
@@ -315,7 +315,7 @@ class FovScorer(CellScorer):
         tile: int = int(es.config['tile_px'])
         level: int = int(qs['level'].iloc[0])
         ds: float = float(qs['ds'].iloc[0])
-        reader: SlideReader = open_slide(str(qs['slide'].iloc[0]), DATASET)
+        reader: SlideReader = open_slide(str(qs['slide'].iloc[0]), es.slide_dataset)
         centre: np.ndarray = np.stack([qs['cy'].to_numpy(dtype=np.float64), qs['cx'].to_numpy(dtype=np.float64)], axis=1)
         raw_shape: List[Tuple[int, int]] = [(int(r), int(c)) for r, c in zip(qs['rows'], qs['cols'])]
         scorers: Dict[str, WindowScorer] = {f: self.scorer(f) for f in features}
@@ -333,7 +333,7 @@ class FovScorer(CellScorer):
         def make(qctx: QueryContext) -> Dict[str, Optional[np.ndarray]]:
             return fov_queries(qctx, image_sources)
 
-        made: Iterator[Dict[str, Optional[np.ndarray]]] = iter(each_query(qs, reader, make, options.workers))
+        made: Iterator[Dict[str, Optional[np.ndarray]]] = iter(each_query(qs, reader, make, options.workers, es.photos))
         i: int
         for i in range(n_q):
             with clock.time(STAGE_QUERY):                       # the query photo of each source (made ahead on the query threads; this is the wait for the next one)

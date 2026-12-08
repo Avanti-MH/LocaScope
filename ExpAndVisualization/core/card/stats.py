@@ -141,11 +141,11 @@ def lattice_hit_stats(c: ScoreCell, recipe: NegativeRecipe) -> Dict[str, np.ndar
     return out
 
 
-QUERY_COLUMNS: Tuple[str, ...] = ('slide', 'group', 'h_origin', 'ncc', 'in_val96')      # what a per-query frame takes from the evaluation set's query table
+QUERY_COLUMNS: Tuple[str, ...] = ('slide', 'group', 'h_origin', 'ncc', 'in_val96', 'qweight')      # what a per-query frame takes from the evaluation set's query table
 
 
-def per_query(cells: Sequence[ScoreCell], recipe_name: str, queries: pd.DataFrame) -> pd.DataFrame:
-    """One row per (feature, measure, source, query) under recipe `recipe_name`: every statistic of `STATS`, the query's slide, group, h_origin, ncc, in_val96, and
+def per_query(cells: Sequence[ScoreCell], recipe_name: str, queries: pd.DataFrame, columns: Tuple[str, ...] = QUERY_COLUMNS) -> pd.DataFrame:
+    """One row per (feature, measure, source, query) under recipe `recipe_name`: every statistic of `STATS`, the query's `columns` of the evaluation set's query table (QUERY_COLUMNS: slide, group, h_origin, ncc, in_val96, qweight), and
     `row` = `feature|measure|source`."""
     recipe: NegativeRecipe = NEGATIVES[recipe_name]
     meta: pd.DataFrame = queries.drop_duplicates('qid').set_index('qid')
@@ -175,7 +175,7 @@ def per_query(cells: Sequence[ScoreCell], recipe_name: str, queries: pd.DataFram
                 frames.append(f)
     out: pd.DataFrame = pd.concat(frames, ignore_index=True)
     col: str
-    for col in QUERY_COLUMNS:
+    for col in columns:
         out[col] = out['qid'].map(meta[col])
     return out
 

@@ -26,8 +26,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-import matplotlib
-matplotlib.use('Agg')
+from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt                                                      # noqa: E402
 import numpy as np                                                                   # noqa: E402
 import torch                                                                         # noqa: E402
@@ -91,9 +90,9 @@ def fig_taper(out: Path) -> None:
     ax[0].axvspan(0, CFG.taper_px, color='#d9d9d9', alpha=0.6, label=f'ramp {CFG.taper_px} px')
     ax[0].axvspan(SIDE - CFG.taper_px, SIDE, color='#d9d9d9', alpha=0.6)
     ax[0].set(xlabel='px', ylabel='weight', title=f'Tukey taper, one side of a {SIDE} px tile', xlim=(0, SIDE), ylim=(-0.05, 1.05))
-    ax[0].grid(alpha=0.3)
     ax[0].legend(loc='center')
     im = ax[1].imshow(np.outer(w, w), cmap='gray', vmin=0, vmax=1)
+    picture_axes(ax[1])
     ax[1].set(title='the 2-D taper (weight)', xlabel='x (px)', ylabel='y (px)')
     fig.colorbar(im, ax=ax[1], fraction=0.046)
     fig.tight_layout()
@@ -118,7 +117,6 @@ def fig_radial(out: Path) -> None:
     ax.set_xscale('log')
     ax.set(xlabel='frequency (cycles per 256 px)', ylabel='gain', ylim=(-0.02, 1.05),
            title=f'log-Gabor radial response, sigma = {CFG.lg_sigma:g} (the DC bin is 0)')
-    ax.grid(alpha=0.3, which='both')
     top = ax.secondary_xaxis('top', functions=(lambda f: 256.0 / np.maximum(f, 1e-9), lambda lam: 256.0 / np.maximum(lam, 1e-9)))
     top.set_xlabel('wavelength (px)')
     ax.legend(loc='upper left', fontsize=8)
@@ -144,6 +142,7 @@ def fig_frequency_plane(out: Path) -> None:
             m: float = float(np.abs(v).max())
             im = ax[i, j].imshow(v, cmap='RdBu_r' if name != 'even' else 'viridis', vmin=-m if name != 'even' else 0, vmax=m,
                                  extent=ext, origin='lower')
+            picture_axes(ax[i, j])
             span: float = min(FREQ_SPAN * float(f0), lim)                          # this band's own range: the ring fills the panel
             ax[i, j].set(title=f'f0 = {f0:g}: {name}' + (' (Im)' if name != 'even' else ''), xlabel='fx (cycles / 256 px)',
                          ylabel='fy (cycles / 256 px)', xlim=(-span, span), ylim=(-span, span))
@@ -176,6 +175,7 @@ def fig_impulse(out: Path) -> None:
             k: np.ndarray = torch.fft.ifft2(spec * h).real.numpy()
             m: float = float(np.abs(k).max())
             im = ax[i, j].imshow(k, cmap='RdBu_r', vmin=-m, vmax=m, extent=ext)
+            picture_axes(ax[i, j])
             ax[i, j].set(title=f'f0 = {f0:g}: {name} (+-{half:.0f} px = {SPACE_SPAN:g} wavelengths)', xlabel='x (px)', ylabel='y (px)',
                          xlim=(-half, half), ylim=(half, -half))
             fig.colorbar(im, ax=ax[i, j], fraction=0.046)
@@ -188,7 +188,6 @@ def fig_impulse(out: Path) -> None:
                           label=name + (' (column)' if name == 'odd y' else ' (row)'))
         ax[i, 3].axhline(0, color='#7f7f7f', lw=0.8)
         ax[i, 3].set(title=f'f0 = {f0:g}: profile through the centre', xlabel='px from the centre', ylabel='response')
-        ax[i, 3].grid(alpha=0.3)
         ax[i, 3].legend(fontsize=8)
     fig.suptitle('impulse responses: even = a ring detector (lines), odd x / odd y = edge detectors along x / y; '
                  'their ratio at a pixel is the local phase')
@@ -222,7 +221,6 @@ def fig_window_spectrum(out: Path) -> None:
     a1.plot(f, spectrum_db(tuk), color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
     a1.set(xlim=(-12, 12), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB',
            title='(a) the windows\' spectra: what every frequency of the image is smeared by')
-    a1.grid(alpha=0.3)
     a1.legend(fontsize=9)
     x: np.ndarray = np.arange(SIDE)
     cosine: np.ndarray = np.cos(2 * np.pi * 8.5 * x / SIDE)
@@ -232,7 +230,6 @@ def fig_window_spectrum(out: Path) -> None:
     a2.axvline(8.5, color='#c0392b', ls=':', lw=1)
     a2.set(xlim=(0, 40), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB',
            title='(b) a cosine of 8.5 cycles / 256 px (the tile\'s ends do not meet)')
-    a2.grid(alpha=0.3)
     a2.legend(fontsize=9)
     g: torch.Generator = torch.Generator().manual_seed(SEED)
     tex: torch.Tensor = torch.zeros(1, 1, SIDE, SIDE)
@@ -262,6 +259,7 @@ def fig_window_spectrum(out: Path) -> None:
         s2: np.ndarray = np.log10(np.abs(np.fft.fftshift(spec)) + 1e-6)
         ax = fig.add_subplot(3, 2, 3 + j)
         im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=float(np.percentile(s2, 5)), vmax=float(s2.max()))
+        picture_axes(ax)
         ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)',
                title=f'(c) the problem: a textured tile with a brightness gradient, {name}: log |spectrum|'
                + (' -- the cross = the jump leaking' if j == 0 else ' -- no cross'))
@@ -275,6 +273,7 @@ def fig_window_spectrum(out: Path) -> None:
         ratio: float = float(amp[border].mean() / amp[inner].mean())
         ax = fig.add_subplot(3, 2, 5 + j)
         im = ax.imshow(amp, cmap='viridis', vmin=0, vmax=vmax)
+        picture_axes(ax)
         ax.set(xlabel='x (px)', ylabel='y (px)',
                title=f'(d) the harm: the f0 = {CFG.freqs[-1]:g} band\'s amplitude, {name}\n'
                      f'mean amplitude within {edge} px of the border / in the middle = {ratio:.2f}'
