@@ -36,6 +36,10 @@ source deploy/slurm/_env.sh
 #              side bands of a 92 degree turn; photos/s for both. Not default
 #    phase     how openslide samples a level (floor / round / bilinear), per
 #              slide at PHASE_LEVELS, on MASK_CACHE_JOB's hest masks
+#    crops     stage 3's real crop reads replayed from its output csv
+#              (CROPS_CSV="NAME=PATH NAME=PATH"), per class, with no cache and
+#              with the block cache at each CROP_CACHE_GB; PASS only if every
+#              crop's pixels equal the no-cache read's
 #  Best of REPEATS. Run it before and after a change to the read path and
 #  compare the two speed.csv files. Correctness is the readpath suite's (TESTS=readpath sbatch deploy/slurm/TestSuite.sh).
 #
@@ -44,6 +48,7 @@ source deploy/slurm/_env.sh
 #    FLOWS="pca" sbatch --job-name=DiagReadExpPca deploy/slurm/DiagReadExp.sh
 #    FLOWS="s1photo" sbatch --job-name=DiagReadExpS1Photo deploy/slurm/DiagReadExp.sh
 #    FLOWS="phase" sbatch --job-name=DiagReadPhase deploy/slurm/DiagReadExp.sh
+#    SLIDES="GIVH_AT2" FLOWS="crops" REPEATS=1 CROP_CACHE_GB="1 4" CROPS_CSV="GIVH_AT2=<stage 3 output csv>" sbatch -J ExpDiagReadCrops deploy/slurm/DiagReadExp.sh
 #
 #  Writes nothing to any cache but MASK_CACHE_JOB's mask cache (phase segments
 #  a slide it lacks). Output: log/DiagReadExp/<job>,
@@ -66,6 +71,8 @@ ARGS=(--slides $SLIDES --flows $FLOWS --n "$N" --grid-levels $GRID_LEVELS
       --repeats "$REPEATS" --out "$RES_DIR"
       --phase-levels $PHASE_LEVELS --mask-cache-job "$MASK_CACHE_JOB")
 [ -n "${BLOCK_ROWS:-}" ] && ARGS+=(--block-rows "$BLOCK_ROWS")
+[ -n "${CROPS_CSV:-}" ] && ARGS+=(--crops-csv $CROPS_CSV)
+[ -n "${CROP_CACHE_GB:-}" ] && ARGS+=(--crop-cache-gb $CROP_CACHE_GB)
 
 echo "======== DiagReadExp ========"
 echo "  slides  $SLIDES"

@@ -42,8 +42,7 @@ from typing import List, Optional
 
 import cv2
 import numpy as np
-import matplotlib
-matplotlib.use('Agg')
+import locascope.core.PlotStyle  # noqa: F401  (the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt
 from PIL import Image
 
@@ -192,7 +191,6 @@ def plot_distributions(cases: List[Case], out_path: str) -> None:
     axes[1].set_title('Scale\nconcentrated at small sizes = fine texture')
     axes[1].set_yscale('log')
     for ax in axes:
-        ax.grid(True, alpha=0.3)
         ax.legend(fontsize=7)
     fig.suptitle('What kind of keypoints are these?', fontsize=13)
     fig.tight_layout()
@@ -226,7 +224,6 @@ def plot_vs_contrast(cases: List[Case], out_path: str, rows: List[dict]) -> None
     ax.set_xlabel('contrastThreshold')
     ax.set_ylabel('SIFT keypoints')
     ax.set_title('Keypoint count vs contrastThreshold')
-    ax.grid(True, alpha=0.3, which='both')
     ax.legend(fontsize=8)
     fig.tight_layout()
     fig.savefig(out_path, dpi=140, bbox_inches='tight')
@@ -256,7 +253,6 @@ def plot_summary(cases: List[Case], out_path: str) -> None:
         ax.set_ylabel(ylab)
         ax.set_title(title)
         ax.set_yscale('log')
-        ax.grid(True, alpha=0.3, axis='y')
         ax.legend(fontsize=8)
     axes[0].axhline(BFMATCHER_LIMIT, color='crimson', ls='--', lw=1.2)
     axes[0].text(len(cases) - 0.5, BFMATCHER_LIMIT, ' BFMatcher limit',

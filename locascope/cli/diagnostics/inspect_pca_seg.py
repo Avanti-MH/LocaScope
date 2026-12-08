@@ -71,8 +71,7 @@ from dataclasses import replace
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 import numpy as np                                              # noqa: E402
-import matplotlib                                               # noqa: E402
-matplotlib.use('Agg')
+import locascope.core.PlotStyle                                     # noqa: E402,F401  (the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt                                 # noqa: E402
 
 from locascope.paths import job_result_dir   # noqa: E402

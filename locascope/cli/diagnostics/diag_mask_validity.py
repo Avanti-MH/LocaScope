@@ -59,8 +59,7 @@ import sys
 
 import numpy as np
 import openslide
-import matplotlib
-matplotlib.use('Agg')
+from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 
@@ -296,6 +295,7 @@ class MaskValidityCheck:
         MH, MW = base.main_mask.shape
 
         def frame(ax, title):
+            picture_axes(ax)
             ax.set_title(title, fontsize=10)
 
         # Named for what it draws, not `bounds_rect` -- that name is the

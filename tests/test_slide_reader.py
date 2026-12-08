@@ -19,6 +19,7 @@ Run through `TESTS=readpath sbatch deploy/slurm/TestSuite.sh`. Needs a slide; no
     scale  `native_scale`: each level, asked 0.04% off, gives back itself and
            its own downsample, which `level_of` maps to the same level; neither
            or both of mpp / ds is refused.
+    blocks `SlideReader(cache_bytes=...)` against the same reads with no cache: every pixel equal -- rects on and off the level grid, repeated (hits), overlapping, at the canvas edge, from 8 threads at once, and under a budget smaller than one read (eviction).
 
 The geometry is test_read_geometry.py.
 """
@@ -28,6 +29,7 @@ import argparse
 import os
 import sys
 from types import SimpleNamespace
+from typing import Optional
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -35,7 +37,8 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 import numpy as np                                               # noqa: E402
 
-from locascope.core.slides.ReadGeometry import ReadSpec                                # noqa: E402
+from locascope.core.slides.PixelSource import pixels_for                               # noqa: E402
+from locascope.core.slides.ReadGeometry import ReadSpec, integer_downsample            # noqa: E402
 from locascope.core.slides.SafeSlide import SafeSlide                                  # noqa: E402
 from locascope.core.slides.SlideReader import SlideReader, degrade_resolution          # noqa: E402
 from locascope.core.tiles.PatchingLib import region_grids                             # noqa: E402
@@ -277,7 +280,103 @@ def run_scale(slide) -> list:
     return failures
 
 
-SECTIONS = ('read', 'grid', 'workers', 'scale')
+# ── blocks: the block cache gives the pixels the slide gives ─────────────────
+
+BLOCK_REQUESTS = 12
+BLOCK_CACHE_BYTES = 2 ** 30
+BLOCK_THREADS = 8
+BLOCK_ROUNDS = 3
+
+
+def _same(a, b) -> bool:
+    """Both reads are off the slide, or both are the same pixels."""
+    return (a is None and b is None) or (a is not None and b is not None and np.array_equal(a, b))
+
+
+def run_blocks(slide, level) -> list:
+    """`SlideReader(cache_bytes=...)` against the same reads with no cache."""
+    failures: list = []
+    ds: float = float(slide.level_downsamples[level])
+    k: int = int(round(ds))
+    on_ints: bool = integer_downsample(ds)
+    hit_key: str = 'block_hits' if on_ints else 'rect_hits'
+    plain: SlideReader = SlideReader(slide)
+    cached: SlideReader = SlideReader(slide, cache_bytes=BLOCK_CACHE_BYTES)
+    rng: np.random.Generator = np.random.default_rng(0)
+
+    def read(reader: SlideReader, x: int, y: int, w: int, h: int, at_ds: float = ds,
+             at_level: Optional[int] = level) -> Optional[np.ndarray]:
+        return reader.read(x, y, ReadSpec(w, h), at_ds, level=at_level)
+
+    _, _, region = next(_region(slide, ds, int(1800 * ds), int(1800 * ds)))
+    x_base: int = region.x // k * k
+    y_base: int = region.y // k * k
+    reqs: list = [(x_base + int(rng.integers(0, 700)) * k, y_base + int(rng.integers(0, 700)) * k,
+                   int(rng.integers(300, 1101)), int(rng.integers(300, 1101)))
+                  for _ in range(BLOCK_REQUESTS)]
+    print(f'  level {level} (ds {ds:g}, {"integer grid: blocks" if on_ints else "off the grid: rect memo"}) '
+          f'{BLOCK_REQUESTS} requests from ({x_base}, {y_base})')
+    want: list = [read(plain, *r) for r in reqs]
+
+    got: list = [read(cached, *r) for r in reqs]
+    _expect(failures, all(_same(a, b) for a, b in zip(want, got)),
+            'cold cache: every pixel equal to the uncached read')
+    before: int = cached.pixels.stats()[hit_key]
+    again: list = [read(cached, *r) for r in reqs]
+    _expect(failures, all(_same(a, b) for a, b in zip(want, again))
+            and cached.pixels.stats()[hit_key] > before,
+            f'the same requests again: equal, and {hit_key} rose to {cached.pixels.stats()[hit_key]}')
+
+    shifted: list = [(x + k * 37, y, w, h) for x, y, w, h in reqs]
+    want_shifted: list = [read(plain, *r) for r in shifted]
+    _expect(failures, all(_same(a, read(cached, *r)) for a, r in zip(want_shifted, shifted)),
+            'overlapping requests (origin moved 37 level px): equal')
+
+    misses: int = cached.pixels.stats()['rect_misses']
+    off: list = [(x + 1, y, w, h) for x, y, w, h in reqs]
+    off_ok: bool = all(_same(read(plain, *r), read(cached, *r)) for r in off)
+    off_missed: bool = cached.pixels.stats()['rect_misses'] > misses
+    _expect(failures, off_ok and (off_missed or (on_ints and k == 1)),
+            f'origin one level-0 px off the grid: equal ({"read whole, rect_misses rose" if off_missed else "level 0 has no off-grid origin"})')
+
+    w0, h0 = slide.dimensions
+    edge: list = [((w0 - int(w * ds) - 2) // k * k, y, w, h) for _, y, w, h in reqs[:3]]
+    edge += [(x, (h0 - int(h * ds) - 2) // k * k, w, h) for x, _, w, h in reqs[:3]]
+    _expect(failures, all(_same(read(plain, *r), read(cached, *r)) for r in edge),
+            'requests at the canvas edge: equal')
+
+    threaded: list = reqs + shifted
+    wanted: list = want + want_shifted
+
+    def work(worker: int) -> bool:
+        return all(_same(want_i, read(cached, *r))
+                   for _round in range(BLOCK_ROUNDS) for want_i, r in zip(wanted, threaded))
+
+    from concurrent.futures import ThreadPoolExecutor              # noqa: PLC0415
+    with ThreadPoolExecutor(BLOCK_THREADS) as pool:
+        verdicts: list = list(pool.map(work, range(BLOCK_THREADS)))
+    _expect(failures, all(verdicts),
+            f'{BLOCK_THREADS} threads x {BLOCK_ROUNDS} rounds over {len(threaded)} requests: all equal')
+
+    tiny: SlideReader = SlideReader(slide, cache_bytes=1)
+    ok: bool = all(_same(a, read(tiny, *r)) for a, r in zip(want, reqs))
+    stats: dict = tiny.pixels.stats()
+    _expect(failures, ok and (stats['bytes'] <= 1 or stats['entries'] == 0),
+            f'a budget smaller than one read: equal, kept {stats["bytes"]} B in {stats["entries"]} entries')
+
+    try:
+        pixels_for(slide, -1)
+        _expect(failures, False, 'a negative cache budget is refused')
+    except ValueError:
+        _expect(failures, True, 'a negative cache budget is refused')
+
+    x2: list = [(x // 2 * 2, y // 2 * 2, w // 2, h // 2) for x, y, w, h in reqs[:4]]
+    _expect(failures, all(_same(read(plain, *r, 2.0, None), read(cached, *r, 2.0, None)) for r in x2),
+            'ds 2 read (from the finer level, filtered down): equal')
+    return failures
+
+
+SECTIONS = ('read', 'grid', 'workers', 'scale', 'blocks')
 
 
 def main() -> int:
@@ -298,6 +397,7 @@ def main() -> int:
         failures += (run_read(slide, level) if name == 'read' else
                      run_scale(slide) if name == 'scale'
                      else run_workers(slide, level, args.workers) if name == 'workers'
+                     else run_blocks(slide, level) if name == 'blocks'
                      else run_grid(slide, level, args.workers))
     slide.close()
     print(f'\n{"PASS" if not failures else f"{len(failures)} FAILED"}')

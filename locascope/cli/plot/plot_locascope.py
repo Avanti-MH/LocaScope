@@ -91,8 +91,7 @@ from PIL import Image
 
 from locascope import paths as _paths                                                       # noqa: E402
 
-import matplotlib                                                   # noqa: E402
-matplotlib.use('Agg')
+from locascope.core.PlotStyle import picture_axes                  # noqa: E402  (importing it also sets the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt                                     # noqa: E402
 from matplotlib import patheffects                                  # noqa: E402
 from matplotlib.lines import Line2D                                 # noqa: E402
@@ -464,6 +463,7 @@ def plot_stats(df: pd.DataFrame, specs, by, out: Path, dpi: int) -> None:
         elif kind == 'confusion':
             ct = pd.crosstab(df['level'], df['s1_chosen_level'])
             ax.imshow(ct.values, cmap='Blues')
+            picture_axes(ax)
             for (r, c), v in np.ndenumerate(ct.values):
                 ax.text(c, r, str(v), ha='center', va='center')
             ax.set_xticks(range(len(ct.columns)), ct.columns)
@@ -479,7 +479,6 @@ def plot_stats(df: pd.DataFrame, specs, by, out: Path, dpi: int) -> None:
         else:
             raise SystemExit(f'--plot {spec!r}: kinds are cdf:<col>, '
                              f'recall[:<col>], confusion, scatter:<x>,<y>')
-        ax.grid(alpha=0.3)
         if ax.get_legend_handles_labels()[0]:
             ax.legend(fontsize=8)
         name = spec.replace(':', '_').replace(',', '-')
@@ -527,7 +526,7 @@ def _read_box(run: SlideRun, x0, y0, w0, h0, level: int) -> np.ndarray:
     """The level-0 box (x0, y0, w0, h0) read at `level`, RGB."""
     ds = float(run.wsi.level_downsamples[level])
     size = (max(1, int(round(w0 / ds))), max(1, int(round(h0 / ds))))
-    return np.asarray(run.wsi.read_region((int(x0), int(y0)), level, size).convert('RGB'))
+    return run.wsi.read_region_rgb((int(x0), int(y0)), level, size)
 
 
 def _overview(run: SlideRun, boxes, side: int = 1200):

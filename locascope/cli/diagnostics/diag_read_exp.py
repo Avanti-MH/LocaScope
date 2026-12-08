@@ -34,6 +34,12 @@ of them can be measured before and after against the same numbers:
               whose residual is near the JPEG noise is how openslide reads.
               Per slide at --phase-levels, on the hest masks of
               --mask-cache-job. Writes phase.csv.
+    crops     stage 3's real crop reads, replayed from a stage 3 output csv
+              (--crops-csv NAME=PATH) per class (ds 2, ds 4, ds>=8): with no
+              cache (read_region_rgb and resample timed apart) and with the
+              block cache at each --crop-cache-gb. Every crop's pixels are
+              hashed and must equal the no-cache read's; the exit status is
+              the verdict. Needs no mask.
 Each is run --repeats times and the best kept. Apart from pca and s1photo, nothing is
 compared with anything: the correctness of each path is its tests'
 (the readpath suite of deploy/slurm/TestSuite.sh).
@@ -43,12 +49,15 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import math
 import os
 import random
 import sys
 import time
-from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
+from typing import Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 import torch
@@ -61,7 +70,7 @@ from locascope.core.slides.AccessDatasets import locate                         
 from locascope.host.cpu import CpuBudget                                       # noqa: E402
 from locascope.core.slides.ReadGeometry import ReadSpec                                     # noqa: E402
 from locascope.core.slides.SafeSlide import SafeSlide                                       # noqa: E402
-from locascope.core.slides.SlideReader import SlideReader                                   # noqa: E402
+from locascope.core.slides.SlideReader import SlideReader, resample                         # noqa: E402
 from locascope.core.tiles.PatchingLib import region_grids                                  # noqa: E402
 from locascope.core.tiles.TileSampler import SAMPLER_RECIPES, PlanSpec, TileSampler        # noqa: E402
 from locascope.core.tiles.TissueMaskConfig import MASK_RECIPES, MaskMaker                  # noqa: E402
@@ -76,8 +85,8 @@ RUNGS = (1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
 #: Timings, the default. pca and s1photo compare; phase measures
 #: read geometry.
 TIMING_FLOWS = ('grid', 'capture', 'tiles', 'fov')
-FLOWS = TIMING_FLOWS + ('pca', 's1photo', 'phase')
-DATASET_OF = {'BRACS': 'bracs/test', 'S1': 'ki67_with_photo'}
+FLOWS = TIMING_FLOWS + ('pca', 's1photo', 'phase', 'crops')
+DATASET_OF = {'BRACS': 'bracs/test', 'S1': 'ki67_with_photo', 'GIVH': 'plism'}
 
 #: The plain gap and draw (FOV_RECIPES['plain'], SAMPLER_RECIPES['lattice']):
 #: every arm below switches one part of them.
@@ -512,6 +521,158 @@ def flow_s1photo(t, args, name, wsi, mask):
     return ok
 
 
+# ── crops: stage 3's real reads, replayed with and without the block cache ──
+
+#: the classes a replayed crop is timed in, by its downsample
+CROP_KINDS: Tuple[str, ...] = ('ds 2', 'ds 4', 'ds>=8')
+
+
+def _crop_kind(ds: float) -> str:
+    return CROP_KINDS[0] if ds < 3 else CROP_KINDS[1] if ds < 6 else CROP_KINDS[2]
+
+
+@dataclass(frozen=True)
+class CropRead:
+    """One crop of a stage 3 output csv, as `PointLocalizer.read_wsi_crop` read it."""
+    photo: str
+    x: int
+    y: int
+    ds: float
+    spec: ReadSpec
+    kind: str
+
+
+def crops_csv_map(items: List[str]) -> Dict[str, str]:
+    """`NAME=PATH` items -> {name: path}, split at the first `=`: a name may hold
+    commas, a path may hold `=`."""
+    out: Dict[str, str] = {}
+    for item in items:
+        name, sep, path = item.partition('=')
+        if not sep or not name or not path:
+            raise ValueError(f'--crops-csv wants NAME=PATH, got {item!r}')
+        out[name] = path
+    return out
+
+
+def load_crops(path: str, wsi: SafeSlide) -> List[CropRead]:
+    """The reads of a stage 3 output csv, in file order: the rows that recorded
+    a read (`read_s`, `read_px`, `crop_x0`, `coarsen`). The read's downsample is
+    the pyramid's (a level's own ds times the row's coarsen) nearest by ratio to
+    what its size says: `sqrt(crop area / read_px)`."""
+    need: Tuple[str, ...] = ('read_s', 'read_px', 'crop_x0', 'crop_y0', 'crop_w0', 'crop_h0', 'coarsen', 'index')
+    out: List[CropRead] = []
+    with open(path, newline='') as fh:
+        for row in csv.DictReader(fh):
+            if any(row.get(k) in (None, '') for k in need) or float(row['read_px']) <= 0:
+                continue
+            w0: float = float(row['crop_w0'])
+            h0: float = float(row['crop_h0'])
+            est: float = math.sqrt(w0 * h0 / float(row['read_px']))
+            options: List[float] = [float(d) * float(row['coarsen']) for d in wsi.level_downsamples]
+            ds: float = min(options, key=lambda c: abs(math.log(c / est)))
+            out.append(CropRead(photo=row['index'], x=int(float(row['crop_x0'])), y=int(float(row['crop_y0'])),
+                                ds=ds, spec=ReadSpec(round(w0 / ds), round(h0 / ds)), kind=_crop_kind(ds)))
+    return out
+
+
+def _digest(img: Optional[np.ndarray]) -> str:
+    return 'none' if img is None else hashlib.blake2b(img.tobytes()).hexdigest()
+
+
+def _crop_direct(reader: SlideReader, wsi: SafeSlide, c: CropRead) -> Tuple[str, float, float]:
+    """`SlideReader._read` unrolled, in its order: (digest, read_region_rgb s, resample s)."""
+    p = reader.plan(c.x, c.y, c.spec, c.ds)
+    if not reader.fits(p.rect):
+        return 'none', 0.0, 0.0
+    t0: float = time.perf_counter()
+    img: np.ndarray = wsi.read_region_rgb((p.rect.x0, p.rect.y0), p.level, p.read_wh)
+    t1: float = time.perf_counter()
+    out: np.ndarray = resample(img, p.out_wh[0], p.out_wh[1], reader.resize)
+    t2: float = time.perf_counter()
+    return _digest(out), t1 - t0, t2 - t1
+
+
+def _crop_cached(reader: SlideReader, c: CropRead) -> Tuple[str, float, float]:
+    return _digest(reader.read(c.x, c.y, c.spec, c.ds)), 0.0, 0.0
+
+
+def _replay(crops: List[CropRead], workers: int, read_one: Callable[[CropRead], Tuple[str, float, float]],
+            stats: Callable[[], Dict[str, int]]
+            ) -> Tuple[Dict[str, float], List[str], List[Tuple[float, float]], Dict[str, Dict[str, int]]]:
+    """Every crop through `read_one` (-> digest, read s, resample s): a photo at a
+    time on `workers` threads, a photo's crops of one class after another. Returns
+    the wall seconds by class, the digests and the (read s, resample s) by crop,
+    and by class how much each counter of `stats()` rose."""
+    digests: List[str] = [''] * len(crops)
+    secs: List[Tuple[float, float]] = [(0.0, 0.0)] * len(crops)
+    wall: Dict[str, float] = {k: 0.0 for k in CROP_KINDS}
+    rose: Dict[str, Dict[str, int]] = {k: {} for k in CROP_KINDS}
+    by_photo: Dict[str, List[int]] = {}
+    for i, c in enumerate(crops):
+        by_photo.setdefault(c.photo, []).append(i)
+    with ThreadPoolExecutor(workers) as pool:
+        for idx in by_photo.values():
+            for kind in CROP_KINDS:
+                part: List[int] = [i for i in idx if crops[i].kind == kind]
+                if not part:
+                    continue
+                before: Dict[str, int] = stats()
+                t0: float = time.perf_counter()
+                got: List[Tuple[str, float, float]] = list(pool.map(lambda j: read_one(crops[j]), part))
+                wall[kind] += time.perf_counter() - t0
+                after: Dict[str, int] = stats()
+                for key, v in after.items():
+                    rose[kind][key] = rose[kind].get(key, 0) + v - before.get(key, 0)
+                for i, (digest, rs, rz) in zip(part, got):
+                    digests[i] = digest
+                    secs[i] = (rs, rz)
+    return wall, digests, secs, rose
+
+
+def flow_crops(t: 'Timings', args: argparse.Namespace, name: str, wsi: SafeSlide, budget: CpuBudget) -> bool:
+    """Stage 3's real crop reads (`--crops-csv NAME=PATH`: its output csv), replayed
+    per class (ds 2 / ds 4 / ds>=8) and per `--crop-cache-gb`: no cache first (`read_region_rgb`
+    and `resample` timed apart, summed over threads), then each budget on a
+    reader whose cache starts empty. Every crop's pixels are hashed and must equal the
+    no-cache read's; a mismatch fails the run."""
+    paths: Dict[str, str] = crops_csv_map(args.crops_csv)
+    if name not in paths:
+        print(f'  crops    no crops csv for {name}', flush=True)
+        return True
+    crops: List[CropRead] = load_crops(paths[name], wsi)
+    print(f'  crops    {len(crops)} reads from {paths[name]}', flush=True)
+    n_of: Dict[str, int] = {k: sum(c.kind == k for c in crops) for k in CROP_KINDS}
+    direct_reader: SlideReader = SlideReader(wsi)
+    wall, want, secs, _ = _replay(crops, budget.workers, lambda c: _crop_direct(direct_reader, wsi, c), dict)
+    for kind in CROP_KINDS:
+        if not n_of[kind]:
+            continue
+        rs: float = sum(s[0] for s, c in zip(secs, crops) if c.kind == kind)
+        rz: float = sum(s[1] for s, c in zip(secs, crops) if c.kind == kind)
+        t.add(name, 'crops', f'{kind} direct', n_of[kind], wall[kind],
+              note=f'read_region {rs:.1f}s resample {rz:.1f}s (thread-summed)')
+    ok: bool = True
+    for gb in args.crop_cache_gb:
+        cached_reader: SlideReader = SlideReader(wsi, cache_bytes=int(gb * 2 ** 30))
+        wall, got, _, rose = _replay(crops, budget.workers, lambda c: _crop_cached(cached_reader, c),
+                                     cached_reader.pixels.stats)
+        for kind in CROP_KINDS:
+            if not n_of[kind]:
+                continue
+            bad: int = sum(g != w for g, w, c in zip(got, want, crops) if c.kind == kind)
+            r: Dict[str, int] = rose[kind]
+            blocks: int = r.get('block_hits', 0) + r.get('block_misses', 0)
+            rects: int = r.get('rect_hits', 0) + r.get('rect_misses', 0)
+            t.add(name, 'crops', f'{kind} cache {gb:g}G', n_of[kind], wall[kind],
+                  note=f'block hit {r.get("block_hits", 0) / max(1, blocks):.1%} '
+                       f'rect hit {r.get("rect_hits", 0) / max(1, rects):.1%} '
+                       f'fallbacks {r.get("fallbacks", 0)} '
+                       f'peak {cached_reader.pixels.stats().get("peak_bytes", 0) / 2 ** 30:.2f}G mismatches {bad}')
+            ok &= bad == 0
+    print(f'  crops    {"PASS" if ok else "FAIL"}', flush=True)
+    return ok
+
+
 def write_csv(rows, path) -> None:
     if not rows:
         return
@@ -613,6 +774,10 @@ def main() -> int:
     ap.add_argument('--mask-cache-job', default='Masks',
                     help="phase: masks from this job's cache (hest)")
     ap.add_argument('--seed', type=int, default=0, help='phase')
+    ap.add_argument('--crops-csv', nargs='+', default=[], metavar='NAME=PATH',
+                    help="crops: each slide's stage 3 output csv, split at the first `=`")
+    ap.add_argument('--crop-cache-gb', type=float, nargs='+', default=[4.0],
+                    help='crops: the block cache budgets replayed, GiB')
     ap.add_argument('--out', default=None)
     args = ap.parse_args()
 
@@ -659,6 +824,8 @@ def main() -> int:
                 ok &= flow_pca(t, args, name, wsi, budget)
             if 's1photo' in per_slide:
                 ok &= flow_s1photo(t, args, name, wsi, mask)
+            if 'crops' in per_slide:
+                ok &= flow_crops(t, args, name, wsi, budget)
     if phase_masks is not None:
         phase_masks.close()
     write_csv(phase_rows, out / 'phase.csv')

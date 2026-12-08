@@ -79,8 +79,7 @@ import pandas as pd
 
 from locascope import paths as _paths                                                       # noqa: E402
 
-import matplotlib                                                   # noqa: E402
-matplotlib.use('Agg')
+import locascope.core.PlotStyle                                       # noqa: E402,F401  (the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt                                     # noqa: E402
 from matplotlib.patches import FancyBboxPatch                       # noqa: E402
 
@@ -684,7 +683,6 @@ def fig_recall(fov: pd.DataFrame, kmax: int, head: str, out: Path) -> None:
     ax.set_ylabel('% of FoVs with a hit among them')
     ax.set_title('Stage 2 recall@K over all FoVs\n' + head,
                  fontsize=10, loc='left', color=INK)
-    ax.grid(alpha=0.25)
     ax.legend(frameon=False, fontsize=8, loc='lower right')
     _style(ax)
     fig.tight_layout()
@@ -784,7 +782,6 @@ def fig_slides(slides: pd.DataFrame, kmax: int, tol_px: float, head: str, out: P
     ax.set_xlim(-0.02, 1.02)
     ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ['0', '25', '50', '75', '100'])
     ax.set_xlabel('% of the slide\'s FoVs (every marker over all of them)')
-    ax.grid(axis='x', alpha=0.25)
     ax.legend(frameon=False, fontsize=8, loc='upper center', bbox_to_anchor=(0.5, -0.09), ncol=2)
     ax.set_title(head, fontsize=10, loc='left', color=INK)
     _style(ax)

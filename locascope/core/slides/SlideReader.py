@@ -18,6 +18,9 @@ upsample) and the level px (`level_px`: rounded, from output px, so a native
 read needs no resize). `_read` is the one `read_region_rgb` and the one
 resample (`resample`, the reader's filter). An arbitrary rectangle is
 `read(x0, y0, ReadSpec(w_out, h_out), ds)`; a read off the slide is None.
+`SlideReader(..., cache_bytes=n)` keeps the decoded pixels of the reads in a
+block cache of n bytes (`PixelSource.BlockCachePixels`); the pixels returned
+are the same.
 
 `stack='R'` reads the same rectangle at ds 1 and degrades it to ds
 (`degrade_resolution`); `level=` forces a finer level (the routing heads'
@@ -53,7 +56,9 @@ import numpy as np
 import torch
 
 from locascope.core.slides.ReadGeometry import (LEVEL_REL_TOL, FovGeometry, ReadRect, ReadSpec,
-                          is_native, level_for, level_px, nearest_level)
+                          integer_downsample, is_native, level_for, level_px,
+                          nearest_level)
+from locascope.core.slides.PixelSource import PixelSource, pixels_for
 from locascope.core.slides.SafeSlide import SafeSlide
 
 #: The resampling filters a reader can be built with.
@@ -126,13 +131,6 @@ class GridBlock:
     offset_rows: int
     main: torch.Tensor          # uint8 [main_rows * cols, T, T, 3], row-major
     offset: torch.Tensor        # uint8 [offset_rows * (cols - 1), T, T, 3]
-
-
-def integer_downsample(ds: float) -> bool:
-    """Does every block read at this downsample land on the same sub-pixel
-    phase as the whole-region read? Only when level-0 rows map to whole level
-    rows, i.e. the downsample is an integer."""
-    return abs(float(ds) - round(float(ds))) < 1e-9
 
 
 def _offset_rows(grid, row0: int, main_rows: int, offset: bool) -> int:
@@ -372,7 +370,7 @@ class SlideReader:
 
     def __init__(self, slide: Union[SafeSlide, str, Path], *,
                  resize: str = 'lanczos', workers: int = 0,
-                 workers_kind: str = 'processes'):
+                 workers_kind: str = 'processes', cache_bytes: int = 0):
         if resize not in RESIZE:
             raise ValueError(f'resize must be one of {RESIZE}, got {resize!r}')
         self.workers_kind = self._kind(workers_kind)
@@ -385,6 +383,7 @@ class SlideReader:
                 f'plain openslide handle turns a scanner hole into black. '
                 f'SafeSlide(path) subclasses OpenSlide, so nothing else changes.')
         self.slide = slide
+        self.pixels: PixelSource = pixels_for(slide, int(cache_bytes))
         self.path = getattr(slide, '_filename', None)
         self.resize = resize
         self.workers = int(workers)
@@ -517,9 +516,10 @@ class SlideReader:
         yield from WORKER_KINDS[self._kind(workers_kind)](_Points(self.path, points, spec, ds, level, self.resize), self.workers, batch, None)
 
     def _read(self, p: ReadPlan) -> np.ndarray:
-        """THE read: `read_region_rgb` (a scanner hole is the background colour,
-        not a black rectangle with a perfect corner) and the reader's filter."""
-        img = self.slide.read_region_rgb((p.rect.x0, p.rect.y0), p.level, p.read_wh)
+        """THE read: the reader's pixel source (`PixelSource`: the slide's
+        `read_region_rgb`, or the same pixels through a block cache) and the
+        reader's filter."""
+        img = self.pixels.rgb((p.rect.x0, p.rect.y0), p.level, p.read_wh)
         return resample(img, p.out_wh[0], p.out_wh[1], self.resize)
 
     # ── a region grid ──────────────────────────────────────────────────────

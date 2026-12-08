@@ -63,8 +63,7 @@ from locascope.paths import job_result_dir   # noqa: E402
 
 import numpy as np
 import openslide
-import matplotlib
-matplotlib.use('Agg')
+from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt
 
 from locascope.cli.diagnostics.SlideProbe import SlideProbe, bounds_rect                       # noqa: E402
@@ -280,6 +279,7 @@ class WsiHolesScan:
                 ax.imshow(res['ok'], cmap='gray', vmin=0, vmax=1,
                           interpolation='nearest', extent=(0, mm_w, mm_h, 0))
                 ax.set_aspect('equal')
+                picture_axes(ax)
                 ax.set_facecolor('0.15')
                 frac = 100.0 * res['bad'] / res['ok'].size
                 ax.set_title(f'L{lv}  ds={res["ds"]:g}\n'
@@ -317,7 +317,6 @@ class WsiHolesScan:
         ax.set_xscale('log', base=2)
         ax.set_xlabel('block size (level-0 px)')
         ax.set_ylabel('% of scanned area inside a broken block')
-        ax.grid(alpha=0.3)
         ax.legend(fontsize=7, ncol=2)
         ax.set_title('Damage vs block size\n'
                      'one bad tile condemns its whole block, so smaller chunks '

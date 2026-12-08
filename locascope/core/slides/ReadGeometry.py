@@ -22,6 +22,7 @@ and which level answers each question a caller asks of a pyramid:
     finer_levels    resample from: every level strictly finer
     levels_up_to    the pyramid's own levels, finest to max_ds
     is_native       no resampling between a level and a ds
+    integer_downsample  a level whose rows map to whole level rows
 
 Everything is in `ds`, a downsample relative to the slide's own level 0. An
 mpp enters once, where a caller has one (`ds = mpp / base_mpp`), and is not
@@ -123,6 +124,13 @@ def is_native(level_ds: float, ds: float) -> bool:
     the two agree within `LEVEL_REL_TOL`. On a 2x pyramid every power of two is
     native, on a 4x one the odd ones are not."""
     return abs(float(ds) / float(level_ds) - 1.0) <= LEVEL_REL_TOL
+
+
+def integer_downsample(ds: float) -> bool:
+    """Does every block read at this downsample land on the same sub-pixel
+    phase as the whole-region read? Only when level-0 rows map to whole level
+    rows, i.e. the downsample is an integer."""
+    return abs(float(ds) - round(float(ds))) < 1e-9
 
 
 def _ceil(x: float) -> int:

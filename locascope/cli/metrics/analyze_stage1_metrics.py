@@ -324,7 +324,6 @@ HEAD_RECIPE_COLORS = {
 LOSS_LINESTYLES = {'bal': '-', 'ord_a': '--', 'ord_b': ':'}
 _INK = '#0b0b0b'
 _INK_SECONDARY = '#52514e'
-_GRIDLINE = '#e1e0d9'
 _AXIS = '#c3c2b7'
 _SURFACE = '#fcfcfb'
 
@@ -1225,8 +1224,7 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
     already printed.
     """
     try:
-        import matplotlib
-        matplotlib.use('Agg')
+        from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
         import matplotlib.pyplot as plt
     except ImportError:
         print(f'  [skip] matplotlib not available in this python -- no PNG '
@@ -1281,7 +1279,6 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
         ax.set_ylim(-0.02, 1.02)
         ax.set_title(encoder, color=_INK, fontsize=11)
         ax.set_xlabel('rung (ds multiplier)', color=_INK_SECONDARY, fontsize=9)
-        ax.grid(axis='y', color=_GRIDLINE, linewidth=0.8, zorder=0)
         for spine in ax.spines.values():
             spine.set_color(_AXIS)
         ax.tick_params(colors=_AXIS, labelcolor=_INK_SECONDARY)
@@ -1445,7 +1442,6 @@ def fig_methods(picked_by_dataset: dict, out_path: str, plt) -> None:
         ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ['0', '25', '50', '75', '100'])
         ax.set_xlabel('level accuracy, mean over rungs (%)   dot: default rule, diamond: best rule')
         ax.set_title(_best_line(picked, dataset), fontsize=10, loc='left', color=_INK)
-        ax.grid(axis='x', alpha=0.25)
         _clean(ax)
     handles = [plt.Line2D([], [], marker='o', color=c, ls='', label=k) for k, c in KIND_COLOURS.items()]
     fig.legend(handles=handles, loc='lower center', ncol=4, frameon=False, fontsize=9)
@@ -1483,7 +1479,6 @@ def fig_by_rung(view2: list, picked_by_dataset: dict, out_path: str, plt) -> Non
         ax.set_ylabel('% right')
         ax.set_title(f'{dataset}: accuracy at each scale, best {len(picked)} methods and the baselines',
                      fontsize=10, loc='left', color=_INK)
-        ax.grid(alpha=0.25)
         ax.legend(frameon=False, fontsize=6.5, loc='lower left')
         _clean(ax)
     fig.tight_layout()
@@ -1570,7 +1565,6 @@ def fig_votes(acc: list, summary: list, out_path: str, plt) -> None:
             best = order[0] if order else '?'
             ax.set_title(f'{dataset}, {kind}: best rule {best}  ({len(by_method)} checkpoints)', fontsize=9,
                          loc='left', color=_INK)
-            ax.grid(axis='y', alpha=0.25)
             _clean(ax)
     fig.tight_layout()
     fig.savefig(out_path, dpi=140)
@@ -1623,7 +1617,6 @@ def fig_votes_pairwise(summary: list, pairwise: list, out_path: str, plt) -> Non
                       fontsize=8)
         ax.set_title(f'{dataset}, {kind}: {best} against the others   (* sign test)', fontsize=9,
                      loc='left', color=_INK)
-        ax.grid(axis='x', alpha=0.25)
         _clean(ax)
     fig.tight_layout()
     fig.savefig(out_path, dpi=140)
@@ -1767,6 +1760,7 @@ def fig_strata(strata: list, dataset: str, kind: str, out_path: str, plt) -> boo
                 grid[rules.index(r['vote']), bins.index(r['bin'])] = r['accuracy']
                 counts[r['bin']] = r['n']
         ax.imshow(grid, vmin=0, vmax=1, cmap='Blues', aspect='auto')
+        picture_axes(ax)
         for a in range(len(rules)):
             for b in range(len(bins)):
                 if not math.isnan(grid[a, b]):
@@ -1809,7 +1803,6 @@ def fig_distribution(distribution: list, dataset: str, kind: str, out_path: str,
         ax.minorticks_off()
         ax.set_title(column, fontsize=8, loc='left', color=_INK)
         ax.tick_params(labelsize=7)
-        ax.grid(alpha=0.25)
         _clean(ax)
     for ax in list(axes.flat)[len(FOV_COLUMNS):]:
         ax.set_visible(False)
@@ -1854,7 +1847,6 @@ def fig_risk_coverage(rc: list, out_path: str, plt) -> None:
             ax.set_xlabel('coverage (% of FoVs answered, most confident first)')
             ax.set_ylabel('error among those answered')
             ax.set_title(f'{dataset}, {kind}: lowest AURC is {best}', fontsize=9, loc='left', color=_INK)
-            ax.grid(alpha=0.25)
             ax.legend(frameon=False, fontsize=6)
             _clean(ax)
     fig.tight_layout()
@@ -1889,6 +1881,7 @@ def fig_confusion(conf: list, picked_by_dataset: dict, dataset: str, out_path: s
                 grid[rungs.index(c['gt_rung']), preds.index(c['pred_rung'])] += c['n']
         norm = grid / np.maximum(grid.sum(axis=1, keepdims=True), 1)
         ax.imshow(norm, vmin=0, vmax=1, cmap='Blues', aspect='auto')
+        picture_axes(ax)
         for a in range(len(rungs)):
             for b in range(len(preds)):
                 if norm[a, b] >= 0.01:
@@ -1925,6 +1918,7 @@ def fig_per_slide(view1: list, picked_by_dataset: dict, dataset: str, out_path: 
             if r['method'].split('@', 1)[0] == m['base'] and r['rung'] in rungs:
                 grid[slides.index(r['wsi_name']), rungs.index(r['rung'])] = r['level_accuracy']
         ax.imshow(grid, vmin=0, vmax=1, cmap='Blues', aspect='auto')
+        picture_axes(ax)
         for a in range(len(slides)):
             for b in range(len(rungs)):
                 if not math.isnan(grid[a, b]):
@@ -1970,7 +1964,6 @@ def fig_native(view2: list, picked_by_dataset: dict, out_path: str, plt) -> None
         ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ['0', '25', '50', '75', '100'])
         ax.set_xlabel('% right   filled: native rungs   hollow: resampled rungs')
         ax.set_title(f'{dataset}: native vs resampled', fontsize=10, loc='left', color=_INK)
-        ax.grid(axis='x', alpha=0.25)
         _clean(ax)
     fig.tight_layout()
     fig.savefig(out_path, dpi=140)
@@ -1983,8 +1976,7 @@ def make_figures(rows: list, view1: list, view2: list, view3: list, tables: dict
     `acc`, `summary`, `pairwise`, `strata`, `distribution`, `rc` and `conf` (a missing one leaves its
     figures out). A missing matplotlib leaves out all of them, never the tables."""
     try:
-        import matplotlib
-        matplotlib.use('Agg')
+        from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
         import matplotlib.pyplot as plt
     except ImportError:
         print('  [skip] matplotlib not available in this python -- no figures (the tables are unaffected)')

@@ -480,13 +480,17 @@ class PointLocalizer:
 
     def __init__(self, cfg: PointLocalizerConfig,
                  device: Optional[Union[str, torch.device]] = None,
-                 finder: Optional[PairFinder] = None):
+                 finder: Optional[PairFinder] = None,
+                 crop_cache_bytes: int = 0):
         '''`device` is how the matching runs, not what the stage is (the same
         split as `workers`): a CUDA device matches on the GPU, anything else --
         None, a CPU -- with OpenCV, as before. The matches are the same.
         `finder` is the built finder to share (the candidates' own
         localizers take their parent's: a learned model is loaded once); None
-        builds it (`check_installed`: pins and weights checked).'''
+        builds it (`check_installed`: pins and weights checked).
+        `crop_cache_bytes` is how the crops are read, not what the stage is:
+        the slide's decoded blocks kept for the candidates and photos of one
+        slide (`SlideReader` cache_bytes); the crops are the same.'''
         if not isinstance(cfg, self.CONFIG):
             raise TypeError(f'{type(self).__name__} takes a {self.CONFIG.__name__} (a recipe of stage3_localization '
                             f'or a replace of one), got {type(cfg).__name__}')
@@ -498,6 +502,7 @@ class PointLocalizer:
             check_installed(F.requirements(cfg.finder), F.__name__)      # type: ignore[attr-defined]
             finder = F.from_config(cfg.finder, self.device)              # type: ignore[attr-defined]
         self.finder: PairFinder = finder
+        self.crop_cache_bytes: int = int(crop_cache_bytes)
         self.reader: Optional[SlideReader] = None
         self.last_timing: Dict[str, float] = {}      # TEMPORARY (stage 3 timing split)
         self._reset(None, None, 0)
@@ -513,7 +518,7 @@ class PointLocalizer:
     def build(self, wsi) -> 'PointLocalizer':
         '''Bind a slide. The localizer reads its own crops: a SlideReader of
         its own, not one borrowed from stage 2.'''
-        self.reader = wsi if isinstance(wsi, SlideReader) else SlideReader(wsi)
+        self.reader = wsi if isinstance(wsi, SlideReader) else SlideReader(wsi, cache_bytes=self.crop_cache_bytes)
         return self
 
     def _reset(self, query, cs, rank) -> None:

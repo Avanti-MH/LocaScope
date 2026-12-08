@@ -340,7 +340,7 @@ def head_style(head: str) -> dict:
 
 
 _INK, _INK_SECONDARY = '#0b0b0b', '#52514e'
-_GRIDLINE, _AXIS, _SURFACE = '#e1e0d9', '#c3c2b7', '#fcfcfb'
+_AXIS, _SURFACE = '#c3c2b7', '#fcfcfb'
 LOSS_STYLES = {
     'bal': '-',
     'ord_a': '--',
@@ -517,8 +517,7 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
     gives; a missing import here costs only the plot, never the CSVs or the
     text tables above, which is why this is called last."""
     try:
-        import matplotlib
-        matplotlib.use('Agg')
+        import locascope.core.PlotStyle  # noqa: F401  (the shared plot style: grid on every axis)
         import matplotlib.pyplot as plt
     except ImportError:
         print(f'  [skip] matplotlib not available in this python -- no PNG '
@@ -583,7 +582,6 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
         ax.set_ylim(-0.02, 1.02)
         ax.set_title(encoder, color=_INK, fontsize=11)
         ax.set_xlabel('rung (ds multiplier)', color=_INK_SECONDARY, fontsize=9)
-        ax.grid(axis='y', color=_GRIDLINE, linewidth=0.8, zorder=0)
         for spine in ax.spines.values():
             spine.set_color(_AXIS)
         ax.tick_params(colors=_AXIS, labelcolor=_INK_SECONDARY)

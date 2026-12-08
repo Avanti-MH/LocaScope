@@ -109,6 +109,9 @@ def main():
                     help='keep every photo beside its record')
     ap.add_argument('--batch-size', type=int, default=None,
                     help="stage 2 encoder's batch (not identity)")
+    ap.add_argument('--stage3-cache-gb', type=float, default=4.0,
+                    help="stage 3's cache of decoded slide blocks per slide, GiB (speed only, "
+                         "not identity; the crops are the same); 0 = off")
     ap.add_argument('--multi-gpu', action='store_true')
     ap.add_argument('--device', default='auto')
     args = parse_run_args(ap)
@@ -123,7 +126,7 @@ def main():
 
     stages, routes, mask_cfg = run_from_args(
         args, device, batch_size=args.batch_size, multi_gpu=args.multi_gpu,
-        read_workers=budget.workers)
+        read_workers=budget.workers, crop_cache_bytes=int(args.stage3_cache_gb * 2 ** 30))
     for s in stages:
         print(f'stage {s.n}    : {s.id}', flush=True)
     print(f'routes     : {" ".join(routes)}   mask {args.seg} '

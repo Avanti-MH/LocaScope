@@ -26,6 +26,7 @@ from typing import Any, ClassVar, Dict, List, Optional, Tuple, Union
 import torch
 
 from locascope.core.config.ConfigIdentity import IdentifiedConfig, register
+from locascope.core.slides.SlideReader import SlideReader
 from locascope.core.stage2_retrieval.RetrieverMergeBoxes import MERGE_RECIPES, RetrieverMergeBoxesConfig, timed_merge
 from locascope.core.stage2_retrieval.StageInterface import CandidateSet
 from locascope.core.stage3_localization.PointLocalizer import PointLocalizerConfig
@@ -126,19 +127,23 @@ class LocalizerCascadeList:
     order of the two passes and nothing else -- the lists are `merged_candidates`', every check an inner localizer's."""
     CONFIG: ClassVar[type] = LocalizerCascadeListConfig
 
-    def __init__(self, cfg: LocalizerCascadeListConfig, device: Optional[Union[str, torch.device]] = None) -> None:
+    def __init__(self, cfg: LocalizerCascadeListConfig, device: Optional[Union[str, torch.device]] = None,
+                 crop_cache_bytes: int = 0) -> None:
         if not isinstance(cfg, self.CONFIG):
             raise TypeError(f'{type(self).__name__} takes a {self.CONFIG.__name__} (a recipe of its method or a '
                             f'replace of one), got {type(cfg).__name__}')
         from locascope.core import stage3_localization                                   # noqa: PLC0415
         self.cfg: LocalizerCascadeListConfig = cfg
+        self.crop_cache_bytes: int = int(crop_cache_bytes)
         self.passes: Tuple[Tuple[CascadePass, Any], ...] = tuple(
             (p, stage3_localization.localizer_class(p.localizer)(p.localizer, device)) for p in (cfg.first, cfg.second))
         self.last_timing: Dict[str, float] = {}      # TEMPORARY (stage 3 timing split): the passes' last_timing key by key, plus merge_s
 
     def build(self, wsi: Any) -> 'LocalizerCascadeList':
+        # one reader for both passes: they share one cache and one budget
+        reader: SlideReader = wsi if isinstance(wsi, SlideReader) else SlideReader(wsi, cache_bytes=self.crop_cache_bytes)
         for _, loc in self.passes:
-            loc.build(wsi)
+            loc.build(reader)
         return self
 
     def localize(self, query: Any, cs: CandidateSet, topk: int) -> LocalizationResultSet:

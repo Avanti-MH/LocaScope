@@ -996,7 +996,8 @@ class Uni2PcaSegmenter(TissueSegmenter):
         Level 0 only in practice (`LEVEL`), and refused at a non-integer ds:
         `read_grid` reads such a level one region per call, and the region here
         is the whole scanned rectangle."""
-        from locascope.core.slides.SlideReader import SlideReader, integer_downsample
+        from locascope.core.slides.ReadGeometry import integer_downsample
+        from locascope.core.slides.SlideReader import SlideReader
 
         # A MIRAX level is ~2^L, not exactly (2.00007...): read it as the integer, as grey_sd_map does. The drift over a
         # whole scanned rectangle is a few level-0 px, against a 28 px cell at level 1. Farther than 1e-3 off: refused.
