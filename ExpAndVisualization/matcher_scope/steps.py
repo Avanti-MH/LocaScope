@@ -37,6 +37,10 @@ REASON_TEXT: Dict[str, str] = {
     'pred': f'host memory predicted over {HOST_CAP_GB:g} GB, next box not tried', 'index32': 'next tensor over PyTorch\'s 32-bit indexing',
     'slide': 'next box larger than the slide', 'time': f'step over {STEP_TIME_STOP_S:g} s of t_arm, larger boxes not run', 'cap': 'next box over the pixel cap',
     'error': 'the step failed with an error', 'read': 'the next box could not be read'}
+#: the short text of each stop tag the cost table shows a reader (same keys as REASON_TEXT)
+REASON_READER: Dict[str, str] = {
+    'pred': 'host memory (predicted)', 'mem': 'memory', 'index32': '32-bit index', 'slide': 'slide edge', 'time': 'time limit', 'cap': 'pixel cap', 'error': 'error',
+    'read': 'read failure'}
 
 
 def method_of(spec: str) -> str:

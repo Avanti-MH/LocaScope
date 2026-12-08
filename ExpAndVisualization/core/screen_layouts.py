@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Callable, Dict, List, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -99,6 +99,8 @@ def found_cells(long: pd.DataFrame) -> Cells:
 
 #: the metrics of a variants / grid cell: (header suffix, long column, whether it is a rank)
 GRID_METRICS: Tuple[Tuple[str, str, bool], ...] = (('found', 'rate_all_low', False),) + tuple((f'R@{k}', f'R@{k}_all_low', True) for k in KS)
+#: the R@K a grid shows in the .tex (table.md shows every K)
+TEX_GRID_KS: Tuple[int, ...] = (1, 10)
 
 
 def grid_cell(r: pd.Series, key: str, is_rank: bool) -> str:
@@ -110,19 +112,32 @@ def grid_cell(r: pd.Series, key: str, is_rank: bool) -> str:
     return ('≥ ' if r['rate_all_kind'] == LOWER_BOUND else '') + pct(float(r[key]))
 
 
-def grid_cells(long: pd.DataFrame, with_parts: bool) -> Cells:
-    """A line a row (in the order of `long`), then per col (in the order of `long`) the found rate and R@K; with `with_parts` a check / cross a part of PARTS
-    (a dash for a row with none: an FM) after the row label. The best of each metric column over the lines that have the number is bold (every tie)."""
+def grid_metrics(for_tex: bool) -> Tuple[Tuple[str, str, bool], ...]:
+    """The metrics a grid col shows: all of GRID_METRICS in table.md, the found rate and the R@K of TEX_GRID_KS in the .tex."""
+    return tuple(m for m in GRID_METRICS if not for_tex or m[0] == 'found' or int(m[0].split('@')[1]) in TEX_GRID_KS)
+
+
+def grid_cells(long: pd.DataFrame, with_parts: bool, for_tex: bool = False) -> Cells:
+    """A line a row (in the order of `long`), then per col (in the order of `long`) the found rate and R@K (`grid_metrics`); with `with_parts` a check / cross a part of
+    PARTS (a dash for a row with none: an FM) after the row label. The best of each metric column over the lines that have the number is bold (every tie). For the .tex
+    the header is two-level: the col name over its metrics ('Found (%)', 'R@K (%)'), the parts under 'Loss terms'."""
     rows: List[str] = list(dict.fromkeys(long['row']))
     cols: List[str] = list(dict.fromkeys(long['col']))
+    metrics: Tuple[Tuple[str, str, bool], ...] = grid_metrics(for_tex)
     cell: Dict[Tuple[str, str], pd.Series] = {(str(r['row']), str(r['col'])): r for _, r in long.iterrows()}
-    head: List[str] = ['Feature'] + (list(PARTS) if with_parts else []) + [f'{c} {name}' for c in cols for name, _, _ in GRID_METRICS]
+    head: List[str] = ['Feature'] + (list(PARTS) if with_parts else [])
+    groups: List[Tuple[str, int]] = []
+    if for_tex:
+        head += [f'{"Found" if name == "found" else name} (%)' for _ in cols for name, _, _ in metrics]
+        groups = [('', 1)] + ([('Loss terms', len(PARTS))] if with_parts else []) + [(c, len(metrics)) for c in cols]
+    else:
+        head += [f'{c} {name}' for c in cols for name, _, _ in metrics]
     best: Dict[Tuple[str, str], float] = {}
     c: str
     key: str
     is_rank: bool
     for c in cols:
-        for _, key, is_rank in GRID_METRICS:
+        for _, key, is_rank in metrics:
             seen: List[float] = [round(100 * float(cell[(r, c)][key]), 1) for r in rows
                                  if (r, c) in cell and not cell[(r, c)]['missing'] and not pd.isna(cell[(r, c)][key]) and not (is_rank and not cell[(r, c)]['ranked'])]
             best[(c, key)] = max(seen) if seen else float('nan')
@@ -132,7 +147,7 @@ def grid_cells(long: pd.DataFrame, with_parts: bool) -> Cells:
         parts: List[str] = [p for p in str(long[long['row'] == row]['parts'].iloc[0]).split(',') if p]
         cells: List[str] = [row] + ([DASH if not parts else '✓' if p in parts else '✗' for p in PARTS] if with_parts else [])
         for c in cols:
-            for _, key, is_rank in GRID_METRICS:
+            for _, key, is_rank in metrics:
                 if (row, c) not in cell:
                     cells.append(DASH)
                     continue
@@ -141,7 +156,7 @@ def grid_cells(long: pd.DataFrame, with_parts: bool) -> Cells:
                 top: bool = text not in (TODO, DASH) and round(100 * float(r1[key]), 1) == best[(c, key)]
                 cells.append(f'**{text}**' if top else text)
         out.append(cells)
-    return head, out
+    return Cells(head, out, groups)
 
 
 def routes_cells(long: pd.DataFrame) -> Cells:
@@ -174,11 +189,13 @@ class LayoutSpec:
     cells: Callable[[pd.DataFrame], Cells]
     text_cols: int                     # leading columns aligned left
     mid_cols: int = 0                  # then columns centred (the R / P / V marks); the rest right
+    tex_cells: Optional[Callable[[pd.DataFrame], Cells]] = None      # the cells of the .tex when they differ from table.md's
 
 
 LAYOUTS: Dict[str, LayoutSpec] = {
     'long': LayoutSpec(long_cells, 4), 'time': LayoutSpec(time_cells, 3), 'found': LayoutSpec(found_cells, 1),
-    'variants': LayoutSpec(partial(grid_cells, with_parts=True), 1, len(PARTS)), 'grid': LayoutSpec(partial(grid_cells, with_parts=False), 1),
+    'variants': LayoutSpec(partial(grid_cells, with_parts=True), 1, len(PARTS), partial(grid_cells, with_parts=True, for_tex=True)),
+    'grid': LayoutSpec(partial(grid_cells, with_parts=False), 1, 0, partial(grid_cells, with_parts=False, for_tex=True)),
     'routes': LayoutSpec(routes_cells, 1), 'main': LayoutSpec(main_cells, 1), 'stage3': LayoutSpec(stage3_cells, 1), 'size': LayoutSpec(size_cells, 1)}
 
 
@@ -215,9 +232,10 @@ def render(long: pd.DataFrame, pops: Dict[str, Population], layouts: Sequence[st
     for name in layouts:
         spec: LayoutSpec = LAYOUTS[name]
         cells: Cells = spec.cells(long)
-        n: int = len(cells[0])
         md += [f'## {name}', ''] + markdown(cells) + ['']
-        (out / f'table_{name}.tex').write_text(tex(cells, 'l' * spec.text_cols + 'c' * spec.mid_cols + 'r' * (n - spec.text_cols - spec.mid_cols)))
+        tex_cells: Cells = Cells(*(spec.tex_cells(long) if spec.tex_cells is not None else cells))
+        n: int = len(tex_cells.head)
+        (out / f'table_{name}.tex').write_text(tex(tex_cells, 'l' * spec.text_cols + 'c' * spec.mid_cols + 'r' * (n - spec.text_cols - spec.mid_cols)))
     (out / 'table.md').write_text('\n'.join(md) + '\n')
     print('\n'.join(md), flush=True)
 

@@ -21,7 +21,7 @@ from matplotlib.lines import Line2D      # noqa: E402
 from ExpAndVisualization.core.figures import style_axes                                              # noqa: E402
 from ExpAndVisualization.core.paths import report_root                                               # noqa: E402
 from ExpAndVisualization.core.table_render import Cells, markdown, tex                               # noqa: E402
-from ExpAndVisualization.matcher_scope.steps import (CRITERION, HEAD_X, PLOT_HEADS, REASON_TEXT, REGIMES, ROTATION, STALE,   # noqa: E402
+from ExpAndVisualization.matcher_scope.steps import (CRITERION, HEAD_X, PLOT_HEADS, REASON_READER, REASON_TEXT, REGIMES, ROTATION, STALE,   # noqa: E402
                                                      line_rows, load, method_of, points, stop_label)
 from locascope.cli.metrics.LocalizationAccuracy import CRITERIA                                      # noqa: E402
 
@@ -81,11 +81,22 @@ def right_at(pts: pd.DataFrame, head: str, k: int) -> float:
     return float(hit.iloc[0]['value']) if len(hit) else float('nan')
 
 
-def matcher_cells(pts: pd.DataFrame, search: pd.DataFrame, df: pd.DataFrame) -> Cells:
+def reader_stop(stop: str) -> str:
+    """The stop label of `steps.stop_label` ('<code> n/N') as '<REASON_READER text> (n/N)'; a dash for a line that was not stopped."""
+    if not stop:
+        return DASH
+    code: str
+    share: str
+    code, share = stop.split()
+    return f'{REASON_READER[code]} ({share})'
+
+
+def matcher_cells(pts: pd.DataFrame, search: pd.DataFrame, df: pd.DataFrame) -> Tuple[Cells, List[str]]:
     """One row a head of PLOT_HEADS: the box-search seconds with each of WORKERS workers, the largest 1:1 box and what stopped it, the share right at FIXED_KS (a dash where
-    the head has no number)."""
-    head: List[str] = (['Matcher'] + [f's/photo, {w} worker{"s" if w > 1 else ""}' for w in WORKERS] + ['Largest box at 1:1 (px)', 'Stopped by']
-                       + [f'Right at {2 ** k}×' for k in FIXED_KS])
+    the head has no number); the header has an upper level. Also the stop codes that appear, in order."""
+    head: List[str] = (['Matcher'] + [f'{w} worker{"s" if w > 1 else ""} (s)' for w in WORKERS] + ['Max 1:1 box (px)', 'Stopped by'] + [f'{2 ** k}×' for k in FIXED_KS])
+    groups: List[Tuple[str, int]] = [('', 1), ('s / photo', len(WORKERS)), ('', 2), ('Right (%) at shrink', len(FIXED_KS))]
+    codes: List[str] = []
     rows: List[List[str]] = []
     one: pd.DataFrame = df[(df['rotation'] == ROTATION) & (df['regime'] == '1to1')]
     h: str
@@ -100,8 +111,10 @@ def matcher_cells(pts: pd.DataFrame, search: pd.DataFrame, df: pd.DataFrame) -> 
         name: str = DISPLAY[h] + (' (tiled)' if line == 'tiled' else '')
         secs: List[str] = [DASH if math.isnan(seconds(search, arms[0], line, w)) else f'{seconds(search, arms[0], line, w):.1f}' for w in WORKERS]
         rights: List[str] = [DASH if math.isnan(right_at(pts, h, k)) else pct(right_at(pts, h, k)) for k in FIXED_KS]
-        rows.append([name] + secs + [str(box), stop or DASH] + rights)
-    return head, rows
+        if stop and stop.split()[0] not in codes:
+            codes.append(stop.split()[0])
+        rows.append([name] + secs + [str(box), reader_stop(stop)] + rights)
+    return Cells(head, rows, groups), codes
 
 
 def panel_grid(title: str) -> Tuple[Figure, List[Axes]]:
@@ -192,12 +205,14 @@ def plot_accuracy(pts: pd.DataFrame, regime: str, path: Path) -> None:
     plt.close(fig)
 
 
-def intro_lines(df: pd.DataFrame) -> List[str]:
-    """The paragraph under the title: where the data is from, the accuracy criterion, the rows left out."""
+def intro_lines(df: pd.DataFrame, codes: List[str]) -> List[str]:
+    """The paragraph under the title: where the data is from, the accuracy criterion, what each 'Stopped by' text of the table means (REASON_TEXT of `codes`), the rows left
+    out."""
     run: Dict[str, object] = json.loads((INPUT / 'run.json').read_text())
     stale: str = ', '.join(f'{h} {r} {ln}' for h, r, ln in STALE)
     return [f'Data: the scope run, {df["uid"].nunique()} photos, arm set {run["arm_set"]}, one cv2 thread; rotation mode {ROTATION} (the upright photo turned by 90 / 180 / 270).',
             f'Share right: {CRITERIA[CRITERION].title}.',
+            'Stopped by: ' + '; '.join(f'{REASON_READER[c]} = {REASON_TEXT[c]}' for c in codes) + ' (n/N: photos whose line ended this way of all photos).',
             f'Left out of the table and the figures: {stale} (measured before a fix of the matcher code, not rerun).', '']
 
 
@@ -207,8 +222,10 @@ def main() -> int:
     pts: pd.DataFrame = points(df)
     pts.to_csv(OUT / 'points_rot.tsv', sep='\t', index=False, float_format='%.6g')
     search: pd.DataFrame = pd.read_csv(INPUT / 'report' / f'search_time_{SEARCH_MODE}.tsv', sep='\t')
-    cells: Cells = matcher_cells(pts, search, df)
-    (OUT / 'table.md').write_text('\n'.join(['# matcher scope', ''] + intro_lines(df) + markdown(cells)) + '\n')
+    cells: Cells
+    codes: List[str]
+    cells, codes = matcher_cells(pts, search, df)
+    (OUT / 'table.md').write_text('\n'.join(['# matcher scope', ''] + intro_lines(df, codes) + markdown(cells)) + '\n')
     (OUT / 'table_matchers.tex').write_text(tex(cells, 'l' + 'r' * len(WORKERS) + 'r' + 'l' + 'r' * len(FIXED_KS)))
     regime: str
     for regime in REGIMES:

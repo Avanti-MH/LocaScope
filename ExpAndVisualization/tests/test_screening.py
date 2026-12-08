@@ -12,7 +12,7 @@ import pandas as pd
 from ExpAndVisualization.core import names, screen_layouts, screening
 from ExpAndVisualization.core.paths import TEST_OUT
 from ExpAndVisualization.core.screening import DATASETS, DEFAULT_S1, MISSING_S, Found, Population
-from ExpAndVisualization.core.table_render import tex_cell
+from ExpAndVisualization.core.table_render import Cells, tex, tex_cell
 from ExpAndVisualization.tests.harness import Checks
 
 S3_CASCADE: str = 'cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-'
@@ -135,6 +135,10 @@ def main() -> int:
     # names and cells
     ck.ok(names.tex_names('Sliding-Window Retrieval + WinViT vit1024') == r'\slidewin{} + \WinViT{} vit1024', 'tex_names')
     ck.ok(tex_cell('**97.1**') == r'\textbf{97.1}', 'tex_cell bold')
+    plain: Cells = Cells(['a', 'b', 'c'], [['1', '2', '3']])
+    grouped: Cells = Cells(['a', 'b', 'c'], [['1', '2', '3']], [('', 1), ('G', 2)])
+    ck.ok(r'\multicolumn' not in tex(plain, 'lrr') and r'\cmidrule' not in tex(plain, 'lrr'), 'tex without groups has no upper header')
+    ck.ok(r'\multicolumn{2}{c}{G}' in tex(grouped, 'lrr') and r'\cmidrule(lr){2-3}' in tex(grouped, 'lrr'), 'tex with groups has \\multicolumn and \\cmidrule')
     ck.ok(tex_cell('≥ 80.1') == r'$\ge$ 80.1', 'tex_cell >=')
     return ck.finish()
 
