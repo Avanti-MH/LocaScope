@@ -52,8 +52,9 @@ import torch
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 
+from locascope.core.backbones.EncoderTiles import own_tile
 from locascope.training.CoAE.CoFigure import Targets, n_channels, part_names, shared_moments, targets_of_views
-from locascope.training.CoAE.Config import CELLS_A_TOKEN, FM_GRIDS, LEVELS, MECHANISMS, VARIANTS, CoaeConfig
+from locascope.training.CoAE.Config import CELLS_A_TOKEN, FM_GRIDS, LEVELS, MECHANISMS, TRAIN_SETS, VARIANTS, CoaeConfig
 from locascope.training.CoAE.GpuSims import frames, simulate
 from locascope.training.CoAE.Losses import ChannelScale, StepContext, StepLosses, TargetBank, step_losses
 from locascope.training.CoAE import LogLayout as LL
@@ -100,6 +101,7 @@ def parse() -> argparse.Namespace:
     ap.add_argument('--mask', default=None, help='the mask recipe the places are drawn in (DataConfig.mask; MASK_RECIPES)')
     ap.add_argument('--draw-cache', default=None, help='whose cache the place draws are in (DataConfig.draw_cache)')
     ap.add_argument('--slides', type=int, default=None, help='the first this many training slides (DataConfig.slides; 0 = all)')
+    ap.add_argument('--train-set', choices=sorted(k for k in TRAIN_SETS if k), default=None, help="the training slides (Config.TRAIN_SETS: dataset, stain and forbidden together; not given = @pure-train's Ki67 slides); in the arm's name as .<code>")
     ap.add_argument('--epochs', type=int, default=None, help='TrainConfig.epochs (an epoch is the supply\'s steps: at most 448 at pool_cap 128, cell_parts 1; at most 359 at pool_cap 512, cell_parts 4: fewer where the screen drops places; config 3); 0 = the probe once, then stop')
     ap.add_argument('--warmup-epochs', type=float, default=None, help='linear warm-up in epochs, a fraction is fine (TrainConfig.warmup_epochs, config 1.0)')
     ap.add_argument('--cell-epoch', type=int, default=None, help='places of a (slide, rung) cell an epoch lists at most (DataConfig.cell_epoch; a smoke run lowers it)')
@@ -127,15 +129,18 @@ def make_cfg(a: argparse.Namespace) -> CoaeConfig:
         if unknown:
             raise ValueError(f'--sims: unknown simulator(s) {unknown}; known {tuple(sim_labs())}')
     fm = replace(c.fm, lora=a.lora, **given(encoder=a.encoder, weights_dtype=a.fm_dtype))
+    train_set: Dict[str, Any] = {} if a.train_set is None else {
+        'dataset': TRAIN_SETS[a.train_set].dataset, 'stain': TRAIN_SETS[a.train_set].stain, 'forbidden': TRAIN_SETS[a.train_set].forbidden}
     data = replace(c.data, **given(places=a.places, mask=a.mask, draw_cache=a.draw_cache, slides=a.slides, cell_epoch=a.cell_epoch,
-                                   pool_cap=a.pool_cap, cell_parts=a.cell_parts, level=a.level, mechanism=a.mechanism, sims=sims))
+                                   pool_cap=a.pool_cap, cell_parts=a.cell_parts, level=a.level, mechanism=a.mechanism, sims=sims),
+                **train_set)
     train = replace(c.train, **given(epochs=a.epochs, warmup_epochs=a.warmup_epochs, seed=a.seed))
     head = replace(c.head, **given(variant=a.variant, w_pool=a.w_pool, pool_cells=a.pool_cells, w_recon=a.w_recon, w_nce=a.w_nce,
                                    w_vnce=a.w_vnce, w_hnce=a.w_hnce, w_dnce=a.w_dnce, w_lnce=a.w_lnce, tau=a.tau))
     model = replace(c.model, cls_residual=a.cls_residual, **given(noise=a.noise))
     probe = replace(c.probe, **given(slides=a.probe_slides, places=a.probe_places))
     signals: Optional[Tuple[str, ...]] = tuple(a.signals.split(',')) if a.signals else None  # an unknown name: CoaeConfig.__post_init__ names it
-    cofig = replace(c.cofig, out_cells=CELLS_A_TOKEN * FM_GRIDS.get(fm.encoder, 0), **given(signals=signals))   # an unknown encoder: likewise
+    cofig = replace(c.cofig, out_cells=CELLS_A_TOKEN * FM_GRIDS.get(fm.encoder, 0), tile=own_tile(fm.encoder), **given(signals=signals))   # an unknown encoder: likewise
     return replace(c, fm=fm, data=data, train=train, head=head, model=model, cofig=cofig, probe=probe)
 
 
@@ -413,8 +418,7 @@ def main() -> int:
 
     probe: Optional[Probe] = None
     if rank == 0:                                                      # the probe: slides never trained on, one fixed set for every measure
-        val: Supply = Supply(replace(cfg, data=replace(cfg.data, dataset=cfg.probe.dataset, slides=cfg.probe.slides)),
-                             0, 1, device, workers=a.workers, say=say, pool=False)
+        val: Supply = Supply(replace(cfg, data=cfg.probe_data), 0, 1, device, workers=a.workers, say=say, pool=False)
         both = set(val.names) & set(supply.names)
         if both:
             raise ValueError(f'{sorted(both)[:3]} ... are probe slides AND training slides')

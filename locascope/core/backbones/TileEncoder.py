@@ -53,6 +53,7 @@ from torchvision import transforms                          # noqa: E402
 from locascope.core.config.ConfigIdentity import (IdentifiedBuild, IdentifiedConfig,  # noqa: E402
                             config_from,
                             ModelConfig)
+from locascope.core.backbones.EncoderTiles import DEFAULT_TILE, own_tile            # noqa: E402,F401
 
 
 _INTERPOLATION = {
@@ -514,12 +515,9 @@ class TransformConfig(IdentifiedConfig):
         return apply
 
 
-#: The tile every encoder's own transform is made for (stage 1 routes on it, the bench's arms read it).
-DEFAULT_TILE: int = 256
-
 #: The patch size (px) of the ViT encoders that may read a tile at its own size (`TileEncoderConfig.transform_for_tile`), by registered name.
-#: An encoder not listed here reads the default tile only.
-TILE_PATCH_PX: Dict[str, int] = {'uni2': 14, 'gigapath': 16}
+#: An encoder not listed here reads its own tile only (`EncoderTiles`).
+TILE_PATCH_PX: Dict[str, int] = {'uni2': 14, 'gigapath': 16, 'uni': 16}
 
 
 @dataclass(frozen=True)
@@ -637,11 +635,11 @@ class TileEncoderConfig(IdentifiedConfig):
         """The transform this encoder reads a tile of `tile_size` px with. The default tile: its own, unchanged. Another size: the tile at its
         own size, not resized, its side cut at the centre to a whole number of patches (uni2, patch 14: 1024 -> 1022; gigapath, patch 16: 1024).
         The transform is part of the encoder's identity, so a feature store of one tile size is never read as another's."""
-        if int(tile_size) == DEFAULT_TILE:
+        if int(tile_size) == self.own_tile:
             return self.transform
         name: str = self.arm_name
         if name not in TILE_PATCH_PX:
-            raise ValueError(f'{name or type(self).__name__} reads {DEFAULT_TILE} px tiles only; the encoders that read a tile at its own size '
+            raise ValueError(f'{name or type(self).__name__} reads {self.own_tile} px tiles only; the encoders that read a tile at its own size '
                              f'are {", ".join(sorted(TILE_PATCH_PX))}')
         patch: int = TILE_PATCH_PX[name]
         crop: int = int(tile_size) // patch * patch
@@ -650,13 +648,18 @@ class TileEncoderConfig(IdentifiedConfig):
         import dataclasses as _dc
         return _dc.replace(self.transform, scale_size=int(tile_size), crop_size=crop)
 
+    @property
+    def own_tile(self) -> int:
+        """The tile this encoder reads by default (EncoderTiles.own_tile of its registered name)."""
+        return own_tile(self.arm_name)
+
     def for_tile(self, tile_size: int) -> 'TileEncoderConfig':
         """This config reading tiles of `tile_size` px: its transform from `transform_for_tile`, and its batch cut by the tokens a tile now has
-        (`batch_size * (256 / tile_size)^2`, at least 1) so a big tile does not run the card out of memory. The default tile: this config itself."""
-        if int(tile_size) == DEFAULT_TILE:
+        (`batch_size * (own_tile / tile_size)^2`, at least 1) so a big tile does not run the card out of memory. The own tile: this config itself."""
+        if int(tile_size) == self.own_tile:
             return self
         import dataclasses as _dc
-        batch: int = max(1, self.batch_size * DEFAULT_TILE * DEFAULT_TILE // (int(tile_size) * int(tile_size)))
+        batch: int = max(1, self.batch_size * self.own_tile * self.own_tile // (int(tile_size) * int(tile_size)))
         return _dc.replace(self, transform=self.transform_for_tile(tile_size), batch_size=batch)
 
     def build(self, device: torch.device, **kw) -> 'TileEncoder':
@@ -1564,6 +1567,7 @@ class TileEncoder(IdentifiedBuild):
 _IMPLEMENTATIONS = {
     'gigapath':    'locascope.core.backbones.GigaPath',
     'uni2':        'locascope.core.backbones.Uni2',
+    'uni':         'locascope.core.backbones.Uni',
     'conch_vit':   'locascope.core.backbones.ConchVit',
     'convnext_v2': 'locascope.core.backbones.ConvNeXtV2',
 }

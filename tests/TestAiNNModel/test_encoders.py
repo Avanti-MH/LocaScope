@@ -55,6 +55,8 @@ import numpy as np                                               # noqa: E402
 
 from locascope.core.config.ConfigIdentity import weights_id                            # noqa: E402
 from locascope.core.networks.Features import check_layer_tokens                          # noqa: E402
+from locascope.core.backbones.EncoderTiles import own_tile                                # noqa: E402
+from locascope.training.CoAE.Config import CELLS_A_TOKEN, FM_GRIDS                        # noqa: E402
 from locascope.core.backbones.TileEncoder import (TileEncoder, TileEncoderConfig,    # noqa: E402
                              admissible_poolings, encoder_config,
                              encoder_names, pool_slots, pooling_kinds)
@@ -87,6 +89,10 @@ ENCODERS = {
         over={},
         dim=1536, feat_hw=(16, 16), num_prefix=9,
         local=_WEIGHTS / 'UNI2-h' / 'pytorch_model.bin'),
+    'uni': dict(
+        over={},
+        dim=1024, feat_hw=(14, 14), num_prefix=1,
+        local=None),
     'conch_vit': dict(
         over={'head': 'trunk'},
         dim=768, feat_hw=(28, 28), num_prefix=1,
@@ -286,7 +292,7 @@ def t_token_count_agrees_with_spec(enc, name, spec):
     sit between the CLS and the patches, and getattr(m, num_prefix_tokens, 1)
     would have said 1.
     """
-    toks = enc.tokens(_tiles())
+    toks = enc.tokens(_tiles(size=enc.cfg.own_tile))
     h, w = enc.model_spec.feat_hw
     want = (2, h * w + enc.model_spec.num_prefix, enc.model_spec.dim)
     assert tuple(toks.shape) == want, f'{tuple(toks.shape)}, expected {want}'
@@ -305,7 +311,7 @@ def t_features_are_the_cls_slot(enc, name, spec):
     them, and both run at the same dtype -- comparing an fp16 pooled feature
     against an fp32 shipped one measures precision and blames the pooling.
     """
-    tiles = _tiles()
+    tiles = _tiles(size=enc.cfg.own_tile)
     shipped = F.normalize(enc(tiles).float(), dim=-1)
     slots = pooling_kinds(enc.tokens(tiles), 'cls', enc.model_spec)
     pooled = F.normalize(slots[:, 0].float(), dim=-1)
@@ -322,7 +328,7 @@ def t_pooled_matches_pool_slots(enc, name, spec):
     five were named would store vectors under the wrong labels, and a rotated
     query would then be matched slot-for-slot against the wrong cells.
     """
-    tiles = _tiles()
+    tiles = _tiles(size=enc.cfg.own_tile)
     cfg = enc.cfg
     checked = []
     for mode in ('cls', 'rings3', 'grid2x2'):
@@ -360,7 +366,7 @@ def t_spatial_is_the_tokens_laid_out(enc, name, spec):
     transposed has identical shape, identical statistics, and is wrong. On a
     square grid nothing else catches it.
     """
-    tiles = _tiles()
+    tiles = _tiles(size=enc.cfg.own_tile)
     toks = enc.tokens(tiles)                       # [N, T, D]
     smap = enc.spatial(tiles)                      # [N, D, H, W]
     h, w = enc.model_spec.feat_hw
@@ -389,7 +395,7 @@ def t_layer_tokens_gate_passes_and_catches(enc, name, spec):
       prefix    patches first and prefix after, the order reversed
 
     A gate that also passed those would be checking nothing."""
-    patches = torch.from_numpy(np.stack(_tiles()))
+    patches = torch.from_numpy(np.stack(_tiles(size=enc.cfg.own_tile)))
     (same, decoy), ok = check_layer_tokens(enc, patches)
     assert ok, f'real layer_tokens refused: last {same:.6f}, decoy {decoy:.6f}'
 
@@ -446,7 +452,7 @@ def t_an_inadmissible_pooling_is_refused(enc, name, spec):
     cfg = encoder_config(name, **spec['over'])
     _, drop = admissible_poolings(cfg, WANTED)
     h, w = spec['feat_hw']
-    toks = enc.tokens(_tiles())
+    toks = enc.tokens(_tiles(size=enc.cfg.own_tile))
 
     refused, accepted = [], []
     for mode in (m for m in drop if m.startswith('grid')):
@@ -556,7 +562,7 @@ def t_conch_attn_pool_refuses_a_token_pooling(dev, dtype):
     return 'refused at config time'
 
 
-def t_bf16_is_the_coae_fm(enc, dev: torch.device) -> str:
+def t_bf16_is_the_coae_fm(enc, name: str, dev: torch.device) -> str:
     """The bf16 encoder's CLS token must BE the CoAE network's FM CLS, bit for bit.
 
     Two forwards written by different code over the same weights in the same numerics: timm's `model(batch)` through
@@ -565,8 +571,10 @@ def t_bf16_is_the_coae_fm(enc, dev: torch.device) -> str:
     """
     from locascope.training.CoAE.Config import FmConfig        # noqa: PLC0415
     from locascope.training.CoAE.Model import FmTokens         # noqa: PLC0415
-    fm: FmTokens = FmTokens(FmConfig(encoder='uni2', layers=(1.0,), weights_dtype='bf16'), dev, False, 256)
-    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, 256, 256, 3), dtype=np.uint8))
+    tile: int = own_tile(name)
+    fm: FmTokens = FmTokens(FmConfig(encoder=name, layers=(1.0,), weights_dtype='bf16'), dev, False, tile)
+    assert fm.grid == FM_GRIDS[name] and fm.field_px == tile and fm.field_px % (CELLS_A_TOKEN * fm.grid) == 0, (fm.grid, fm.field_px)
+    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, tile, tile, 3), dtype=np.uint8))
     tok: torch.Tensor = enc.tokens(x)
     with torch.no_grad():
         _, cls_fm, _ = fm(x.to(dev))
@@ -582,7 +590,8 @@ def t_trunk_is_the_forward(enc: TileEncoder, name: str) -> str:
     The block-by-block forward is written by hand beside timm's `model(batch)`; a scorer that goes through it keeps its ids, so
     there is no tolerance. An encoder without a trunk stage must refuse.
     """
-    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, 256, 256, 3), dtype=np.uint8))
+    tile: int = own_tile(name)
+    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, tile, tile, 3), dtype=np.uint8))
     xd: torch.Tensor = x.to(enc.device)
     if type(enc)._trunk_forward is TileEncoder._trunk_forward:
         rejects(lambda: enc.trunk(xd), f'{name} has no trunk stage')
@@ -608,16 +617,18 @@ def t_trunk_is_the_forward(enc: TileEncoder, name: str) -> str:
     return f'{tuple(tok.shape)} tokens and features equal bit for bit; memory hit once, none after release'
 
 
-def t_shared_fm_is_the_fm(dev: torch.device) -> str:
+def t_shared_fm_is_the_fm(name: str, dev: torch.device) -> str:
     """A CoAE FM that reads a shared trunk must hand its network what its own forward handed it, bit for bit; the FM encoder of
     the same pool, asked outside the network's autocast (as the whole-photo scorer asks), must find the same run.
     """
     from locascope.core.stage2_retrieval.Retriever import EncoderPool  # noqa: PLC0415
     from locascope.training.CoAE.Config import FmConfig                # noqa: PLC0415
     from locascope.training.CoAE.Model import FmTokens                 # noqa: PLC0415
-    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, 256, 256, 3), dtype=np.uint8))
+    tile: int = own_tile(name)
+    x: torch.Tensor = torch.from_numpy(np.random.default_rng(0).integers(0, 256, (8, tile, tile, 3), dtype=np.uint8))
     xd: torch.Tensor = x.to(dev)
-    fm: FmTokens = FmTokens(FmConfig(encoder='uni2', weights_dtype='bf16'), dev, False, 256)
+    fm: FmTokens = FmTokens(FmConfig(encoder=name, weights_dtype='bf16'), dev, False, tile)
+    assert fm.grid == FM_GRIDS[name] and fm.field_px == tile and fm.field_px % (CELLS_A_TOKEN * fm.grid) == 0, (fm.grid, fm.field_px)
     a_layers: list
     a_cls: torch.Tensor
     a_avg: torch.Tensor
@@ -627,7 +638,7 @@ def t_shared_fm_is_the_fm(dev: torch.device) -> str:
     with torch.no_grad(), torch.autocast('cuda', dtype=torch.bfloat16):
         a_layers, a_cls, a_avg = fm(xd)
     pool: EncoderPool = EncoderPool(dev, share_trunks=True)
-    assert fm.share(pool), 'a frozen uni2 FM was not shared'
+    assert fm.share(pool), f'a frozen {name} FM was not shared'
     with torch.no_grad(), torch.autocast('cuda', dtype=torch.bfloat16):
         b_layers, b_cls, b_avg = fm(xd)
     assert len(a_layers) == len(b_layers) == len(fm.blocks), 'another number of layers'
@@ -636,14 +647,14 @@ def t_shared_fm_is_the_fm(dev: torch.device) -> str:
         assert torch.equal(a_layers[i], b_layers[i]), f'layer {fm.blocks[i]} differs: max |d| {float((a_layers[i] - b_layers[i]).abs().max()):.6e}'
     assert torch.equal(a_cls, b_cls), f'cls_fm differs: max |d| {float((a_cls - b_cls).abs().max()):.6e}'
     assert torch.equal(a_avg, b_avg), f'avg_fm differs: max |d| {float((a_avg - b_avg).abs().max()):.6e}'
-    cfg: TileEncoderConfig = encoder_config('uni2', pooling='cls_avg').with_model(dtype='bf16')
+    cfg: TileEncoderConfig = encoder_config(name, pooling='cls_avg').with_model(dtype='bf16')
     enc: TileEncoder = pool.get(cfg)
     hits: int = enc.trunk_memory.hits
     shared: torch.Tensor = enc.batch_features(xd)
     assert enc.trunk_memory.hits == hits + 1, 'the encoder did not find the run the network made'
     own: torch.Tensor = EncoderPool(dev).get(cfg).features(x)
     assert torch.equal(shared, own), f'the shared encoder differs from a private one: max |d| {float((shared - own).abs().max()):.6e}'
-    lora: FmTokens = FmTokens(FmConfig(encoder='uni2', lora=True), dev, False, 256)
+    lora: FmTokens = FmTokens(FmConfig(encoder=name, lora=True), dev, False, tile)
     assert not lora.share(pool), 'a LoRA FM was shared'
     return f'{len(a_layers)} layers, cls_fm, avg_fm equal bit for bit; the encoder reused the run; LoRA kept its own'
 
@@ -726,9 +737,9 @@ def run_encoder(name, dev, dtype, dual_load: bool):
     for label, fn in _MODEL_CHECKS:
         check(f'{name}: {label}', lambda f=fn: f(enc, name, spec))
     check(f'{name}: trunk is the forward', lambda: t_trunk_is_the_forward(enc, name))
-    if name == 'uni2' and dtype == 'bf16':
-        check(f'{name}: bf16 is the CoAE FM', lambda: t_bf16_is_the_coae_fm(enc, dev))
-        check(f'{name}: a shared FM is the FM', lambda: t_shared_fm_is_the_fm(dev))
+    if name in FM_GRIDS and dtype == 'bf16':
+        check(f'{name}: bf16 is the CoAE FM', lambda: t_bf16_is_the_coae_fm(enc, name, dev))
+        check(f'{name}: a shared FM is the FM', lambda: t_shared_fm_is_the_fm(name, dev))
     _free(enc)
 
     if name == 'conch_vit':

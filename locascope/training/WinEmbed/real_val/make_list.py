@@ -131,8 +131,9 @@ REAL_VAL_LISTS: Dict[str, ListRecipe] = {
 }
 
 
-#: The list an encoder's training observes, by the FM the encoder reads: `uni2` and `Uni2CoAE+<arm>` -> uni2, `gigapath` and `GigaCoAE+<arm>` -> gigapath.
-REAL_VAL_OF_FM: Dict[str, str] = {'uni2': 'uni2-slidewin-inregion_found50_missed50', 'gigapath': 'gigapath-winembed-inregion_found50_missed50'}
+#: The list an encoder's training observes, by the FM the encoder reads: `uni2` and `Uni2CoAE+<arm>` -> uni2, `gigapath` and `GigaCoAE+<arm>` -> gigapath, `uni` and `UniCoAE+<arm>` -> the uni2 list (the same photos; observed, not selected on).
+REAL_VAL_OF_FM: Dict[str, str] = {'uni2': 'uni2-slidewin-inregion_found50_missed50', 'gigapath': 'gigapath-winembed-inregion_found50_missed50',
+                                  'uni': 'uni2-slidewin-inregion_found50_missed50'}
 
 
 def real_val_of(encoder: str) -> str:

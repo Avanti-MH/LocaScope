@@ -40,7 +40,8 @@
 #    COAE_SEED=<n>                   (config 0)      the training seed (a repeat of an arm)                                   --seed       .seed<n>
 #    COAE_CAP=<n>                    128             the pool: places a (slide, rung) cell keeps for the whole training       --pool-cap   .pool<n>  (the formal arm 512)
 #    COAE_SLIDES=<n>                 (all)           train on the first n slides only                                         --slides     .slides<n>
-#    COAE_EPOCHS=<n>                 (config 3)      TrainConfig.epochs; 0 = build the probe, measure once, stop; the formal arm 12   --epochs  .epochs<n>
+#    COAE_TRAINSET=<code>            (@pure-train Ki67)  the training slides (Config.TRAIN_SETS)                            --train-set  .<code>, dir -<code>
+#    COAE_EPOCHS=<n>                 (config 3)     TrainConfig.epochs; 0 = build the probe, measure once, stop; the formal arm 12   --epochs  .epochs<n>
 #    COAE_FM_DTYPE=<fp32|bf16>       (see right)     (no name part) the FM's weight dtype  --fm-dtype: not given = bf16, but fp32 when
 #                                                    COAE_CAP is given (the formal arm) or COAE_LORA=1 (LoRA needs fp32)
 #    COAE_COMPILE=0                  1               (no name part) no torch.compile on the FM's forward                       --no-compile
@@ -76,7 +77,7 @@ NOISE="${COAE_NOISE:-}" POOL="${COAE_POOL:-}" ENCODER="${COAE_ENCODER:-}" LORA="
 NCE="${COAE_NCE:-0}" VNCE="${COAE_VNCE:-0}" HNCE="${COAE_HNCE:-0}" DNCE="${COAE_DNCE:-0}" LNCE="${COAE_LNCE:-0}" WRECON="${COAE_WRECON:-}" SEED="${COAE_SEED:-}"
 WVNCE="${COAE_WVNCE:-}" SIGNALS_="${COAE_SIGNALS:-}"
 W_NCE=0.5 W_VNCE=0.5 W_TWIN=0.5 W_HNCE=0.5                                  # the contrasts' weights (tau: the config's 0.1)
-EPOCHS="${COAE_EPOCHS:-}" WARMUP="${COAE_WARMUP:-}" CAP="${COAE_CAP:-}" SLIDES="${COAE_SLIDES:-}" RESUME="${COAE_RESUME:-}"
+EPOCHS="${COAE_EPOCHS:-}" WARMUP="${COAE_WARMUP:-}" CAP="${COAE_CAP:-}" SLIDES="${COAE_SLIDES:-}" RESUME="${COAE_RESUME:-}" TRAINSET="${COAE_TRAINSET:-}"
 COMPILE="${COAE_COMPILE:-1}"
 FM_DTYPE="${COAE_FM_DTYPE:-}"
 if [[ -z $FM_DTYPE ]]; then                                                    # the formal arm (and LoRA) in full precision, the experiments in bf16
@@ -114,6 +115,7 @@ FLAGS=" --level $LEVEL --mechanism $MECH --variant $VARIANT --places $PLACES --p
 [[ $HNCE == 1 ]]  && FLAGS+=" --w-hnce $W_HNCE"
 [[ -n $SEED ]]    && FLAGS+=" --seed $SEED"
 [[ -n $SLIDES ]]  && FLAGS+=" --slides $SLIDES"
+[[ -n $TRAINSET ]] && FLAGS+=" --train-set $TRAINSET"
 FLAGS+=" --fm-dtype $FM_DTYPE"
 [[ $COMPILE == 0 ]] && FLAGS+=" --no-compile"
 [[ -n $EPOCHS ]]  && FLAGS+=" --epochs $EPOCHS"
@@ -132,6 +134,7 @@ echo "  arm $ARM (directory $DIR) -> $OUT"
 if [[ $VNCE == only ]]; then SHOW_RECON=0 SHOW_POOL=0; else SHOW_RECON=${WRECON:-config 1} SHOW_POOL=${WPOOL:-config 1}; fi
 echo "  content: w_recon $SHOW_RECON, w_pool $SHOW_POOL"
 echo "  contrasts: nce $NCE (w_nce $W_NCE), vnce $VNCE (w_vnce $W_VNCE; only: 1), hnce $HNCE (w_hnce $W_HNCE), dnce $DNCE and lnce $LNCE (w_twin $W_TWIN), seed ${SEED:-config}, wvnce ${WVNCE:-off}, signals ${SIGNALS_:-default}"
+echo "  training set: ${TRAINSET:-default (@pure-train, Ki67)}"
 echo "  FM weights $FM_DTYPE, compile $([[ $COMPILE == 0 ]] && echo off || echo on)"
 echo "  train.py$FLAGS"
 shm() { echo "  /dev/shm $1: $(find /dev/shm -maxdepth 1 -name 'psm_*' -user "$USER" -printf '%s\n' 2>/dev/null | awk '{n++; b+=$1} END{printf "%d psm_ blocks of %s, %.2f GB", n, ENVIRON["USER"], b/1e9}'); node $(df -h /dev/shm | awk 'NR==2{print $3" used of "$2}')"; }   # the Supply's boards (ours only; other users' blocks share the node): listed, never removed here

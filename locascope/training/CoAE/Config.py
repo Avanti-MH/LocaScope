@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from locascope.core.backbones.EncoderTiles import own_tile
+
 #: Real photos (ki67_with_photo) only validate: no slide of it is trained on (DataConfig.forbidden), no setting here is chosen from
 #: them, and nothing of the training flow reads them.
 
@@ -27,8 +29,8 @@ SIGNALS: Tuple[str, ...] = ('localphase', 'congruency', 't_weighted')
 #: loss on plain intensity)
 SIGNAL_CODES: Dict[str, str] = {'localphase': 'lp', 'congruency': 'pc', 't_weighted': 'tw', 'grey': 'grey'}
 #: the side of each FM's patch-token grid on its own input (Model.FmTokens checks it against the encoder: crop_size // patch_size)
-FM_GRIDS: Dict[str, int] = {'gigapath': 14, 'uni2': 16}
-#: Co-figure cells along a token's side: a cell is field_px / (CELLS_A_TOKEN x grid) px -- 8 px for both encoders, phasetiles' cell
+FM_GRIDS: Dict[str, int] = {'gigapath': 14, 'uni2': 16, 'uni': 14}
+#: Co-figure cells along a token's side: a cell is field_px / (CELLS_A_TOKEN x grid) px -- 8 px for every FM, phasetiles' cell
 CELLS_A_TOKEN: int = 2
 #: How the views of a place share their targets: `dep` the Co-figure and cls' targets only among the twins of a slot; `ind` both one
 #: for the whole place (the views unaligned); `mix` the Co-figure as `dep`, cls' as `ind`.
@@ -118,8 +120,8 @@ class CoFigureConfig:
     taper_px:  int               = 32
     t_band:    Tuple[int, int]   = (1, 8)                        # band-pass image 't_weighted': rings (cycles / 256 px); name stays: stored in checkpoints (plan B, .claude/changespec/WAITING.md)
     cell:      int               = 8
-    tile:      int               = 256
-    align:     bool              = True
+    tile:      int               = 256                               # the FM's own tile (EncoderTiles); set with the FM
+    align:     bool             = True
     frame:     str               = 'scan'
     out_cells: int               = 28                                # the side of the targets and of the decoder's output: CELLS_A_TOKEN x the FM's token grid (CoaeConfig checks), spread over the FM's field
 
@@ -130,9 +132,9 @@ class DataConfig:
     GPUs and levels), each as `slots` groups of views (slot 0 canonical, slot 1 perturbed at `level`; `level` '0' = only slot 0), a
     view a source (the scan and `sims` simulated, photometric only) in each group: places x slots x (1 + sims) tiles a step. The
     views of a group are twins (one geometry, one perturbation drawn for all of them) when `mechanism` is `dep` or `mix`; with `ind`
-    each source of the perturbed group draws its own. The training slides: the `stain` slides of `dataset` (the virtual
-    `@pure-train`: ki67_pure's train split, 100 Ki67 slides); a slide of `forbidden` (ki67_with_photo: its photos are the validation)
-    is refused. `scale`, `turn_deg` and `shift_px` are the OUTER FRAME: the footprint of a place and `read_px` follow them, and no
+    each source of the perturbed group draws its own. The training slides: the `stain` slides of `dataset` ('' = every
+    stain of it); an arm's training set (`TRAIN_SETS`) gives `dataset`, `stain` and `forbidden` together; a slide registered in a
+    dataset of `forbidden`, or listed by a virtual one there, is refused (ki67_with_photo: its photos validate). `scale`, `turn_deg` and `shift_px` are the OUTER FRAME: the footprint of a place and `read_px` follow them, and no
     perturbation level (LEVELS) may exceed them.
 
     THE PLACES (Supply): every place `sampler` (a TileSampler recipe) takes on the disjoint lattice of each rung ds 1, 2, 4 ..
@@ -249,8 +251,9 @@ class TrainConfig:
 class ProbeConfig:
     """The probe (spec.md §6): places of slides that are never trained on and have no real photo, each as fixed views."""
     dataset: str               = '@pure-half-val'
-    slides:  int               = 0                       # the first this many of its `data.stain` slides (0 = all: 10 Ki67)
-    rungs:   Tuple[float, ...] = (1.0, 2.0, 4.0, 8.0)
+    slides:  int               = 0                       # the first this many of its `stain` slides (0 = all: 10 Ki67)
+    stain:   str               = 'Ki67'                  # the probe's slides: the `stain` slides of `dataset` ('' = every stain); its own, so an arm trained on more stains keeps the Ki67 probe
+    rungs:  Tuple[float, ...] = (1.0, 2.0, 4.0, 8.0)
     places:  int               = 64                      # a (slide, rung) cell; a cell with fewer is left out
     ood:     Tuple[str, ...]   = (                       # sources no arm trains on (Sims.parse_variant on bench-real's base)
         'ood-heavy|defocus_radius=3|noise_sigma=6.0|chromatic_shift=5|color_temp_range=-0.25..0.25',      # display name `lab + strong`
@@ -313,7 +316,7 @@ def _weight_part(t: LossTerm) -> NamePart:
 
 def _encoder_updates(name: str) -> Updates:
     """An encoder's setting: the Co-figure's cells follow the FM's token grid (as train.make_cfg)."""
-    return {('fm', 'encoder'): name, ('cofig', 'out_cells'): CELLS_A_TOKEN * FM_GRIDS.get(name, 0)}
+    return {('fm', 'encoder'): name, ('cofig', 'out_cells'): CELLS_A_TOKEN * FM_GRIDS.get(name, 0), ('cofig', 'tile'): own_tile(name)}
 
 
 def _sims_of(text: str) -> Updates:
@@ -343,6 +346,41 @@ def _signals_of(text: str) -> Updates:
 SIGNALS_PART: NamePart = NamePart(lambda c: tuple(c.cofig.signals), SIGNALS, _signals_text, 'sig' + SIGNALS_RE, _signals_of)
 
 
+@dataclass(frozen=True)
+class TrainSet:
+    """The training slides of an arm: the `stain` slides ('' = every stain) of `dataset`, none of `forbidden` (dataset ids, virtual
+    ones too: every slide they list is refused)."""
+    dataset:   str
+    stain:     str
+    forbidden: Tuple[str, ...]
+
+
+#: an arm's training set -> its code (`.<code>` in the arm, `-<code>` in the directory); '' is DataConfig's defaults, never written
+TRAIN_SETS: Dict[str, TrainSet] = {
+    '': TrainSet('@pure-train', 'Ki67', ('ki67_with_photo',)),
+    'ki67he50': TrainSet('@pure-train-50each', '', ('ki67_with_photo', 'plism')),
+}
+
+
+def train_set_code(c: CoaeConfig) -> str:
+    """The code of the arm's training set; ValueError when (dataset, stain, forbidden) is no entry of TRAIN_SETS: no name says it."""
+    have: TrainSet = TrainSet(c.data.dataset, c.data.stain, tuple(c.data.forbidden))
+    for code, ts in TRAIN_SETS.items():
+        if ts == have:
+            return code
+    raise ValueError(f'the training set {have} is not in TRAIN_SETS: a name cannot say it')
+
+
+def _train_set_updates(code: str) -> Updates:
+    ts: TrainSet = TRAIN_SETS[code]
+    return {('data', 'dataset'): ts.dataset, ('data', 'stain'): ts.stain, ('data', 'forbidden'): ts.forbidden}
+
+
+#: the training set off the default: the same part in the code and the directory (the last of each, so no name made so far moves)
+TRAIN_SET_PART: NamePart = NamePart(train_set_code, '', str,
+                                    '(' + '|'.join(sorted((k for k in TRAIN_SETS if k), key=len, reverse=True)) + ')', _train_set_updates)
+
+
 #: the modifiers, in the order they are written
 NAME_PARTS: Tuple[NamePart, ...] = (
     NamePart(lambda c: c.data.mechanism, 'mix', str, '(dep|ind)', lambda g: {('data', 'mechanism'): g}),
@@ -359,7 +397,7 @@ NAME_PARTS: Tuple[NamePart, ...] = (
     NamePart(lambda c: c.data.slides, 0, lambda v: f'slides{v}', 'slides(\\d+)', lambda g: {('data', 'slides'): int(g)}),
     NamePart(lambda c: c.train.epochs, 3, lambda v: f'epochs{v}', 'epochs(\\d+)', lambda g: {('train', 'epochs'): int(g)}),
     NamePart(lambda c: c.train.seed, 0, lambda v: f'seed{v}', 'seed(\\d+)', lambda g: {('train', 'seed'): int(g)}),
-    SIGNALS_PART)
+    SIGNALS_PART, TRAIN_SET_PART)
 
 
 def _vnce_only(c: CoaeConfig) -> bool:
@@ -401,7 +439,7 @@ DIR_PARTS: Tuple[NamePart, ...] = (
     NamePart(lambda c: c.data.pool_cap, 128, lambda v: f'cap{v}', 'cap(\\d+)', lambda g: {('data', 'pool_cap'): int(g)}),
     NamePart(lambda c: c.data.slides, 0, lambda v: f'slides{v}', 'slides(\\d+)', lambda g: {('data', 'slides'): int(g)}),
     NamePart(lambda c: c.train.epochs, 3, lambda v: f'epochs{v}', 'epochs(\\d+)', lambda g: {('train', 'epochs'): int(g)}),
-    SIGNALS_PART)
+    SIGNALS_PART, TRAIN_SET_PART)
 
 
 def read_parts(parts: Tuple[NamePart, ...], text: str, sep: str) -> Updates:
@@ -476,6 +514,8 @@ class CoaeConfig:
             raise ValueError("head.w_dnce needs the decoder's point output (variant vref or vavg): its blocks are contrasted")
         if self.fm.encoder not in FM_GRIDS:
             raise ValueError(f'fm.encoder must be one of {tuple(FM_GRIDS)}, got {self.fm.encoder!r}')
+        if self.cofig.tile != own_tile(self.fm.encoder):
+            raise ValueError(f'cofig.tile {self.cofig.tile} must be the tile {self.fm.encoder} reads ({own_tile(self.fm.encoder)} px, EncoderTiles)')
         if self.token_grid % 2:
             raise ValueError(f'the token grid must be even: the latent is its 2 x 2 merging, got {self.token_grid}')
         if not 1 <= self.head.twin_cells <= self.latent_side ** 2:
@@ -522,6 +562,11 @@ class CoaeConfig:
             raise ValueError(f'data.processes must be >= 1 (the workers read every place), got {self.data.processes}')
         if self.probe.places < 3:
             raise ValueError(f'probe.places must be >= 3 (the sd of a query\'s scores over the other anchors needs 2), got {self.probe.places}')
+
+    @property
+    def probe_data(self) -> DataConfig:
+        """The data of the probe's Supply: the training's settings on the probe's slides (`probe.dataset`, `probe.slides`, `probe.stain`)."""
+        return replace(self.data, dataset=self.probe.dataset, slides=self.probe.slides, stain=self.probe.stain)
 
     @property
     def token_grid(self) -> int:

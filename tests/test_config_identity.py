@@ -396,6 +396,15 @@ def t_a_coae_name_builds_its_trunk_config() -> None:
     assert isinstance(cfg, CoaeEncoderConfig) and cfg.fm == 'uni2' and cfg.pooling == ''
     assert cfg.weights == coae_weights('xP2', 'uni2') and cfg.checkpoints() == (cfg.weights,)
     assert encoder_config('uni2').checkpoints() == ()
+    assert cfg.own_tile == 256 and encoder_config('uni2').own_tile == 256 and encoder_config('uni2').for_tile(256) is encoder_config('uni2')
+    from locascope.core.backbones.Uni2 import UNI_ARCH, _TIMM_KWARGS
+    uni_cfg: Any = encoder_config('UniCoAE+xP2')
+    assert isinstance(uni_cfg, CoaeEncoderConfig) and uni_cfg.fm == 'uni' and uni_cfg.pooling == '' and uni_cfg.own_tile == 224
+    assert uni_cfg.weights == 'CoAE/large-mix-vref-sims-bench+bench-real-uni-wrecon0/epoch2.pt' == coae_weights('xP2', 'uni')
+    uni: Any = encoder_config('uni')
+    assert uni.REGISTERED_AS == 'uni' and uni.model.arch == UNI_ARCH and uni.recipe == dict(_TIMM_KWARGS[UNI_ARCH])
+    assert (uni.transform.scale_size, uni.transform.crop_size) == (224, 224) and uni.own_tile == 224 and uni.for_tile(224) is uni
+    assert uni.identity_id() != encoder_config('uni2').identity_id(), 'UNI and UNI2 are two encoders'
     bad: str
     for bad in ('Uni2CoAE+', 'nosuch'):          # a malformed CoAE name: ValueError; an unknown name: KeyError
         try:

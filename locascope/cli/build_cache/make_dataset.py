@@ -5,8 +5,11 @@
     python -m locascope.cli.build_cache.make_dataset --catalog --datasets bracs/test --refresh
     python -m locascope.cli.build_cache.make_dataset --recipe pure                # writes @pure-train, @pure-val, @pure-test
     python -m locascope.cli.build_cache.make_dataset --recipe pure-half           # @pure-val in two: @pure-half-val, @pure-half-test
+    python -m locascope.cli.build_cache.make_dataset --recipe pure-each           # @pure-train-50each: the WinViT slides of @pure-train
     python -m locascope.cli.build_cache.make_dataset --catalog --recipe pure         # the catalog first, then that
     python -m locascope.cli.build_cache.make_dataset --catalog --datasets plism --recipe plism-photo780
+    python -m locascope.cli.build_cache.make_dataset --recipe plism-photo1560     # @plism-photo1560: 20 places a condition x 6 phones
+    python -m locascope.cli.build_cache.make_dataset --recipe plism-at2-260       # @plism-at2-260: the same 20 places, the AT2 image of each
     python -m locascope.cli.build_cache.make_dataset --list                       # what is written, checked
     python -m locascope.cli.build_cache.make_dataset --bracs-prune                # what slimming BRACS deletes
 
@@ -33,13 +36,14 @@ import os
 import random
 import re
 import sys
+from functools import partial
 from itertools import combinations
 from typing import Callable, Dict, List, Sequence, Set, Tuple
 
 from locascope.paths import DATASETS_DIR   # noqa: E402
 
 from locascope.core.slides.AccessDatasets import (DATASETS_JOB, PLISM_ROOT, Member, PhotoRef, Selection,  # noqa: E402
-                            SlideInfo, build_catalog, dataset_ids, list_names, locate, photos_of, save_virtual,
+                            SlideInfo, build_catalog, by_source, dataset_ids, list_names, locate, photos_of, save_virtual,
                             select, vdataset_entry, virtual_ids, virtual_record)
 from locascope.core.slides import AccessDatasets                                               # noqa: E402
 
@@ -153,11 +157,21 @@ def pure_half() -> Dict[str, Selection]:
             '@pure-half-test': (test_ki67 | test_he).sample(20, seed=0)}
 
 
+#: slides of each dataset of @pure-train the WinViT runs fit and train on (WinViT.sh, WinViTInit.sh N_TRAIN_WSI)
+PURE_EACH: int = 50
+
+
+def pure_each() -> Dict[str, Selection]:
+    """@pure-train-50each: the first PURE_EACH slides of each dataset of @pure-train, in its order -- the very slides WinViTInit and
+    WinViT draw with --n-train-wsi PURE_EACH (both read them through by_source), so a CoAE arm trained on it sees what its WinViT sees."""
+    members: List[Member] = [(d, n) for d, names in by_source('@pure-train', PURE_EACH) for n in names]
+    return {'@pure-train-50each': Selection(members, f"by_source('@pure-train', {PURE_EACH}): the first {PURE_EACH} of each dataset")}
+
+
 PLISM_CSV: str = os.path.join(PLISM_ROOT, 'PLISM_sm_en.csv')
 PLISM_SM: str = os.path.join(PLISM_ROOT, 'PLISM_sm')
 PLISM_PHONES: Tuple[str, ...] = ('galaxy', 'iphone13', 'iphone6', 'itel', 'moto', 'redmi')   # the 6 smartphones (paper, Table 4)
 PLISM_SCREEN_DEVICE: str = 'AT2'      # blank places are screened on the scanner's image of the place, never on a phone photo
-PLISM_PLACES: int = 10
 PLISM_SEED: int = 0
 BLANK_SAT_MIN: int = 25               # HSV saturation (PIL, 0..255) at or above = a stained pixel
 BLANK_FRAC_MIN: float = 0.5           # a place is tissue when at least this share of its AT2 image is stained
@@ -171,22 +185,23 @@ def stained_fraction(png: str) -> float:
     return float((hsv[..., 1] >= BLANK_SAT_MIN).mean())
 
 
-def plism_photo780() -> Dict[str, Selection]:
-    """@plism-photo780: on each of the 13 PLISM AT2 slides, 10 places drawn at random (seed 0, a draw per stain
-    condition) among those whose AT2 image is tissue (BLANK_*), each shot by the 6 phones: 780 photo items pointing
-    at PLISM_sm's own PNGs (nothing copied). Index = 1 + place * 6 + phone, so a place's 6 shots run on. The PLISM
-    CSV's coordinates ride along as meta (their frame is not settled: never a truth here). Real photos only
-    validate: nothing is chosen from a phone image or a result."""
-    places: Dict[str, Dict[str, str]] = {}           # condition -> {'x0_y0_x1_y1' -> tissue_type}
+def plism_photos(name: str, places: int, devices: Tuple[str, ...]) -> Dict[str, Selection]:
+    """The virtual dataset `name`: on each of the 13 PLISM AT2 slides, `places` places drawn at random (seed 0, a draw per stain
+    condition) among those whose AT2 image is tissue (BLANK_*), each shot by the `devices`: one photo item per place and device
+    pointing at PLISM_sm's own PNGs (nothing copied). Index = 1 + place * len(devices) + device, so a place's shots run on. The
+    PLISM CSV's coordinates ride along as meta (their frame is not settled: never a truth here). The draw looks at the AT2 images
+    only, so a set with fewer places is the first places of one with more. Real photos only validate: nothing is chosen from a
+    phone image or a result."""
+    at2_places: Dict[str, Dict[str, str]] = {}           # condition -> {'x0_y0_x1_y1' -> tissue_type}
     with open(PLISM_CSV, newline='') as handle:
         for r in csv.DictReader(handle):
             if r['device'] == PLISM_SCREEN_DEVICE:
-                places.setdefault(r['stain'], {})[r['coordinate']] = r['tissue_type']   # the CSV's `stain` is the condition
+                at2_places.setdefault(r['stain'], {})[r['coordinate']] = r['tissue_type']   # the CSV's `stain` is the condition
     slides: Selection = select(dataset='plism')
     photos: List[PhotoRef] = []
-    for name in slides.names():
-        condition: str = name.rsplit('_', 1)[0]
-        order: List[str] = sorted(places[condition])
+    for slide_name in slides.names():
+        condition: str = slide_name.rsplit('_', 1)[0]
+        order: List[str] = sorted(at2_places[condition])
         random.Random(f'{PLISM_SEED}:{condition}').shuffle(order)   # a str seed: deterministic, independent of PYTHONHASHSEED
         chosen: List[Tuple[str, float]] = []
         blank: int = 0
@@ -196,27 +211,27 @@ def plism_photo780() -> Dict[str, Selection]:
                 blank += 1
                 continue
             chosen.append((coord, frac))
-            if len(chosen) == PLISM_PLACES:
+            if len(chosen) == places:
                 break
-        if len(chosen) < PLISM_PLACES:
-            raise ValueError(f'{name}: {len(chosen)} tissue places of {len(order)} ({blank} blank)')
-        print(f'  {name:9s} {len(order):4d} places, {blank} blank skipped, {len(chosen)} drawn', flush=True)
+        if len(chosen) < places:
+            raise ValueError(f'{slide_name}: {len(chosen)} tissue places of {len(order)} ({blank} blank)')
+        print(f'  {slide_name:9s} {len(order):4d} places, {blank} blank skipped, {len(chosen)} drawn', flush=True)
         for k, (coord, frac) in enumerate(chosen):
             x0: str
             y0: str
             x1: str
             y1: str
             x0, y0, x1, y1 = coord.split('_')
-            for d, device in enumerate(PLISM_PHONES):
+            for d, device in enumerate(devices):
                 photos.append(PhotoRef(
-                    dataset='plism', name=name, index=1 + k * len(PLISM_PHONES) + d,
+                    dataset='plism', name=slide_name, index=1 + k * len(devices) + d,
                     path=os.path.relpath(os.path.join(PLISM_SM, condition, device, coord + '.png'), DATASETS_DIR),
                     meta=(('device', device), ('place', str(k)), ('condition', condition),
-                          ('tissue_type', places[condition][coord]), ('x0', x0), ('y0', y0), ('x1', x1), ('y1', y1),
+                          ('tissue_type', at2_places[condition][coord]), ('x0', x0), ('y0', y0), ('x1', x1), ('y1', y1),
                           ('at2_tissue_frac', f'{frac:.4f}'))))
-    how: str = (f'{PLISM_PLACES} places a slide (seed {PLISM_SEED} a condition; tissue: HSV S >= {BLANK_SAT_MIN} on '
-                f'>= {BLANK_FRAC_MIN} of the {PLISM_SCREEN_DEVICE} image) x phones {list(PLISM_PHONES)}')
-    return {'@plism-photo780': slides.with_photos(photos, how)}
+    how: str = (f'{places} places a slide (seed {PLISM_SEED} a condition; tissue: HSV S >= {BLANK_SAT_MIN} on '
+                f'>= {BLANK_FRAC_MIN} of the {PLISM_SCREEN_DEVICE} image) x phones {list(devices)}')
+    return {name: slides.with_photos(photos, how)}
 
 
 #: name -> the function that draws its virtual datasets.
@@ -224,7 +239,10 @@ DATASET_DRAWS: Dict[str, Callable[[], Dict[str, Selection]]] = {
     'pure': pure,
     'legacy': legacy,
     'pure-half': pure_half,
-    'plism-photo780': plism_photo780,
+    'pure-each': pure_each,
+    'plism-photo780': partial(plism_photos, '@plism-photo780', 10, PLISM_PHONES),
+    'plism-photo1560': partial(plism_photos, '@plism-photo1560', 20, PLISM_PHONES),
+    'plism-at2-260': partial(plism_photos, '@plism-at2-260', 20, (PLISM_SCREEN_DEVICE,)),
 }
 
 

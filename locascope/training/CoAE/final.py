@@ -122,7 +122,7 @@ def run_probe(a: argparse.Namespace, device: torch.device) -> None:
     net, cfg, scale = coae_of_checkpoint(a.checkpoint, device)
     say(f'checkpoint {a.checkpoint}: FM weights {cfg.fm.weights_dtype}')
     cfg = replace(cfg, probe=replace(cfg.probe, **given(slides=a.probe_slides, places=a.probe_places)))   # only a Smoke job gives them
-    val: Supply = Supply(replace(cfg, data=replace(cfg.data, dataset=cfg.probe.dataset, slides=cfg.probe.slides)), 0, 1, device,
+    val: Supply = Supply(replace(cfg, data=cfg.probe_data), 0, 1, device,
                          workers=a.workers, say=say, pool=False)                                           # as train.py's probe
     probe: Probe = val.probe_set(cfg, net.field_px, device)
     val.close()

@@ -2,7 +2,7 @@
 
 A CoAE checkpoint (`training/CoAE`) is a tile encoder (`CoaeEncoder.py`), like gigapath and uni2. `<Fm>CoAE+<arm>` names it:
 
-    <Fm>      `Giga` | `Uni2` (`COAE_FMS`): the FM the checkpoint reads
+    <Fm>      `Giga` | `Uni2` | `Uni` (`COAE_FMS`): the FM the checkpoint reads
     <arm>     the training arm's code (`CoaeConfig.arm`: `RP3`, `RN3`, `RP3.pool512.epochs12`, ...)
 
 and the checkpoint is `CoAE/<dir>/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<dir>` being the run's
@@ -42,7 +42,7 @@ COAE_PARTS: Dict[str, Tuple[str, ...]] = {
     'latent4_head': ('latent4', 'head'), 'fm_latent4_head': ('cls_fm', 'latent4', 'head')}
 
 #: `<Fm>CoAE+<arm>`: the FM a CoAE checkpoint reads, by the prefix of its encoder name (the arm's code does not say it)
-COAE_FMS: Dict[str, str] = {'Giga': 'gigapath', 'Uni2': 'uni2'}
+COAE_FMS: Dict[str, str] = {'Giga': 'gigapath', 'Uni2': 'uni2', 'Uni': 'uni'}
 #: latent-map tiles a forward when a map is made (RealTest's --batch-size; TileEncoderConfig.batch_size is not identity)
 COAE_MAP_BATCH: int = 1024
 COAE_TAG: str = 'CoAE'

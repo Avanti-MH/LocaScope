@@ -182,7 +182,7 @@ def plan_routing(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 
 
 def plan_ainn(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """locascope/core, the shared model code. Knobs: ENCODER (space separated: uni2 gigapath conch_vit; default all),
+    """locascope/core, the shared model code. Knobs: ENCODER (space separated: uni uni2 gigapath conch_vit; default all),
     NO_DUAL_LOAD=1 (skip the check that loads a second 4.5 GB copy), DTYPE (fp16, fp32 or bf16; default: fp16 on a GPU, fp32 on the CPU)."""
     encoder: str = knob(env, 'ainn', 'ENCODER', '')
     no_dual: str = knob(env, 'ainn', 'NO_DUAL_LOAD', '0')

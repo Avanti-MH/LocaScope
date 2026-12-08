@@ -159,6 +159,11 @@ def t_i_a_grown_search_says_its_edge_in_the_label_and_in_the_level_file_and_edge
     assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-edge1024+mean')) == 'slidewin-uni2-cls-avg-edge1024-mean'
     assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-edge1024-M+mean')) == 'slidewin-uni2-cls-avg-edge1024-M-mean'
     assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg+mean')) == 'slidewin-uni2-cls-avg-mean'
+    # UNI reads its own 224 px tile: no `@t` in the text, no `-t` in the label
+    assert arm_label(parse_arm('uni:SlidingWindow::cls_avg-edge1120+mean@300')) == 'slidewin-uni-cls-avg-edge1120-mean'
+    assert arm_label(parse_arm('UniCoAE+xP2:WinEmbed::cls-edge1120+vit1024-RankInfoNCE+SubJitter@300')) \
+        == 'winembed-UniCoAE-xP2-cls-edge1120-vit1024-RankInfoNCE-SubJitter'
+    assert arm_label(parse_arm('uni@t256:SlidingWindow::cls_avg-edge1024+mean')) == 'slidewin-uni-t256-cls-avg-edge1024-mean', 'a tile that is not its own is named'
     assert arm_label(parse_arm('GigaCoAE+RPV2:SlidingWindow::latent-map-move96+mean')) == 'slidewin-GigaCoAE-RPV2-latent-map-move96-mean', 'a map read keeps its label'
     from locascope.core.stage2_retrieval.RetrieverPhaseTiles import PHASETILES_RECIPES                  # noqa: PLC0415
     assert PHASETILES_RECIPES['localphase'].edge_px == 1024

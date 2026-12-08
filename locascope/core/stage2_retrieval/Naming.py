@@ -27,7 +27,7 @@ import re
 from typing import Any, Dict, Optional, Tuple
 
 from locascope.core.stage2_retrieval.ArmSpec import (ArmSpec, DEFAULT_TILE, EDGE_TAG, MAIN_ONLY, MAP_SEARCH, METHODS, MOVE_TAG, RAW, Segment,
-                                                      TILE_TAG)
+                                                      TILE_TAG, encoder_tile)
 
 #: The word each method is filed under.
 METHOD_SLUGS: Dict[str, str] = {
@@ -60,11 +60,11 @@ def slug(text: str) -> str:
 def label(method: str, encoder: str, pooling: str, operation: str = '', cut: int = 0,
           main_only: bool = False, tile: int = DEFAULT_TILE, edge: int = 0) -> str:
     """`{method}[-{encoder}[-t{tile}]]-{pooling}[-edge{edge}][-{operation}][-k{cut}]`, without a hash. No encoder for a method that
-    reads none; the tile after the encoder only when it is not the default one (`uni2@t1024` is `uni2-t1024`); the growth of the
+    reads none; the tile after the encoder only when it is not the encoder's own (`uni2@t1024` is `uni2-t1024`); the growth of the
     regions' boxes only when it is not 0 (`cls-edge1024`, where the grammar writes it: after the pooling, before the `-M`)."""
     parts: list[str] = [METHOD_SLUGS[method]]
     if encoder:
-        parts.append(slug(encoder + (f'{TILE_TAG}{tile}' if tile != DEFAULT_TILE else '')))
+        parts.append(slug(encoder + (f'{TILE_TAG}{tile}' if tile != encoder_tile(encoder) else '')))
     parts.append(slug(pooling) + (f'{EDGE_TAG}{edge}' if edge else '') + (MAIN_ONLY if main_only else ''))
     if operation:
         parts.append(slug(operation))

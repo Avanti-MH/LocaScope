@@ -24,6 +24,7 @@ import torch
 
 from locascope.core.backbones.CoaeUsages import (COAE_CELL_MAPS, COAE_FMS, COAE_PARTS, COAE_TRUNK_USAGE, CoaeCellMap, coae_encoder,
                                                  coae_encoder_name, coae_weights)
+from locascope.core.backbones.EncoderTiles import own_tile
 from locascope.core.backbones.TileEncoder import CellGeometry, ModelOutputSpec, TileEncoder, TileEncoderConfig
 from locascope.core.config.ConfigIdentity import register
 from locascope.core.weights import resolve_weights
@@ -58,6 +59,11 @@ class CoaeEncoderConfig(TileEncoderConfig):
     @property
     def arm_name(self) -> str:
         return coae_encoder_name(self.fm, self.weights)
+
+    @property
+    def own_tile(self) -> int:
+        """The tile the checkpoint reads: its FM's own (`EncoderTiles`; `CoFigureConfig.tile` is set to it)."""
+        return own_tile(self.fm)
 
     def checkpoints(self) -> Tuple[str, ...]:
         return (self.weights,)

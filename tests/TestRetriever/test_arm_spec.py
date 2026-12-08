@@ -398,14 +398,23 @@ def t_the_tile_is_written_after_the_encoder_and_the_encoder_reads_it_at_its_own_
         assert parse_arm('uni2@t1024:SlidingWindow::cls_avg+mean::gigapath:Reorder::grid2x2@100').rerankers[0].tile == 256
         refused('uni2:SlidingWindow::cls_avg+mean::gigapath@t1024:Reorder::grid2x2')     # the tile is the retriever's alone
     refused('uni2@tX:SlidingWindow::cls_avg+mean')
-    refused('GigaCoAE+RPV2@t1024:SlidingWindow::fm_head+mean')                           # a learned encoder reads 256 px tiles only
-    for name, patch in (('uni2', 14), ('gigapath', 16)):
+    refused('GigaCoAE+RPV2@t1024:SlidingWindow::fm_head+mean')                           # a learned encoder reads its own tile only
+    # UNI: its own tile is 224 px, written or not
+    uni: ArmSpec = parse_arm('uni:SlidingWindow::cls_avg+mean')
+    assert uni.retriever.tile == 224 and phase_configs(uni)[0].tile_size == 224 and '@t' not in uni.text()
+    assert parse_arm('uni@t224:SlidingWindow::cls_avg+mean').text() == 'uni:SlidingWindow::cls_avg+mean'
+    refused('uni:SlidingWindow::cls_avg-edge1024+mean')                                  # 1024 is not a multiple of 224
+    assert parse_arm('uni:SlidingWindow::cls_avg-edge1120+mean').retriever.tile == 224
+    assert parse_arm('UniCoAE+xP2:SlidingWindow::cls-edge1120+mean').retriever.tile == 224
+    refused('UniCoAE+xP2@t256:SlidingWindow::cls+mean')                                  # a learned encoder reads its own tile only
+    assert phase_configs(parse_arm('UniCoAE+xP2:WinEmbed::cls-edge1120+anc1024'))[0].tile_size == 224
+    for name, patch in (('uni2', 14), ('gigapath', 16), ('uni', 16)):
         cfg = encoder_config(name)
-        assert cfg.transform_for_tile(256) is cfg.transform and cfg.for_tile(256) is cfg, 'the default tile is bit for bit today\'s'
+        assert cfg.transform_for_tile(cfg.own_tile) is cfg.transform and cfg.for_tile(cfg.own_tile) is cfg, 'the own tile is bit for bit today\'s'
         tf = cfg.transform_for_tile(1024)
         assert tf.scale_size == 1024 and tf.crop_size == 1024 // patch * patch, (name, tf)
         big = cfg.for_tile(1024)
-        assert big.batch_size == max(1, cfg.batch_size // 16) and big.identity_id() != cfg.identity_id(), name
+        assert big.batch_size == max(1, cfg.batch_size * cfg.own_tile ** 2 // 1024 ** 2) and big.identity_id() != cfg.identity_id(), name
     assert encoder_config('uni2').transform_for_tile(1024).crop_size == 1022
     refused_config(lambda: encoder_config('conch_vit').transform_for_tile(1024))
     return text

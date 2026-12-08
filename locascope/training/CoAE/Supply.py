@@ -5,8 +5,8 @@
     for batch in supply.batches(epoch):                 # a Batch a step of the epoch, made by the worker processes ahead of the training
         ...
 
-THE SLIDES: the `stain` slides of `cfg.data.dataset` (`@pure-train`: ki67_pure's train split); a slide registered in a dataset of
-`cfg.data.forbidden` (ki67_with_photo, whose photos validate) is refused at start.
+THE SLIDES: the `stain` slides of `cfg.data.dataset` ('' = every stain); a slide registered in a dataset of `cfg.data.forbidden`, or
+listed by a virtual one there, is refused at start.
 
 THE PLACES are listed once, at start: on each slide and each rung ds 1, 2, 4 .. `max_ds`, every place the TileSampler recipe
 `cfg.data.sampler` takes on the DISJOINT lattice of footprints inside the tissue of the mask recipe `cfg.data.mask` (any recipe: the mask
@@ -76,7 +76,7 @@ from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 import torch
 
-from locascope.core.slides.AccessDatasets import by_source, list_names, locate
+from locascope.core.slides.AccessDatasets import WsiEntry, by_source, list_names, locate
 from locascope.core.slides.ReadGeometry import ReadSpec
 from locascope.core.slides.SafeSlide import SafeSlide
 from locascope.core.slides.SlideReader import SlideReader
@@ -369,18 +369,19 @@ class Flight:
     t0: float
 
 
-def training_slides(cfg: DataConfig) -> List[Tuple[str, str]]:
-    """(name, path) of the `stain` slides of `dataset` (the first `slides` of them when > 0); raises when one of them is registered in
-    a `forbidden` dataset."""
-    banned = {n for d in cfg.forbidden for n in list_names(dataset=d)}
-    out: List[Tuple[str, str]] = []
-    for source, names in by_source(cfg.dataset, stain=cfg.stain):
+def training_slides(cfg: DataConfig) -> List[Tuple[str, str, str]]:
+    """(name, path, stain) of the `stain` slides of `dataset` ('' = every stain; the first `slides` of them when > 0); raises when one
+    of them is registered in, or listed by, a `forbidden` dataset."""
+    banned: set = {n for d in cfg.forbidden for n in list_names(dataset=d)}
+    out: List[Tuple[str, str, str]] = []
+    for source, names in by_source(cfg.dataset, stain=cfg.stain or None):
         for name in names:
             if source in cfg.forbidden or name in banned:
-                raise ValueError(f'{name} ({source}) is in a forbidden dataset {cfg.forbidden}: its photos validate, it is never trained on')
-            out.append((name, str(locate(name, dataset=source).path)))
+                raise ValueError(f'{name} ({source}) is in a forbidden dataset {cfg.forbidden}: it is never trained on')
+            entry: WsiEntry = locate(name, dataset=source)
+            out.append((name, str(entry.path), entry.stain))
     if not out:
-        raise RuntimeError(f'no {cfg.stain} slide in {cfg.dataset}')
+        raise RuntimeError(f'no {cfg.stain or "any"} slide in {cfg.dataset}')
     return out[:cfg.slides] if cfg.slides > 0 else out
 
 
@@ -489,10 +490,11 @@ class Supply:
         self.draw_mask_cfg: TissueMaskConfig = masks.cfg
         self.names: List[str] = []
         self.paths: List[str] = []
+        self.stains: List[str] = []                                                  # each slide's stain, as `names`
         self.readers: Dict[int, SlideReader] = {}                                    # the training process's own readers (`_read`, the probe), opened at first use
         self.places: List[Place] = []
         t_draw: float = time.perf_counter()
-        for name, path in training_slides(cfg.data):
+        for name, path, stain in training_slides(cfg.data):
             draw: TileSampler = TileSampler.cached(path, scfg, plan, cfg.data.draw_cache, masks=masks)
             si: int = len(self.names)
             for s in draw:
@@ -502,6 +504,7 @@ class Supply:
                 self.places.append(Place(si, int(m.level), float(m.ds), cx, cy, (cx - h, cy - h, cx + h, cy + h)))
             self.names.append(name)
             self.paths.append(path)
+            self.stains.append(stain)
         draw_s: float = time.perf_counter() - t_draw
         if not self.places:
             raise RuntimeError(f'no place on any training slide ({cfg.data.mask} mask, {cfg.data.sampler} sampler)')
@@ -546,7 +549,7 @@ class Supply:
         self._free: Optional[weakref.finalize] = None
         self._flights: int = 0                                                      # launched so far: picks the board set
         if not pool:
-            say(f'supply (places alone, unscreened): {len(self.names)} training slides ({cfg.data.dataset}, {cfg.data.stain}), '
+            say(f'supply (places alone, unscreened): {len(self.names)} training slides ({cfg.data.dataset}, {cfg.data.stain or "every stain"}), '
                 f'{len(self.places)} places in {len(self.cells)} (slide, rung) cells ({cfg.data.mask} mask, {cfg.data.sampler} sampler, '
                 f'footprint {foot} px; draw {draw_s:.0f} s); draw by rung '
                 + ', '.join(f'ds {ds:g}: {n}' for ds, n in self.draw_rung.items()))
@@ -554,7 +557,17 @@ class Supply:
         epoch_rung: Counter = Counter()
         for (slide, ds), b in zip(self.cell_keys, self.budget):
             epoch_rung[ds] += b
-        say(f'supply: {len(self.names)} training slides ({cfg.data.dataset}, {cfg.data.stain}), {len(self.places)} places in '
+        by_stain: Dict[str, List[int]] = {}                       # stain -> [slides, pool places, places an epoch lists]
+        for st in self.stains:
+            by_stain.setdefault(st, [0, 0, 0])[0] += 1
+        for (slide, _ds), members, b in zip(self.cell_keys, self.cells, self.budget):
+            row: List[int] = by_stain[self.stains[slide]]
+            row[1] += len(members)
+            row[2] += b
+        listed_all: int = max(1, sum(self.budget))
+        stain_text: str = '; by stain: ' + ', '.join(
+            f'{st} {n} slides, pool {p}, an epoch {e} ({e / listed_all:.0%})' for st, (n, p, e) in by_stain.items())
+        say(f'supply: {len(self.names)} training slides ({cfg.data.dataset}, {cfg.data.stain or "every stain"}), {len(self.places)} places in '
             f'{len(keys)} (slide, rung) cells ({cfg.data.mask} mask, {cfg.data.sampler} sampler, footprint {foot} px; '
             f'draw {draw_s:.0f} s); draw by rung '
             + ', '.join(f'ds {ds:g}: {n}' for ds, n in self.draw_rung.items())
@@ -568,7 +581,7 @@ class Supply:
             + f'; {self._steps} steps of {self.listed} places; rung weights from each step\'s own rungs; '
             f'read {self.read} px a place, level {cfg.data.level}, mechanism {cfg.data.mechanism}, {self.versions} views a place '
             f'({self.slots} slots x {len(self.sources)} sources), reads and the draws of the views by {cfg.data.processes} processes, '
-            f'{cfg.canvases} canvas(es) a slot read by the targets, {len(os.sched_getaffinity(0))} cpus allowed')
+            f'{cfg.canvases} canvas(es) a slot read by the targets, {len(os.sched_getaffinity(0))} cpus allowed' + stain_text)
 
     def spot(self, p: Place) -> Spot:
         """Where a worker reads the place: the level-0 top-left of its reference square, its ds and level."""

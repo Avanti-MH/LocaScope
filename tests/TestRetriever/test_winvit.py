@@ -489,7 +489,7 @@ def t_the_jitter_is_uniform_over_one_tile_and_falls_back_one_tile_at_a_time() ->
     meta: Any = SimpleNamespace(x=1000, y=2000, ds=2.0)
     t: int = 512                                                       # 256 px tile x ds 2
     rng: np.random.Generator = np.random.default_rng(0)
-    jit: SubTileJitter = SubTileJitter()
+    jit: SubTileJitter = SubTileJitter(256)
     always: FakeSupply = FakeSupply(lambda dx, dy: True)
     xs: List[int] = []
     ys: List[int] = []
@@ -503,12 +503,18 @@ def t_the_jitter_is_uniform_over_one_tile_and_falls_back_one_tile_at_a_time() ->
         assert bool(((share > 0.08) & (share < 0.12)).all()), share
     assert jit.moved == 10000 and jit.kept == 0
     only_back: FakeSupply = FakeSupply(lambda dx, dy: dx < 0 and dy >= 0)            # only the attempt one tile back on x fits
-    jit2: SubTileJitter = SubTileJitter()
+    jit2: SubTileJitter = SubTileJitter(256)
     out2: Any = jit2(only_back, meta, rng)
     assert -t <= out2.x - 1000 < 0 and 0 <= out2.y - 2000 < t and jit2.moved == 1 and jit2.kept == 0, (out2, jit2.moved, jit2.kept)
-    jit3: SubTileJitter = SubTileJitter()
+    jit3: SubTileJitter = SubTileJitter(256)
     assert jit3(FakeSupply(lambda dx, dy: False), meta, rng) is meta and jit3.kept == 1 and jit3.moved == 0, 'a FoV that cannot move stays'
-    assert PLACERS['lattice']() is None and isinstance(PLACERS['subtile'](), SubTileJitter)
+    assert PLACERS['lattice'](256) is None and isinstance(PLACERS['subtile'](256), SubTileJitter)
+    uni_jit: Any = PLACERS['subtile'](224)                                 # the tile is the retriever's: UNI reads 224 px
+    u: int = 448                                                           # 224 px tile x ds 2
+    uni_xs: List[int] = []
+    for _ in range(2000):
+        uni_xs.append(uni_jit(always, meta, rng).x - 1000)
+    assert min(uni_xs) >= 0 and max(uni_xs) < u and max(uni_xs) > 384,(min(uni_xs), max(uni_xs))
     return 'dx, dy uniform on [0, tile) in 10 bins of 8..12 %; the fall-back goes one tile back; a FoV that cannot move stays and is counted'
 
 

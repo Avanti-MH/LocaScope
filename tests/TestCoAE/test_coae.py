@@ -45,7 +45,7 @@ from locascope.training.CoAE.Model import (CoaeOut, ConvNeXtDecoder, CrossToCls,
 from locascope.core.query_sim.pipeline import simulate_with_gt                      # noqa: E402
 from locascope.training.CoAE.Sims import (AD_CHROMA4, Geometry, Shot, centre, draw_geometry, draw_shot, frame, parse_variant, probe_labs,   # noqa: E402
                                           read_px, sim_labs)
-from locascope.training.CoAE.Supply import (BLANK, PROBE_ANCHOR, USABLE, Place, _morton, groups_of, make_board, plans_of, pool_runs,   # noqa: E402
+from locascope.training.CoAE.Supply import (BLANK, PROBE_ANCHOR, USABLE, Place, _morton, footprint_px, groups_of, make_board, plans_of, pool_runs,   # noqa: E402
                                             probe_plans, release_board, screened_pool)
 from locascope.training.CoAE.Validate import (CoaeTileEncoder, anchor_spread, part_widths, pool_latent, probe_cell_scores, probe_scores,   # noqa: E402
                                               tile_parts, unit_feature)
@@ -910,7 +910,8 @@ def _cfg_of(flags: List[str]) -> CoaeConfig:
 
 
 def t_arm_names() -> str:
-    from locascope.training.CoAE.Config import LOSS_TERMS, NAME_PARTS, SIGNAL_CODES, SIGNALS, UNNAMED   # noqa: PLC0415
+    from locascope.training.CoAE.Config import (LOSS_TERMS, NAME_PARTS, SIGNAL_CODES, SIGNALS, TRAIN_SETS, UNNAMED,   # noqa: PLC0415
+                                                DataConfig, TrainSet)
     sims2: List[str] = ['--sims', 'bench,bench-real']
     cases: List[Tuple[str, List[str]]] = [           # (the arm's name, the flags that make it): the names the saved arms get (spec.md)
         ('RP3', []), ('RP3', ['--sims', 'bench,bench-real,ad-chroma4']), ('RP0', ['--sims', 'none']),
@@ -933,6 +934,7 @@ def t_arm_names() -> str:
          ['--mechanism', 'ind', '--variant', 'vdist', '--slides', '50', '--epochs', '6', '--seed', '2']),
         ('xP2.siggrey', sims2 + ['--w-recon', '0', '--signals', 'grey']),
         ('xPV2.weightV1', sims2 + ['--w-recon', '0', '--w-vnce', '1']),
+        ('xP2.ki67he50', sims2 + ['--w-recon', '0', '--train-set', 'ki67he50']), ('RP3.ki67he50', ['--train-set', 'ki67he50']),
     ]
     BASE_S: str = 'large-mix-vref-sims-bench+bench-real'
     dirs: Dict[str, str] = {                         # the directory a code's run has: the names the saved runs have (result/CoaeTrain/<dir>), and the new ones
@@ -948,7 +950,8 @@ def t_arm_names() -> str:
         'RP2.sims-bench+ad-chroma4': 'large-mix-vref-sims-bench+ad-chroma4', 'RP3.weightR0.5': 'large-mix-vref-wrecon0.5',
         'xP2': BASE_S + '-wrecon0',
         'RP3.ind.vdist.slides50.epochs6.seed2': 'large-ind-vdist-seed2-slides50-epochs6',
-        'xP2.siggrey': BASE_S + '-wrecon0-siggrey', 'xPV2.weightV1': BASE_S + '-wrecon0-vnce-wvnce1'}
+        'xP2.siggrey': BASE_S + '-wrecon0-siggrey', 'xPV2.weightV1': BASE_S + '-wrecon0-vnce-wvnce1',
+        'xP2.ki67he50': BASE_S + '-wrecon0-ki67he50', 'RP3.ki67he50': 'large-mix-vref-ki67he50'}
     by_name: Dict[str, str] = {}                     # a code -> the config it names
     by_dir: Dict[str, str] = {}                      # a directory -> the config it names
     for want, flags in cases:
@@ -970,21 +973,30 @@ def t_arm_names() -> str:
     assert len(set(by_name.values())) == len(by_name), 'two codes, one config'
     assert len(set(by_dir.values())) == len(by_dir), 'two directories, one config'
     assert _raises(lambda: _cfg_of(['--w-nce', '1.0']).dir_name), 'a contrast off its standard weight has a code (weightN1) but no directory name'
-    for bad in ('', 'RP', 'RP3.nosuch', 'RP3.seed1.dep', 'RP3.weightR1', 'xx3', 'QP3', 'RP3.', 'RP3.fm-uni2'):
+    for bad in ('', 'RP', 'RP3.nosuch', 'RP3.seed1.dep', 'RP3.weightR1', 'xx3', 'QP3', 'RP3.', 'RP3.fm-uni2', 'xP2.nosuchset', 'xP2.ki67he50.siggrey'):
         assert _raises(lambda b=bad: config_of_arm(b)), f'{bad!r} is not the code of a config'
-    for bad in ('', 'large-mix', 'large-mix-vref-nosuch', 'large-mix-vref-nce-lora', 'large-mix-vref-cap128', 'xlarge-mix-vref'):
+    for bad in ('', 'large-mix', 'large-mix-vref-nosuch', 'large-mix-vref-nce-lora', 'large-mix-vref-cap128', 'xlarge-mix-vref', 'large-mix-vref-ki67he50-uni2'):
         assert _raises(lambda b=bad: config_of_dir(b)), f'{bad!r} is not the directory of a config'
     # the tables are the one source: every loss term is a weight of the head, a letter once; a setting the name cannot say has no name
     fields: Tuple[str, ...] = tuple(asdict(CFG.head))
     assert all(f'w_{t.key}' in fields for t in LOSS_TERMS) and len({t.letter for t in LOSS_TERMS}) == len(LOSS_TERMS)
     assert all(t.rides_on in {u.key for u in LOSS_TERMS} for t in LOSS_TERMS if t.rides_on)
-    # the FM is not a part of the code (the <Fm>CoAE prefix says it); the last 5: pool, slides, epochs, seed + the Co-figure's signals (SIGNALS_PART)
-    assert len(NAME_PARTS) == 8 + len(LOSS_TERMS) + 5, len(NAME_PARTS)
+    # the FM is not a part of the code (the <Fm>CoAE prefix says it); the last 6: pool, slides, epochs, seed, the Co-figure's signals (SIGNALS_PART), the training set (TRAIN_SET_PART)
+    assert len(NAME_PARTS) == 8 + len(LOSS_TERMS) + 6, len(NAME_PARTS)
     assert tuple(SIGNAL_CODES)[:len(SIGNALS)] == SIGNALS and len(set(SIGNAL_CODES.values())) == len(SIGNAL_CODES)
+    assert config_of_arm('xP2.ki67he50', 'uni2').dir_name == 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-ki67he50'
+    assert TRAIN_SETS[''] == TrainSet(DataConfig().dataset, DataConfig().stain, tuple(DataConfig().forbidden))
+    assert _raises(lambda: replace(CFG, data=replace(CFG.data, dataset='@pure-half-val')).arm), 'a training set that is not in TRAIN_SETS has no name'
     assert config_of_arm('xP2.siggrey', 'uni2').dir_name == 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-siggrey'
     assert config_of_arm('xPV2.weightV1', 'uni2').dir_name == 'large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1'
     assert config_of_arm('xPV2.weightV1').head.w_vnce == config_of_arm('xV2.weightV1').head.w_vnce == 1.0
     assert config_of_arm('xPV2.weightV1').head.w_pool == 1.0
+    uni: CoaeConfig = config_of_arm('xP2', 'uni')                # UNI reads 224 px tiles: grid 14, 28 cells of 8 px, footprint 352
+    assert uni.dir_name == 'large-mix-vref-sims-bench+bench-real-uni-wrecon0' and uni.token_grid == 14 and uni.cofig.out_cells == 28 and uni.cofig.tile == 224
+    assert config_of_dir(uni.dir_name) == uni and config_of_dir('large-mix-vref-uni2').cofig.tile == 256 == config_of_arm('xP2', 'uni2').cofig.tile
+    assert _raises(lambda: replace(uni, cofig=replace(uni.cofig, tile=256))), 'a tile that is not the FM\'s own'
+    assert footprint_px(uni) == 352 and footprint_px(config_of_arm('xP2', 'uni2')) == 384
+    assert uni.data == config_of_arm('xP2', 'uni2').data         # the FM changes nothing of DataConfig (mask, sims, places' settings)
     saved_dirs: Tuple[str, ...] = (                  # run directories of result/CoaeTrain: their names must not move
         'large-dep-vref-sims-bench+bench-real-uni2-wrecon0', 'large-dep-vref-uni2',
         'large-ind-vref-sims-bench+bench-real-uni2-wrecon0', 'large-ind-vref-uni2', 'large-mix-vdist-uni2', 'large-mix-vref',
@@ -999,7 +1011,7 @@ def t_arm_names() -> str:
         'large-mix-vref-uni2', 'large-mix-vref-uni2-fmcls', 'large-mix-vref-uni2-nce', 'large-mix-vref-uni2-wpool0')
     assert len(set(saved_dirs)) == 25, len(set(saved_dirs))
     for d in saved_dirs:
-        assert config_of_dir(d).dir_name == d and config_of_dir(d).cofig.signals == SIGNALS, d
+        assert config_of_dir(d).dir_name == d and config_of_dir(d).cofig.signals == SIGNALS and config_of_dir(d).cofig.tile == 256, d
     for bad in ('xP2.sig', 'xP2.signosuch', 'RP3.siglppctw', 'xP2.siggreygrey'):
         assert _raises(lambda b=bad: config_of_arm(b)), f'{bad!r} is not the code of a config'
     for bad in ('large-mix-vref-wvnce1', 'large-mix-vref-vnce-wvnce0.5', 'large-mix-vref-siglppctw'):
@@ -1009,6 +1021,15 @@ def t_arm_names() -> str:
         assert _raises(lambda c=head_change: replace(CFG, head=replace(CFG.head, **c)).arm), f'{head_change}: no name'
     return f'{len(cases)} flag sets -> their names (RP3, RP0, Rx3, RN3, xV2.weightV1, RPV2, RH2, DP2, DH2, LH2, RV2, RP3.pool512.epochs12 ...); one name a config; ' \
            f'tau / twin_cells / w_koleo / w_adv off their default and two local losses have no name'
+
+
+def t_probe_stain() -> str:
+    assert ProbeConfig().stain == 'Ki67'
+    old: Dict[str, Any] = {k: v for k, v in asdict(ProbeConfig()).items() if k != 'stain'}      # a checkpoint saved before the field
+    assert ProbeConfig(**old).stain == 'Ki67'
+    pd = config_of_arm('xP2.ki67he50', 'uni2').probe_data
+    assert pd.dataset == '@pure-half-val' and pd.stain == 'Ki67' and tuple(pd.forbidden) == ('ki67_with_photo', 'plism'), pd
+    return 'the probe keeps Ki67 whatever the training set; an old checkpoint without probe.stain reads'
 
 
 def t_t5_warmup_flag() -> str:

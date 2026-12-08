@@ -439,7 +439,7 @@ def run_epoch(epoch: int, trainee: Trainee, opt: torch.optim.Optimizer, slides: 
               rng: np.random.Generator, device: torch.device, workers: int) -> Dict[str, float]:
     '''One pass over this process's slides, a visit at a time.'''
     kinds: List[str] = list(recipes)
-    placers: Dict[str, Optional[Placer]] = {name: PLACERS[own.place]() for name in kinds}              # one a recipe, counting this epoch's moves
+    placers: Dict[str, Optional[Placer]] = {name: PLACERS[own.place](int(retriever_config(args).tile_size)) for name in kinds}              # one a recipe, counting this epoch's moves
 
     def stream() -> Iterator[Tuple[str, FovResult]]:
         for r, name in enumerate(kinds):

@@ -10,7 +10,7 @@ arm is a retriever alone). Each one is
 
     encoder     which encoder reads the tiles; left out, the retriever's own (a reranker may name
                 another: it encodes what it needs itself). `uni2@t1024`: the retriever's FM encoder
-                reads tiles of 1024 px at their own size (no resize; without `@t`, 256 px tiles)
+                reads tiles of 1024 px at their own size (no resize; without `@t`, the encoder's own tile: `EncoderTiles`)
     Method      what finds (a retriever) or reorders (a reranker) the windows
     pooling     how a tile's tokens are reduced to one vector (`cls`, `cls_avg`, `rings3`, ...);
                 `raw` for a method that does not take one (the patch tokens as they are)
@@ -45,7 +45,7 @@ vector usages: its weights are a `winembed` checkpoint trained on them). A pooli
 the query may move (a method with `MethodInfo.moves`: the sliding window; the px a multiple of the encoder's cell), `-M` searches the main lattice
 only (`split_pooling`); `-edge<px>` (after `-move`, before `-M`) grows each tissue region's box by that many level px (a multiple of the tile;
 `SlidingWindow` and `WinEmbed` on one vector a tile: `uni2:WinEmbed::cls_avg-edge1024+vit1024-<code>@300`). Which usages a method reads from a CoAE encoder is `COAE_READS`'s.
-`<Fm>CoAE+<arm>` (`<Fm>`: `Giga` | `Uni2`, `COAE_FMS`) names the checkpoint `CoAE/<dir>/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<arm>` being the training arm's code
+`<Fm>CoAE+<arm>` (`<Fm>`: `Giga` | `Uni2` | `Uni`, `COAE_FMS`) names the checkpoint `CoAE/<dir>/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<arm>` being the training arm's code
 (`CoaeConfig.arm`: `RP3`, `RN3`, `RP3.pool512.epochs12`, ...; it does not say the FM, the prefix does) and `<dir>` the directory of that run (`CoaeConfig.dir_name`:
 `large-mix-vref`, `large-mix-vref-nce`, `large-mix-vref-uni2-nce`, ...; it does say the FM), got by building the config the code and the FM name and asking it. It is the first part of an arm only: a part after it names its own
 encoder (`::gigapath:<Method>::<pooling>`). A learned encoder is an ENCODER FAMILY (`ENCODER_FAMILIES`): it parses its own names and says
@@ -61,6 +61,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
 
 # the names of a CoAE checkpoint and its usages: no torch (`core/backbones/CoaeUsages.py`); re-exported here
+from locascope.core.backbones.EncoderTiles import DEFAULT_TILE, own_tile
 from locascope.core.backbones.CoaeUsages import (COAE_ARM, COAE_CELL_MAPS, COAE_DIR, COAE_FMS, COAE_MAP_BATCH, COAE_PARTS, COAE_TAG, COAE_TRAIN,
                                                  ArmSyntaxError, coae_encoder, coae_encoder_name, coae_weights)   # noqa: F401
 # the families a weights name may be of, and the check of a written one: no torch (`core/weights/Registry.py`)
@@ -88,18 +89,17 @@ MOVE_TAG: str = '-move'
 EDGE_TAG: str = '-edge'
 
 #: An encoder written with this suffix (and a whole number of px after it) reads tiles of that size, at their own size (`uni2@t1024`).
-#: Without it the tile is `DEFAULT_TILE` (`core/backbones/TileEncoder.DEFAULT_TILE`, spelt here so an arm's name needs no torch) and the text
-#: of the arm has no tag.
+#: Without it the tile is the encoder's own (`core/backbones/EncoderTiles`, no torch, so an arm's name needs none) and the text of the arm has
+#: no tag; the tag is written only when the tile is not the encoder's own.
 TILE_TAG: str = '@t'
-DEFAULT_TILE: int = 256
 
 
-def split_tile(text: str) -> Tuple[str, int]:
-    """`(encoder, tile px)` of a written encoder `<encoder>[@t<px>]` (`DEFAULT_TILE` when absent). ArmSyntaxError when `@t` is not followed by a
-    whole number from 1."""
+def split_tile(text: str) -> Tuple[str, Optional[int]]:
+    """`(encoder, tile px)` of a written encoder `<encoder>[@t<px>]`; the tile is None when `@t` is absent (the encoder's own, `encoder_tile`).
+    ArmSyntaxError when `@t` is not followed by a whole number from 1."""
     name, at, digits = text.rpartition(TILE_TAG)
     if not at:
-        return text, DEFAULT_TILE
+        return text, None
     if not digits.isdigit() or int(digits) < 1:
         raise ArmSyntaxError(f'{text!r}: {TILE_TAG} needs a whole number of px (e.g. uni2{TILE_TAG}1024), got {digits!r}')
     return name, int(digits)
@@ -179,6 +179,9 @@ class EncoderFamily(Protocol):
     def encoder_config(self, spec: Any, pooling: str) -> Any:
         """The encoder's config reading the usage `pooling` (the segment's, `-move` and `-M` taken off)."""
 
+    def tile(self, spec: Any) -> int:
+        """The tile the family's encoder reads (its checkpoint's)."""
+
 
 #: filled by `register_family(name)(cls)`: one instance a family, asked in the order they were registered
 ENCODER_FAMILIES: Dict[str, EncoderFamily] = {}
@@ -199,6 +202,12 @@ def family_of(name: str) -> Optional[Tuple[EncoderFamily, Any]]:
         if spec is not None:
             return family, spec
     return None
+
+
+def encoder_tile(name: str) -> int:
+    """The tile the encoder `name` reads unless an arm says another: its family's, else the FM's own (DEFAULT_TILE for '')."""
+    found: Optional[Tuple[EncoderFamily, Any]] = family_of(name) if name else None
+    return found[0].tile(found[1]) if found is not None else own_tile(name) if name else DEFAULT_TILE
 
 
 @register_family('CoAE')
@@ -225,6 +234,9 @@ class CoaeFamily:
         # the batch the checkpoint's old retrievers ran with: a map is made COAE_MAP_BATCH tiles a forward, a vector usage as the FM's recipe
         batch: int = COAE_MAP_BATCH if pooling in COAE_CELL_MAPS else encoder_config(fm).batch_size
         return CoaeEncoderConfig(fm=fm, weights=coae_weights(arm, fm), pooling=pooling, batch_size=batch)
+
+    def tile(self, spec: Tuple[str, str]) -> int:
+        return own_tile(spec[0])                    # the checkpoint's `cofig.tile` is its FM's own tile (`CoaeConfig`)
 
 
 #: The embedders of `WinEmbed` (its `+operation`, written or left out): operation -> the `<arch>` segment of the weights' name. '' is the trained
@@ -288,11 +300,11 @@ class Segment:
     op: str = ''
     encoder: str = ''
     cut: int = 0                       # @K; 0: none
-    tile: int = DEFAULT_TILE           # @t<px> after the encoder: the tile the encoder reads (the retriever's alone)
+    tile: int = DEFAULT_TILE           # the tile the encoder reads: `@t<px>` after the encoder (the retriever's alone), else its own (`encoder_tile`)
     weights: str = ''                  # {<weights>}: a logical name or an absolute path; '' = the method's default name
 
     def text(self, show_encoder: bool = True) -> str:
-        tag: str = f'{TILE_TAG}{self.tile}' if self.tile != DEFAULT_TILE else ''
+        tag: str = f'{TILE_TAG}{self.tile}' if self.tile != encoder_tile(self.encoder) else ''
         head: str = f'{self.encoder}{tag}:' if self.encoder and show_encoder else ''
         spec: str = (self.pooling + (f'+{self.op}' if self.op else '')
                      + (f'{WEIGHTS_OPEN}{self.weights}{WEIGHTS_CLOSE}' if self.weights else '')
@@ -339,16 +351,18 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
     if not first and not info.reranker:
         raise ArmSyntaxError(f'{method} finds windows and cannot follow another part of an arm; a part that can '
                              f'is {", ".join(m for m, i in METHODS.items() if i.reranker) or "none (no method reorders a list)"}')
-    if split_tile(encoder)[1] != DEFAULT_TILE and not first:
-        raise ArmSyntaxError(f'{encoder!r}: {TILE_TAG}<px> is the retriever\'s alone; a part after it reads {DEFAULT_TILE} px tiles')
+    enc_name, written = split_tile(encoder or default_encoder)
+    if written is not None and not first:
+        raise ArmSyntaxError(f'{encoder!r}: {TILE_TAG}<px> is the retriever\'s alone; a part after it reads its encoder\'s own tile')
     if encoder and not info.encodes:
         raise ArmSyntaxError(f'{method} reads no tiles, so it takes no encoder: write `{method}{SEP}...`, not `{encoder}:{method}{SEP}...`')
-    enc_name, tile = split_tile(encoder or default_encoder)
     encoder = split_tile(encoder)[0]
+    own: int = encoder_tile(enc_name)
+    tile: int = written if written is not None else own
     found: Optional[Tuple[EncoderFamily, Any]] = family_of(enc_name) if enc_name and info.encodes else None
-    if found is not None and tile != DEFAULT_TILE:
-        raise ArmSyntaxError(f'{enc_name}{TILE_TAG}{tile}: a learned encoder reads {DEFAULT_TILE} px tiles (it was trained on them); '
-                             f'{TILE_TAG}<px> is for an FM encoder (uni2, gigapath)')
+    if found is not None and tile != own:
+        raise ArmSyntaxError(f'{enc_name}{TILE_TAG}{tile}: a learned encoder reads its own {own} px tiles (it was trained on them); '
+                             f'{TILE_TAG}<px> is for an FM encoder (uni2, gigapath, uni)')
     rest: str = spec_token
     weights: str = ''
     if WEIGHTS_OPEN in spec_token or WEIGHTS_CLOSE in spec_token:
@@ -403,7 +417,7 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
     if info.ops and not plus and not info.op_optional:
         raise ArmSyntaxError(f'{method} needs one of its operations: {method}{SEP}{pooling}+{"|".join(info.ops)}')
     return Segment(method=method, pooling=pooling, op=op, encoder=encoder or (enc_name if first else ''),
-                   cut=cut, tile=tile if first else DEFAULT_TILE, weights=weights)
+                   cut=cut, tile=tile if first else encoder_tile(encoder or enc_name), weights=weights)
 
 
 def _no_coae_after(seg: Segment) -> None:
