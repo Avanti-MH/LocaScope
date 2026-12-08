@@ -1,0 +1,65 @@
+% LocaScope paper -- full draft (generic arXiv article template).
+% Build: latexmk -pdf main.tex   (see README.md for where every table and figure comes from)
+% Every number in the text carries a comment  % src: <path>:<line>  (or  % src: chat 2026-12-08  for facts not yet in a report).
+\documentclass[11pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{hyperref}   % last
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+% Citations: refs.bib holds only entries checked against a DOI record or the publisher's proceedings page (see its header).
+% A claim without a verified source carries \todo{cite: ...} instead of a \cite.
+
+% A figure from an existing result file; a missing file prints a TODO instead of stopping the build.
+\newcommand{\resultfig}[2]{\IfFileExists{#2}{\includegraphics[width=#1]{#2}}{\todo{missing figure \detokenize{#2}}}}
+
+% Formal names of the methods. The repository keeps its own identifiers (slidewin, FullScan, ...); the appendix
+% (Table~\ref{tab:names}) maps each formal name to its identifier. Change a name here only.
+\newcommand{\FullScan}{Exhaustive Scan}                 % repo: FullScan
+\newcommand{\slidewin}{Sliding-Window Retrieval}        % repo: slidewin
+\newcommand{\phasetiles}{Phase-Tile Retrieval}          % repo: phasetiles
+\newcommand{\WinViT}{WinViT}                            % repo: WinViT (window embedding, transformer aggregator)
+\newcommand{\WinConv}{WinConv}                          % repo: WinEmbed without WinViT (window embedding, convolutional aggregator)
+\newcommand{\CoAE}{CoAE}                                % repo: CoAE (Co-figure Autoencoder)
+\newcommand{\cascade}{Cascaded Verification}            % repo: cascade-list
+\newcommand{\nccstop}{NCC Early Stopping}               % repo: ncc-stop
+% Stage names (user decision 2026-12-08). Stage 3 outputs the precise position, the coordinates (X, Y) in the WSI.
+\newcommand{\StageOne}{Mpp Estimation}
+\newcommand{\StageTwo}{Retrieval}
+\newcommand{\StageThree}{Localization}
+
+\title{Finding a microscope photograph in its whole-slide image:\\
+invariance from analysed signals, discrimination from contrast\\
+\large\todo{final title}}
+\author{\todo{authors and affiliations}}
+\date{\todo{date}}
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/problem}
+\input{sections/method}
+\input{sections/experiments}
+\input{sections/ablation}
+\input{sections/discussion}
+\input{sections/conclusion}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\appendix
+\input{sections/appendix}
+
+\end{document}

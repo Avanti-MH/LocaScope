@@ -1,0 +1,97 @@
+% ---------------------------------------------------------------------------------------------------------------
+% ABLATION
+% Claims, one per improvement: stage 1 knn vs prototype; slidewin -> WinConv -> WinViT (on the FM and on CoAE xP2);
+%   FM vs CoAE (R/P/V x slidewin/WinViT) and the direct signal search; edge1024; stage 3 single SIFT list vs cascade-list,
+%   ncc-stop; vit512 vs vit1024.
+% Depends on: ExpAndVisualization/results/story/{story01_fm_training,story02_coae_variants}/table.md (screening list,
+%   found rate over 1819 in+edge photos); domaingap_analysis/S/1_phasetiles_search/table.md; answer_paper.md (by scope, PLISM);
+%   chat 2026-12-08 (single-list times).
+% ---------------------------------------------------------------------------------------------------------------
+\section{Ablation}
+\label{sec:ablation}
+Unless stated, numbers are on the screening list: the found rate over the 1819 in+edge Ki67 photos (Section~\ref{sec:protocol}),
+R@K, stage 3 \cascade.
+
+\subsection{Stage 1: \texttt{knn} against prototype}
+\label{sec:ablation-stage1}
+\todo{knn vs prototype on real photos: level accuracy and the found rate with the same stage 2 / stage 3 (knn arm: needs run)}
+\todo{simulated level accuracy of the stage 1 methods: candidate figure result/Stage1MppBench/stage1\_pure-half-val\_fig\_methods.png}
+
+\subsection{Stage 2: \slidewin, \WinConv, \WinViT}
+\label{sec:ablation-stage2}
+On the FM's \texttt{cls\_avg}, the trained window encoders find fewer photos than the untrained window mean: \slidewin{}
+97.2\%, \WinConv{} 93.9\%, \WinViT{} 90.2\% (\texttt{vit1024}); R@1 78.0, 57.8, 54.0. \WinViT{} misses 4.5--9.5\% of the easy
+photos, \slidewin{} none.
+% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:9-11
+% CHECK rerun story01_fm_training
+On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 70.4\%, \WinConv{} 98.4\%, \WinViT{} 98.8\%;
+R@1 46.5, 68.2, 86.2; no easy photo is missed by either trained encoder.
+% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:13-15
+\begin{table}[t]
+  \centering
+  \todo{table from LocaScope/ExpAndVisualization/results/story/story01\_fm\_training/table.md (stage 3 cascade; features uni2 cls\_avg and CoAE xP2 cls, search slidewin / WinConv / WinViT vit1024 / vit512); .tex renderer needed}
+  \caption{Stage 2 search on the FM feature and on \CoAE{}~\texttt{xP2}: found rate over the 1819 in+edge photos, hard
+  photos found, easy misses and R@K.}
+  \label{tab:stage2}
+\end{table}
+
+\subsection{FM against \CoAE}
+\label{sec:ablation-coae}
+Table~\ref{tab:coae} crosses the \CoAE{} training terms with the two search heads.
+\begin{itemize}
+  \item \textbf{$P$, untrained search}: \texttt{xP2} + \slidewin{} 70.4\%, \texttt{RP2} + \slidewin{} 63.6\%.
+  \item \textbf{Contrast learned on simulations only}: UNI2 + \WinViT{} 90.5\%; \texttt{xV2.weightV1} + \WinViT{} 86.2\%.
+  \item \textbf{$P$ and one contrastive stage}: \texttt{xP2} + \WinViT{} 98.9\%, \texttt{RP2} + \WinViT{} 98.7\%,
+        \texttt{RPV2} + \slidewin{} 98.3\%.
+  \item \textbf{Two contrastive stages}: \texttt{RPV2} + \WinViT{} 95.3\%, \texttt{RV2} + \WinViT{} 90.1\%.
+\end{itemize}
+% src: LocaScope/ExpAndVisualization/results/story/story02_coae_variants/table.md:45-50 (WinViT vit512)
+$V$ raises the untrained head (\texttt{RV2} 97.5\%, \texttt{RPV2} 98.3\% under \slidewin) and lowers the trained one. All
+variants and UNI2 + \WinViT{} are trained on the same simulator sources (\texttt{bench}, \texttt{bench-real}).
+% src: story02_coae_variants/table.md:47,48 ; LocaScope/locascope/training/WinViT/train.py:10-22
+The direct signal search \phasetiles{} finds 98.7\% [97.4, 98.7] (508 hard photos) against 98.8\% (509) for
+\CoAE{}~\texttt{xP2} + \WinViT; paired on the hard photos, 503 are found by both, 5 only by \phasetiles{} and 6 only by
+\CoAE{} + \WinViT. Its stage 2 search takes 1.92\,s per photo against 0.29\,s.
+% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/S/1_phasetiles_search/table.md:35,37,39,54,58 and paired counts (hard 531: 503 / 5 / 6 / 17)
+\begin{table}[t]
+  \centering
+  \todo{table from LocaScope/ExpAndVisualization/results/story/story02\_coae\_variants/table.md (layout ablation, stage 3 cascade); .tex renderer needed}
+  \caption{\CoAE{} ablation: training terms $R$, $P$, $V$ against the search head (untrained \slidewin, trained \WinViT{}
+  \texttt{vit512}); found rate over the 1819 in+edge photos and R@K.}
+  \label{tab:coae}
+\end{table}
+\begin{figure}[t]
+  \centering
+  \resultfig{0.8\linewidth}{../ExpAndVisualization/results/domaingap_analysis/S/1_phasetiles_search/found_vs_cost.png}
+  \caption{Found photos against seconds per photo for \phasetiles, \slidewin, \WinViT{} on UNI2 and on \CoAE{}~\texttt{xP2},
+  and \FullScan. \todo{final caption}}
+  \label{fig:foundcost}
+\end{figure}
+
+\subsection{\texttt{edge1024}}
+\label{sec:ablation-edge}
+On all 2009 photos, extending the search region by 1024 px raises the photos found from 1771 to 1819: on the border from
+166 to 192 and outside from 3 to 22; inside, 1602 and 1605 (Table~\ref{tab:scope}).
+% src: answer_paper.md "Ki67 全部 2009 張"
+
+\subsection{Stage 3: one SIFT list against \cascade; \nccstop}
+\label{sec:ablation-stage3}
+With the same stage 2 lists, a single SIFT list (300 windows) and the \cascade{} find the same share of photos (ours
+98.7\% and 98.8\%; \slidewin{} on UNI2 97.2\% and 97.2\%), and the \cascade{} raises R@100 (98.7 against 98.0; 97.2 against
+95.8). The stage 3 time falls from 3.31 to 0.55\,s for ours and from 6.19 to 0.58\,s for \slidewin{} on UNI2, with 10.1
+against 4.8 and 27.9 against 6.4 windows checked.
+% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:9,15,22,28,48,54,56,62
+For the three deployed arms the single list takes 3.7\,s (ours, \texttt{vit512}), 6.2\,s (\slidewin{} UNI2) and 17.2\,s
+(\slidewin{} Prov-GigaPath) in stage 3 on 12 CPU cores, and the found counts differ by one or two photos.
+% src: chat 2026-12-08 (to be replaced by table_deploy.tex, rows stage3 = sift)
+\todo{\nccstop: stage 3 with and without early stopping (time and found); no result yet}
+Appendix~\ref{app:stage3} gives the read downsampling and box merging that the \cascade{} is built from.
+
+\subsection{\texttt{vit512} against \texttt{vit1024}}
+\label{sec:ablation-vit}
+Truncating \WinViT's output to 512 dimensions keeps the accuracy: 98.9\% against 98.8\% (510 and 509 hard photos), R@1 86.1
+against 86.2; stage 2 search 0.26 against 0.29\,s and stage 3 0.52 against 0.55\,s per photo.
+% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:15,16,54,55
+On PLISM, 638 against 634 photos.
+% src: answer_paper.md "PLISM"
+\todo{map memory per slide for vit512 and vit1024}

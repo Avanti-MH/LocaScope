@@ -1918,3 +1918,26 @@ test_coae.py 的 _losses_by_hand、tile_confusion.py 的 with_old_rows/OLD_CHECK
   - 沒驗證：replay 沒存當時的 H，「同一個 H」是由中心位置與 inlier 數一致推論的。
   - 對照：#166（gained，使用者看圖確認是真的找到，2026-11-19）的 H 是正常的長方形，不是退化。
   - 2026-11-19 補註：上面引用的 replay 結果（rank 33、ncc 0.630 等）已於同日刪除（replay 程式已刪、結果與現場重跑對不上）；這些數字來自刪除前的讀取，現在查不到。
+
+## 2026-12-08  方法名稱學術化：repo 代號改成論文名稱（設計，尚未動程式）
+  決定（2026-12-08，使用者同意）：不改 repo。新鍵只是把代號拼完整，代價（50+ 檔、arm 語法、權重名、搬快取）大於好處。
+  論文用 \newcommand 名稱巨集＋附錄對照表；ExpAndVisualization 的表格產生器輸出時用一張對照表換成論文名稱。
+  以下清單只留作紀錄，不施工；唯一待使用者決定的是 winembed 與 WinConv 兩名並存要不要統一。
+目的：碩士論文／投稿用正式名稱；repo、arm 語法、快取、權重名稱與論文一致，不靠對照表。
+  對照（代號 → 論文名稱；括號為 arm／label 用的鍵，待使用者確認）：
+    slidewin      → Sliding-Window Retrieval                     （sliding-window）
+    WinConv       → Window Embedding, convolutional aggregator   （window-embed-conv）
+    WinViT        → Window Embedding, transformer aggregator     （window-embed-vit）
+    phasetiles    → Phase-Tile Retrieval                         （phase-tiles）
+    FullScan      → Exhaustive Scan                              （exhaustive-scan）
+    cascade-list  → Cascaded Verification                        （cascaded-verify）
+    ncc-stop      → NCC Early Stopping                           （ncc-early-stop）
+    CoAE          → 保留，全名 Co-figure Autoencoder（spec.md §1：共通圖 = Co-figure；encoder → latent → decoder 重建共通圖、head 預測其位置描述子，兩者同為訊號目標的讀出）
+  範圍（2026-12-08 計數）：locascope/ 下 16 個 .py 用到 slidewin、35 個用到 winembed/WinEmbed/WinConv/WinViT；另有 ArmSpec／NAMES.md
+  的 arm 語法、METHODS／MATCHERS registry 鍵、deploy/slurm 腳本與預設、ExpAndVisualization 的 arm 表與 domains、tests、權重 logical name
+  （WinConv/…、WinViT/…）、快取目錄名（stage2=slidewin-…、winembed-…、fullscan-…；stage3 answer_cascade-list-…）。
+  - [ ] 先決定：快取目錄名與 id 要不要跟著改。純改名依 version-hash 政策不動 VERSION／id，但 label 在目錄名裡 → 需一次性搬目錄
+        （result/cache/RealTest、ExpRealTest、ExpPlism*、WinEmbed/weights），要使用者同意；不留新舊名稱相容分支（一個契約）。
+  - [ ] 先決定：模組／類別檔名（RetrieverSlidingWin*.py、RetrieverPhaseTiles.py、FullScan.py、training/WinEmbed、training/WinViT）是否一起改。
+  - [ ] 變更書（thinker）：列出每個被改的符號、registry 鍵、檔名與雙向 import；implementer 照做；TestSuite 全跑；搬快取的指令給使用者執行。
+  - [ ] 改完後：ExpAndVisualization 產生的表與圖、論文 \newcommand 名稱巨集一起換；記憶檔與 CLAUDE.md 的舊代號更新。

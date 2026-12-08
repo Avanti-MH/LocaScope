@@ -1,0 +1,95 @@
+% ---------------------------------------------------------------------------------------------------------------
+% APPENDIX
+% A. stage 3: read downsampling, merging, cascade (LocalizationReport section 2; older stage 2, screening list)
+% B. the WinViT ladder (LocalizationReport section 5; xP2 input, one SIFT list)
+% C. slidewin on a latent map (chat 2026-12-08: geometry only)
+% D. earlier CoAE studies on Prov-GigaPath (CoAEReport Q1-Q6) and a negative result (PhaseQueryReport)
+% All numbers here are from the screening list (hard photos found, of 531) unless stated; they predate the story tables
+% and are kept as supporting evidence, not as headline numbers.
+% ---------------------------------------------------------------------------------------------------------------
+\section{Stage 3: read downsampling, merging and the cascade}
+\label{app:stage3}
+% src: /work/u26130998/result/LocalizationReport.md:66-97
+With stage 2 fixed (\slidewin{} on an earlier \CoAE{} variant, \texttt{RPV2}), the screening list gives:
+reading the crop at $\times2$ finds 443 hard photos against 442 at $\times1$, at 1.14 against 4.62\,s per photo; $\times4$ finds
+435 at 0.56\,s. Merging candidate boxes before checking (\texttt{seed@30}) raises the count to 464 at 1.84\,s, and the
+\cascade{} \texttt{nms-x4}\,$\to$\,\texttt{seed-x2} reaches 465 at 0.71\,s, the second list running on 80 of the 729 photos.
+The three cascades tried lie within 465--466 hard photos, inside the noise.
+% src: /work/u26130998/result/LocalizationReport.md:83-92
+\todo{table from result/LocalizationReport.md \S2 (stage 3 arms); a .tex generator is needed (ExpStage3MergeReport)}
+\begin{figure}[h]
+  \centering
+  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{../../result/ExpStage3MergeReport/report/x2_position.png}\caption{$\times2$ vs $\times1$ answer}\end{subfigure}
+  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{../../result/ExpStage3MergeReport/report/merge_box_size.png}\caption{success by box size}\end{subfigure}
+  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{../../result/ExpStage3MergeReport/report/stage3_time_found.png}\caption{time by found rank}\end{subfigure}
+  \caption{Stage 3 diagnostics on the screening list. \todo{final caption}}
+  \label{fig:stage3}
+\end{figure}
+
+\section{The \WinViT{} ladder}
+\label{app:winvit}
+% src: /work/u26130998/result/LocalizationReport.md:146-189
+Input \CoAE{}~\texttt{xP2} $\mathrm{cls}'$, one SIFT list, screening list; hard photos found / R@1 / R@10.
+The ranking InfoNCE gives 461 / 309 / 407 and with the sub-tile shift 465 / 304 / 410, the best of the ladder. Without
+negatives (a VICReg-style alignment with variance and covariance terms) the count falls to 377; with negatives that pass no
+gradient, to 420. Masking windows that overlap the answer by more than 30\% gives 441 (confounded with a change of the
+negative pool); with mined and shared negatives 452; restoring a soft target of $0.1\times$ overlap 460; a squared graded
+target 450. Forcing attention to be local (\texttt{OSA}) lowers the count by 50. None of the further mechanisms tried
+(cross-view consistency, distillation from \slidewin, a categorical InfoNCE) exceeds 465.
+% src: /work/u26130998/result/LocalizationReport.md:154-157,165-173,181-187
+Among the 69 hard photos the base ranker misses, the errors are, in the input space, 4 arrangement, 46 content and 19
+descriptor; the 46 content errors stay content errors in the ranker's space. \phasetiles{} and \WinViT{} together find
+501 of 531 hard photos, and 31 are found by neither.
+% src: /work/u26130998/result/LocalizationReport.md:203-204
+\todo{table from result/LocalizationReport.md \S5}
+
+\section{\slidewin{} on a latent map}
+\label{app:latentmap}
+% src: chat 2026-12-08
+A variant of \slidewin{} compares latent maps instead of tile vectors: the map has 32 px cells, a tile is $8\times8$ cells,
+two tiles are compared by the cosine of their cell blocks, and each tile may move by up to $\pm96$ px before the window
+score is formed. \todo{results of the latent-map variant on the current stage 3 (LocalizationReport \S3 lists an older RN3 latent map: 476 hard photos)}
+% src: /work/u26130998/result/LocalizationReport.md:111
+
+\section{Earlier \CoAE{} studies and a negative result}
+\label{app:earlier}
+% src: /work/u26130998/result/CoAEReport.md (all on Prov-GigaPath, earlier stage 3)
+On Prov-GigaPath, a \CoAE{} with $R$ and $P$ on three simulator sources found 1694 of the 2009 photos against 1319 for
+\slidewin{} on Prov-GigaPath and 1690 for \slidewin{} on UNI2.
+% src: /work/u26130998/result/CoAEReport.md:75-77
+Trained on reference views only (no simulator source), it already reduced the score shift between views to 11--17\% of the
+FM's, which locates the invariance in the target rather than in the simulator.
+% src: /work/u26130998/result/CoAEReport.md:111-113,118
+Removing the descriptor loss lowered the probe hit rate from 0.698 / 0.440 to 0.311 / 0.210.
+% src: /work/u26130998/result/CoAEReport.md:144,148
+Replacing both signal targets by contrastive ones lowered the real-photo tile R@100 of the head from 0.539 to 0.440 and its
+R@1 from 0.168 to 0.053.
+% src: /work/u26130998/result/CoAEReport.md:282,285
+A query tower that sees only the analysed signals and answers in the frozen FM's space (PhaseQuery) tied the FM on real
+photo tiles ($z$ 1.97 against 1.98), with an architectural ceiling below \CoAE's; it was abandoned.
+% src: /work/u26130998/result/PhaseQueryReport.md:172-173,181,184
+
+\section{Names in this thesis and in the code}
+\label{app:names}
+% Formal names are set once in main.tex (\FullScan, \slidewin, ...); the repository keeps its identifiers.
+% src: answer_paper.md second round (user decision 2026-12-08) ; co-figure: LocaScope/locascope/training/CoAE/spec.md sections 1-2
+\begin{table}[h]
+  \centering
+  \begin{tabular}{ll}
+    \toprule
+    name in this thesis & identifier in the code \\
+    \midrule
+    \slidewin                                                  & \texttt{slidewin} \\
+    Window Embedding, convolutional aggregator (\WinConv)      & \texttt{winembed} (WinEmbed without WinViT) \\
+    Window Embedding, transformer aggregator (\WinViT)         & \texttt{WinViT} (\texttt{vit512}, \texttt{vit1024}) \\
+    \phasetiles                                                & \texttt{phasetiles} \\
+    \FullScan                                                  & \texttt{FullScan} \\
+    \cascade                                                   & \texttt{cascade-list} \\
+    \nccstop                                                   & \texttt{ncc-stop} \\
+    Co-figure Autoencoder (\CoAE)                              & \texttt{CoAE} (variants \texttt{xP2}, \texttt{RPV2}, \dots) \\
+    co-figure                                                  & \texttt{cofig} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Formal names used in the text and the identifiers of the code and result files.}
+  \label{tab:names}
+\end{table}
