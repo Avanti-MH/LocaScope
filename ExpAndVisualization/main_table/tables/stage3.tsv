@@ -1,4 +1,4 @@
 row	col	stage3	s2	s3	cache	seg	sample	pending
-Single SIFT (top 300)	WinViT vit1024, CoAE xP2	single SIFT	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	sift-nn-ratio-magsac-ncc-stop-04d97f0b218494f3	RealTest	hest	full	
-Cascaded Verification	WinViT vit1024, CoAE xP2	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	hest	full	
-Cascaded Verification without NCC Early Stopping	WinViT vit1024, CoAE xP2	Cascaded Verification without NCC Early Stopping	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	(job not run)	RealTest	hest	full	RealTest: cascade without ncc-stop
+Single SIFT (top 300)	WinViT vit512, CoAE xP2	single SIFT	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	sift-nn-ratio-magsac-ncc-stop-04d97f0b218494f3	RealTest	hest_ft	full	RealTest on hest_ft: single SIFT
+Cascaded Verification	WinViT vit512, CoAE xP2	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	hest_ft	full	RealTest on hest_ft: Cascaded Verification
+Cascaded Verification without NCC Early Stopping	WinViT vit512, CoAE xP2	Cascaded Verification without NCC Early Stopping	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	(job not run)	RealTest	hest_ft	full	RealTest on hest_ft: Cascaded Verification without NCC Early Stopping

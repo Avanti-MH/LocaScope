@@ -13,7 +13,7 @@ The bibliography is on (`\cite`, `plain` style). Every entry of `refs.bib` is ch
 (Crossref) or the publisher's proceedings page (see the header of `refs.bib`); a claim without a verified source is a
 `\todo{cite: ...}`. `plain` does not print `doi`/`url`; use a style that does if they should appear.
 Stage names: `\StageOne` Mpp Estimation, `\StageTwo` Retrieval, `\StageThree` Localization (macros in `main.tex`).
-Not compiled yet: no LaTeX on the nano4 login node.
+On nano4 (no system LaTeX): `/home/u26130998/.conda/envs/tex/bin/tectonic -X compile main.tex` (conda env `tex`, tectonic only; the first run downloads the packages, so build on the login node, not a compute node).
 
 
 ## Rules for the text
@@ -32,7 +32,7 @@ Each step answers one question; its answer raises the next. "pending" = the gene
 
 | # | question | table / figure | owner (ExpAndVisualization) | status |
 |---|---|---|---|---|
-| 1 | Matcher cost over a whole slide: unscaled is too slow, scaled down loses the photo | matcher table (sift, lgsift, akaze, aliked, LoFTR, RoMa, DeDoDe-B/G, KeyNet-AffNet-HardNet: s/photo 1 and 12 workers, largest box at 1:1, accuracy at fixed px); figures from `combined-ncc+centre32_1to1_rot.png` and `combined-ncc+centre32_fixedpx-own_rot.png`, each split into time/memory and accuracy | `matcher_scope/` (reads results copied from `result/ExpStage3Scope/report/`) | pending |
+| 1 | Matcher cost over a whole slide: unscaled is too slow, scaled down loses the photo | matcher table (sift, lgsift, akaze, aliked, LoFTR, RoMa, DeDoDe-B/G, KeyNet-AffNet-HardNet: s/photo 1 and 12 workers, largest box at 1:1, accuracy at fixed px); figures from `combined-ncc+centre32_1to1_rot.png` and `combined-ncc+centre32_fixedpx-own_rot.png`, each split into time/memory and accuracy | `matcher_scope/` (reads results copied from `result/ExpStage3Scope/`) | done |
 
 → a pipeline must first narrow the search.
 
@@ -50,7 +50,7 @@ Each step answers one question; its answer raises the next. "pending" = the gene
 
 | # | question | table / figure | owner | status |
 |---|---|---|---|---|
-| 5 | Pipeline found rate on real photos, uni2 features: slidewin (untrained), WinConv, WinViT vit1024 (trained on simulations), /2009 | motivating table; WinViT is screening-list only → rate converted to /1819, photos outside the region boxes counted 0 (lower bound) | A (`A_phenomenon.py`) | pending |
+| 5 | Pipeline found rate on real photos, uni2 features: slidewin (untrained), WinConv, WinViT vit512 (trained on simulations), /2009, mask hest_ft | motivating table (the uni2 row of the stage 2 ladder) | A (`A_phenomenon.py`) | jobs pending |
 | 6 | Where does the drop occur? Paired R@100 WinViT − slidewin per simulator and on photos | `A/1_gain_by_domain/gain_by_domain_realistic.png` | A | done |
 
 → simulation does not close the gap: what is invariant between photo and WSI?
@@ -69,16 +69,16 @@ Each step answers one question; its answer raises the next. "pending" = the gene
 
 | # | question | table / figure | owner | status |
 |---|---|---|---|---|
-| 10 | Routes of sliding-window retrieval and why WinViT: slidewin (FM), slidewin on the CoAE latent map (per-cell, slow, large), phasetiles (signals directly, accurate but slower), WinViT on CoAE xP2 | found, s/photo, map size per slide; plus the stage 2 ladder (uni2 / xP2 × slidewin, WinConv, WinViT); `S/1_phasetiles_search/found_vs_cost.png` | S | table pending; map size not measured |
-| 11 | Stage 3: how to confirm and speed up | single SIFT, Cascaded Verification, Cascaded Verification without NCC Early Stopping: found, stage 3 s/photo, windows checked | ablation | pending (third row needs a job) |
+| 10 | Routes of sliding-window retrieval and why WinViT: slidewin (FM), slidewin on the CoAE latent map (per-cell, slow, large), phasetiles (signals directly, accurate but slower), WinViT vit512 on CoAE xP2 | found, s/photo, map size per slide; plus the stage 2 ladder (uni2 / xP2 × slidewin, WinConv, WinViT vit512); all photos, mask hest_ft; `S/1_phasetiles_search/found_vs_cost.png` | S | jobs pending; map size not measured |
+| 11 | Stage 3: how to confirm and speed up | single SIFT, Cascaded Verification, Cascaded Verification without NCC Early Stopping after WinViT vit512 xP2, mask hest_ft: found, stage 3 s/photo, windows checked | ablation | jobs pending |
 
 ### 6. Results (Experiments, Ablation)
 
 | # | question | table | owner | status |
 |---|---|---|---|---|
-| 12 | Pipeline vs Exhaustive Scan and other FMs, mask hest_ft, 2009 photos, edge1024 | main table rows: Exhaustive Scan ds4 and ds8 (tissue box); prototype + slidewin uni2 cls_avg; prototype + slidewin gigapath cls_avg; prototype + WinViT xP2 vit1024. Columns: found, R@1/10/30/100 (— for Exhaustive Scan), s/photo (1 GPU + 1 CPU, map prebuilt), map build s/slide. Note: Exhaustive Scan searches the larger tissue box | `main_table/` | jobs pending |
-| 13 | Stage 1: knn vs prototype | knn + slidewin uni2 vs prototype + slidewin uni2, Ki67 and PLISM | ablation | job pending |
-| 14 | vit512 vs vit1024 | found, R@K, s/photo, parameters, map memory | ablation | memory not measured |
+| 12 | Pipeline vs Exhaustive Scan and other FMs, mask hest_ft, 2009 photos, edge1024 | main table rows: Exhaustive Scan ds4 and ds8 (tissue box, mask hest); prototype + slidewin uni2 cls_avg; prototype + slidewin gigapath cls_avg; prototype + WinViT xP2 vit512. Columns: found, R@1/10/30/100 (— for Exhaustive Scan), s/photo (1 GPU + 1 CPU, map prebuilt), map build s/slide. Note: Exhaustive Scan searches the larger tissue box | `main_table/` | jobs pending |
+| 13 | Stage 1: knn vs prototype | knn + slidewin uni2 vs prototype + slidewin uni2, Ki67 (all photos) and PLISM, mask hest_ft | ablation | jobs pending |
+| 14 | vit512 vs vit1024 | found, R@K, s/photo, parameters, map memory (screening list, lower bound) | ablation | memory not measured |
 | 15 | H&E generalisation | PLISM | — | waits for HE50 |
 
 Appendix: name table; WinViT training repeatability (two reruns, seed noise); stage 3 details.

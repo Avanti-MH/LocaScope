@@ -1,5 +1,5 @@
 row	col	stage3	s2	s3	cache	s1	seg	sample	dataset	pending
-knn:uni2	Ki67	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	knn-uni2-	hest	screen	ki67	knn:uni2 + slidewin uni2 on the screening list (hest)
-prototype	Ki67	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest		hest	screen	ki67	
+knn:uni2	Ki67	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	knn-uni2-	hest_ft	full	ki67	knn:uni2 + slidewin uni2 on all photos (hest_ft)
+prototype	Ki67	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft (the main table run)
 knn:uni2	PLISM	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpPlismRealTest	knn-uni2-	hest_ft	full	plism	knn:uni2 + slidewin uni2 on PLISM
 prototype	PLISM	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpPlismRealTest		hest_ft	full	plism	

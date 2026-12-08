@@ -1,7 +1,7 @@
-row	col	stage3	s2	s3	cache	sample
-UNI2	Sliding-Window Retrieval	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
-UNI2	WinConv	Cascaded Verification	winembed-uni2-cls-avg-edge1024-01a7299f	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
-UNI2	WinViT vit1024	Cascaded Verification	winembed-uni2-cls-avg-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
-CoAE xP2	Sliding-Window Retrieval	Cascaded Verification	slidewin-Uni2CoAE-xP2-cls-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
-CoAE xP2	WinConv	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-bd65ff26	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
-CoAE xP2	WinViT vit1024	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen
+row	col	stage3	s2	s3	cache	sample	seg	pending
+UNI2	Sliding-Window Retrieval	Cascaded Verification	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+UNI2	WinConv	Cascaded Verification	winembed-uni2-cls-avg-edge1024-01a7299f	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+UNI2	WinViT vit512	Cascaded Verification	winembed-uni2-cls-avg-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+CoAE xP2	Sliding-Window Retrieval	Cascaded Verification	slidewin-Uni2CoAE-xP2-cls-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+CoAE xP2	WinConv	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-bd65ff26	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+CoAE xP2	WinViT vit512	Cascaded Verification	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
