@@ -31,13 +31,14 @@
 #  `+vit512-<code>` read them), after the gate lines (train.py's epoch lines) are read.
 #
 #  SCREEN=1 (default; SCREEN=0 off; never for SMOKE=1 or DRY_RUN=1): after a training that returned 0 the same job runs the screening RealTest of the run's own weights
-#  (realtest_arm in _realtest.sh, runs the 8 RealTest task groups over the job's own GPUs and cpus (8 GPUs: side by side; 4: two each, one after the other), ~20-40 min: arm `arm:<ENCODER>:WinEmbed::<POOLING>+vit1024-<code>{<the best file this job wrote>}`, both read from weights_written.tsv, PHOTO_LIST
+#  (realtest_arm in _realtest.sh, runs the 8 RealTest task groups over the job's own GPUs and cpus (8 GPUs: side by side; 4: two each, one after the other), ~20-40 min: arm `arm:<ENCODER>:WinEmbed::<POOLING>+vit512-<code>{<the best file this job wrote>}`, both read from weights_written.tsv, PHOTO_LIST
 #  SCREEN_LIST default result/RealTestLists/screen_v1_run.tsv, stage 1 prototype:uni2-attn-set-transformer-attn-score-cross-on, stage 2 `...@300`, stage 3
 #  cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop with STAGE3_TOPK=300, cache result/cache/ExpRealTest/).
+#  SCREEN_SIZES="512 1024" (default) the vit sizes the screening covers, one after the other; SCREEN_SIZES=512 screens vit512 only (faster).
 #  The weights are NOT moved: the screening arm names the file by its path. The job exits with the screening's status if the training was fine.
 #
 #  DIAG=1 (default; DIAG=0 off; never for SMOKE=1 or DRY_RUN=1): after the screening the same job runs the topology diagnostics (WinViTDiag.sh: gamma, shuffle, mask,
-#  attn_distance probes) of the run's own best vit1024 checkpoint and of the Wa it started from (INIT): result/<job>/topodiag.tsv and the tables in this log.
+#  attn_distance probes) of the run's own best vit${DIAG_SIZE} checkpoint (DIAG_SIZE, default 1024) and of the Wa it started from (INIT): result/<job>/topodiag.tsv and the tables in this log.
 #
 #  Submit from LocaScope/ (the script has no cd). Every flag of WinViT/train.py and of WinEmbed/train.py can be given in EXTRA.
 # =============================================================================
@@ -63,7 +64,9 @@ winvit_defaults() {
   : "${EXTRA:=}"
   : "${SMOKE:=0}"
   : "${SCREEN:=1}"
+  : "${SCREEN_SIZES:=512 1024}"          # the vit sizes the screening covers, in this order
   : "${SCREEN_EDGE=1024}"                # the screening arm's region edge (level px, `-edge<px>`); '' = none
+  : "${DIAG_SIZE:=1024}"                 # the vit size whose best file the topology diagnostics read
   : "${DIAG:=1}"
   : "${DRY_RUN:=0}"
   if [ "$SMOKE" = "1" ]; then
@@ -80,10 +83,10 @@ winvit_init_default() {
     python -m locascope.core.weights where "WinViT/pure-train--${ENCODER}--${POOLING}--anc1024--best.pt"
 }
 
-# winvit_written_best <weights_written.tsv>: `<embedder><TAB><path>` of the last best vit1024 file the tsv lists; nothing when it lists none.
+# winvit_written_best <weights_written.tsv> <size>: `<embedder><TAB><path>` of the last best vit<size> file the tsv lists; nothing when it lists none.
 winvit_written_best() {
   [ -f "$1" ] || return 0
-  awk -F'\t' '$1 == "best" && index($2, "vit1024-") == 1 {e = $2; p = $4} END {if (p != "") print e "\t" p}' "$1"
+  awk -F'\t' -v pre="vit${2}-" '$1 == "best" && index($2, pre) == 1 {e = $2; p = $4} END {if (p != "") print e "\t" p}' "$1"
 }
 
 # winvit_train_screen: the training of ENCODER from INIT (WinViT/train.py) on the GPUS x NODES the caller names, the merge of its rank logs (log/$SLURM_JOB_NAME.r<rank>), the
@@ -91,7 +94,7 @@ winvit_written_best() {
 # (the weights: see the header; weights_written.tsv there lists them, and the screening arm names the best one by its path). Needs winvit_defaults and the caller's
 # ENCODER POOLING INIT RESULT_NAME GPUS NODES. Prints to its stdout; returns the exit status (the screening's, when the training was fine).
 winvit_train_screen() {
-  local launch="python -u" head_node status screen_status embedder best code arm diag_best log extra="$EXTRA" OUT_ROOT written
+  local launch="python -u" head_node status screen_status size size_status embedder best code arm diag_best log extra="$EXTRA" OUT_ROOT written
   case "$RESULT_NAME" in
     Exp*|Smoke*) OUT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result/$RESULT_NAME" ;;
     *) OUT_ROOT="$LOCASCOPE_OUTPUT_ROOT/result/WinEmbed" ;;
@@ -140,17 +143,21 @@ winvit_train_screen() {
   fi
 
   # The screening RealTest of this run's own weights, on the run's own GPUs and cpus (~20-40 min): only after a training that returned 0, not for SMOKE=1, off with SCREEN=0. The weights stay where
-  # the training wrote them: the arm names the best vit1024 file of weights_written.tsv by its path (`{<weights>}`).
+  # the training wrote them: the arm names the best vit<size> file of weights_written.tsv by its path (`{<weights>}`).
   screen_status=$status
   if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$SCREEN" != "0" ] && [ "$DRY_RUN" != "1" ]; then
-    embedder=""; best=""
-    IFS=$'\t' read -r embedder best < <(winvit_written_best "$written")
-    if [ -z "$best" ]; then
-      echo "screening: $written lists no best vit1024 file (this job wrote none)"; screen_status=2
-    else
-      code="${embedder#vit1024-}"
-      arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EDGE:+-edge${SCREEN_EDGE}}+vit1024-${code}{${best}}@300"   # SCREEN_EDGE level px (default 1024: the arm of the LocalizationReport's WinViT row); '' = no edge
-      echo ""; echo "======== screening RealTest  arm $arm  weights $best ========"
+    screen_status=0
+    for size in $SCREEN_SIZES; do
+      embedder=""; best=""
+      IFS=$'\t' read -r embedder best < <(winvit_written_best "$written" "$size")
+      if [ -z "$best" ]; then
+        echo "screening: $written lists no best vit${size} file (this job wrote none)"
+        [ "$screen_status" -eq 0 ] && screen_status=2
+        continue
+      fi
+      code="${embedder#vit${size}-}"
+      arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EDGE:+-edge${SCREEN_EDGE}}+vit${size}-${code}{${best}}@300"   # SCREEN_EDGE level px (default 1024: the arm of the LocalizationReport's WinViT row); '' = no edge
+      echo ""; echo "======== screening vit${size}: $arm  weights $best ========"
       cd "${LOCASCOPE_ROOT:?}" || return 2
       source deploy/slurm/_realtest.sh
       (
@@ -161,16 +168,17 @@ winvit_train_screen() {
         realtest_arm "screen" "$arm" "cascade-list:nms-x4-seed-x2-sift-magsac-ncc-stop" "ExpRealTest" && \
         realtest_arm "screen_sift" "$arm" "sift:magsac-ncc-stop" "ExpRealTest"     # the second stage 3 (topk 300; topk 100 is cut from it)
       )
-      screen_status=$?
-    fi
+      size_status=$?
+      [ "$screen_status" -eq 0 ] && screen_status=$size_status
+    done
   fi
   # The topology diagnostics (WinViTDiag.sh, the same entry the job of its own uses) of this run's best checkpoint and of the Wa it started from (INIT): only after a training that
   # returned 0, not for SMOKE=1, off with DIAG=0. result/$RESULT_NAME/topodiag.tsv; a failure is said and does not change the exit status.
   if [ "$status" -eq 0 ] && [ "$SMOKE" != "1" ] && [ "$DIAG" != "0" ] && [ "$DRY_RUN" != "1" ]; then
     diag_best=""
-    IFS=$'\t' read -r _ diag_best < <(winvit_written_best "$written")
+    IFS=$'\t' read -r _ diag_best < <(winvit_written_best "$written" "$DIAG_SIZE")
     if [ -z "$diag_best" ]; then
-      echo "diagnostics: $written lists no best vit1024 file (this job wrote none)"
+      echo "diagnostics: $written lists no best vit${DIAG_SIZE} file (this job wrote none; DIAG_SIZE, default 1024)"
     else
       echo ""; echo "======== diagnostics (WinViTDiag.sh)  $diag_best  and the start $INIT ========"
       cd "${LOCASCOPE_ROOT:?}" || return 2

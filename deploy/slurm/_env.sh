@@ -110,3 +110,4 @@ if [ -n "${PRETEST:-}" ] && [ "${SLURM_JOB_NAME:-}" != "TestSuite" ]; then
   fi
   echo "======== pretest ALL PASS: the job's work starts ========"
 fi
+
