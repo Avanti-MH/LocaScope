@@ -53,7 +53,7 @@ from locascope.core.stage3_localization.PointLocalizer import PairVerdict, verif
 from ExpAndVisualization.core.paths import CHECKLISTS
 from ExpAndVisualization.core.slides.homographies import CHECKLIST_TOL_PX, checklist_arm_pairs, chosen_checklist, stage3_entries
 
-# ── constants (fixed before any result is seen) ──────────────────────────────
+# ── constants ──────────────────────────────────────────────────────────────────
 
 DATASET: str = 'ki67_with_photo'
 CK_DIR: str = str(CHECKLISTS)

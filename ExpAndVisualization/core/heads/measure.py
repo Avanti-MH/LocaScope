@@ -163,7 +163,7 @@ def _compare(base: Dict[str, Any], branch: str, predictor: str, group: str, unit
 def _within_slide(base: Dict[str, Any], group: str, units: List[Tuple[str, str, List[str]]], head: torch.Tensor, own: torch.Tensor, mu: torch.Tensor,
                   idx: torch.Tensor, meta: pd.DataFrame, cell: np.ndarray, kinds: Sequence[str], boot: Boot) -> List[Dict[str, Any]]:
     """The R2 rows of a real-photo source with SST about each slide's own mean (`stratum` slide): the differences between the slides' (PLISM: the staining conditions')
-    mean descriptors are not counted as explained. Described only: no verdict reads them."""
+    mean descriptors are not counted as explained."""
     by_slide: pd.DataFrame = meta.assign(stratum=meta['slide'])
     ref: torch.Tensor = own[:, 0]
     stats: Dict[str, PlaceStats] = {k: place_stats(head[:, j], ref, idx, by_slide, cell) for j, k in enumerate(kinds)}

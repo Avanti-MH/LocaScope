@@ -1,21 +1,22 @@
-"""Test: the reports from partial data (`core/availability.py`, `core.figures.append_note`): the groups, the tables and figures narrowed, the text, the exit codes and the red
-note under a PNG (no GPU, no slide, no score file)."""
+"""Test: the reports from partial data (`core/availability.py`, the note of `locascope.core.FigureFile`): the groups, the tables and figures narrowed, the text, the exit codes and the red
+note under a figure, both formats (no GPU, no slide, no score file)."""
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
-from typing import FrozenSet, List, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Tuple
 
 import matplotlib
 
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt          # noqa: E402
-import numpy as np                       # noqa: E402
 
 from ExpAndVisualization.core.availability import (Availability, Groups, Lack, availability_of, enough, narrow_figure, narrow_table, note_lines, partial_head,   # noqa: E402
                                                    resolve_groups, table_needs, worst_rc)
 from ExpAndVisualization.core.card.tables import TABLE_WHOLE, TableSpec                                                                                       # noqa: E402
-from ExpAndVisualization.core.figures import FigureSpec, append_note                                                                                          # noqa: E402
+from ExpAndVisualization.core.figures import FigureSpec                                                                                                  # noqa: E402
+from locascope.core.FigureFile import FIGURE_FORMAT, FORMATS, FigureFormat, figure_path, write_figure                                                       # noqa: E402
 from ExpAndVisualization.core.paths import TEST_OUT                                                                                                           # noqa: E402
 from ExpAndVisualization.core.registry import register                                                                                                        # noqa: E402
 from ExpAndVisualization.tests.harness import Checks                                                                                                          # noqa: E402
@@ -82,25 +83,57 @@ def text_checks(ck: Checks) -> None:
     ck.ok(worst_rc(0, 3) == 3 and worst_rc(3, 1) == 1 and worst_rc(1, 3) == 1 and worst_rc(3, 0) == 3 and worst_rc(2, 1) == 2, 'worst_rc: 0 < 3 < any other')
 
 
+def png_size(path: Path) -> Tuple[float, float]:
+    """(width, height) of a PNG, pixels."""
+    shape: Tuple[int, ...] = plt.imread(path).shape
+    return float(shape[1]), float(shape[0])
+
+
+def pdf_size(path: Path) -> Tuple[float, float]:
+    """(width, height) of the first page of a PDF, points (matplotlib writes the page objects uncompressed)."""
+    found: Optional[re.Match] = re.search(rb'/MediaBox \[\s*0 0 ([\d.]+) ([\d.]+)', path.read_bytes())
+    if found is None:
+        raise ValueError(f'{path}: no MediaBox')
+    return float(found.group(1)), float(found.group(2))
+
+
+PAGE_SIZE: Dict[str, Callable[[Path], Tuple[float, float]]] = {'.png': png_size, '.pdf': pdf_size}
+
+
+def page_size(path: Path, fmt: FigureFormat) -> Tuple[float, float]:
+    return PAGE_SIZE[fmt.suffix](path)
+
+
+def raises_value_error(fn: Callable[[], object]) -> bool:
+    try:
+        fn()
+    except ValueError:
+        return True
+    return False
+
+
 def note_checks(ck: Checks) -> None:
     out: Path = TEST_OUT / 'partial'
     out.mkdir(parents=True, exist_ok=True)
-    path: Path = out / 'note.png'
-    fig: plt.Figure
-    ax: plt.Axes
-    fig, ax = plt.subplots(figsize=(2.0, 1.0), dpi=100)
-    ax.plot([0, 1], [1, 0])
-    fig.savefig(path, dpi=100)
-    plt.close(fig)
-    before: bytes = path.read_bytes()
-    old: np.ndarray = plt.imread(path).copy()
-    append_note(path, [])
-    ck.ok(path.read_bytes() == before, 'append_note: no lines, the file\'s bytes are unchanged')
-    append_note(path, ['PARTIAL DATA: one line'])
-    new: np.ndarray = plt.imread(path)
-    ck.ok(new.shape[1] == old.shape[1] and new.shape[0] > old.shape[0], f'append_note: the width is unchanged, the height grows ({old.shape[:2]} -> {new.shape[:2]})')
-    top: np.ndarray = new[:old.shape[0], :old.shape[1], :3]
-    ck.ok(top.shape == old[:, :, :3].shape and np.array_equal(top, old[:, :, :3]), f'append_note: the top {old.shape[0]} rows are the old pixels')
+    name: str
+    fmt: FigureFormat
+    for name, fmt in FORMATS.items():
+        sizes: List[Tuple[float, float]] = []
+        note: Tuple[str, ...]
+        for note in ((), ('PARTIAL DATA: one line',)):
+            fig: plt.Figure
+            ax: plt.Axes
+            fig, ax = plt.subplots(figsize=(2.0, 1.0))
+            ax.plot([0, 1], [1, 0])
+            path: Path = write_figure(fig, out / f'note_{name}_{len(note)}', fmt, note)
+            plt.close(fig)
+            ck.ok(path.suffix == fmt.suffix and path.is_file(), f'{name}: written as {path.name}')
+            sizes.append(page_size(path, fmt))
+        ck.ok(sizes[1][1] > sizes[0][1] and abs(sizes[1][0] - sizes[0][0]) <= 0.05 * sizes[0][0], f'{name}: the note adds height, not width ({sizes})')
+    ck.ok(raises_value_error(lambda: figure_path(out / 'x.png')), 'figure_path: a stem with a figure suffix raises')
+    ck.ok(figure_path(out / 'a.weightV1').name == 'a.weightV1' + FIGURE_FORMAT.suffix, 'figure_path: a dotted stem keeps its dots')
+    pdf: bytes = (out / 'note_vector_1.pdf').read_bytes()
+    ck.ok(pdf.startswith(b'%PDF') and b'/FontFile2' in pdf and b'/Type3' not in pdf, 'vector: TrueType fonts, no Type 3')
 
 
 def main() -> int:

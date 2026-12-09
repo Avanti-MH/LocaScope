@@ -1,11 +1,8 @@
-"""A table of text cells as markdown and as a booktabs LaTeX tabular: the one place a cell is escaped, a '**x**' made bold and a formal name made its macro
-(core/names.py)."""
+"""A table of text cells as markdown and as a booktabs LaTeX tabular: the one place a cell is escaped and a '**x**' made bold."""
 from __future__ import annotations
 
 import re
 from typing import Dict, List, NamedTuple, Tuple
-
-from ExpAndVisualization.core.names import tex_names
 
 
 class Cells(NamedTuple):
@@ -26,8 +23,8 @@ def tex_escape(text: str) -> str:
 
 
 def tex_cell(text: str) -> str:
-    """A cell as LaTeX: escaped, '**x**' -> \\textbf{x}, the formal names -> their macros (names.tex_names)."""
-    return tex_names(BOLD.sub(r'\\textbf{\1}', tex_escape(text)))
+    """A cell as LaTeX: escaped, '**x**' -> \\textbf{x}."""
+    return BOLD.sub(r'\\textbf{\1}', tex_escape(text))
 
 
 def markdown(cells: Cells) -> List[str]:

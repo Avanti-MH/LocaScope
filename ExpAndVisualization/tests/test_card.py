@@ -15,8 +15,8 @@ from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, 
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import KS, NEGATIVE_SETS, NEGATIVES, NegativePart, NegativeRecipe, NegTable, block_negatives, neg_table, negative_parts, weighted_stats
 from ExpAndVisualization.core.card.stats import LATTICE_KS, STATS, derived, lattice_weights, per_query
-from ExpAndVisualization.core.card.tables import (MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, paired_table, population_table,
-                                                 rank_table)
+from ExpAndVisualization.core.card.tables import (ALL, MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, paired_table, population_table,
+                                                 rank_table, true_place_table)
 from ExpAndVisualization.tests.harness import Checks
 
 N: int = 60
@@ -87,7 +87,7 @@ def main() -> int:
     x: np.ndarray = np.arange(15, dtype=np.float64)
     ck.ok(Boot(units).interval(x, np.ones(15)) == Boot(units).interval(x, np.ones(15)), 'Boot: the same seed, the same interval')
     # decompose: the two terms add up to mean log z
-    queries: pd.DataFrame = pd.DataFrame({'qid': c.arrays['qid'], 'slide': [str(q).split('|')[0] for q in c.arrays['qid']], 'group': ['hard', 'easy'] * (Q // 2),
+    queries: pd.DataFrame = pd.DataFrame({'qid': c.arrays['qid'], 'slide': [str(q).split('|')[0] for q in c.arrays['qid']],
                                           'h_origin': 'gt', 'ncc': 0.9, 'in_val96': '', 'qweight': 1.0})
     pq: pd.DataFrame = per_query([c], 'realistic', queries)
     t: pd.DataFrame = decompose_table(pq, TableSpec('decompose', 'realistic'))
@@ -98,10 +98,11 @@ def main() -> int:
     sd: np.ndarray = np.array([0.1, 0.2, 0.1])
     sp: np.ndarray = np.array([0.5, 0.6, 0.4])
     tt: Dict[int, np.ndarray] = {1: np.array([3.0, 2.0, 4.0]), 30: np.array([1.0, 1.0, 1.0]), 100: np.array([0.0, 0.5, 1.0]), 300: np.array([-0.5, 0.0, 0.5])}
-    hand: pd.DataFrame = pd.DataFrame({'row': 'f|m|a', 'recipe': 'realistic', 'group': 'hard', 'qid': ['q0', 'q1', 'q2'], 'slide': ['x', 'x', 'y'],
-                                       'mu': mu, 'sd': sd, 's_pos': sp, 's_self': np.ones(3), 't1': tt[1], 't30': tt[30], 't100': tt[100], 't300': tt[300]})
+    hand: pd.DataFrame = pd.DataFrame({'row': 'f|m|a', 'recipe': 'realistic', 'qid': ['q0', 'q1', 'q2'], 'slide': ['x', 'x', 'y'],
+                                       'mu': mu, 'sd': sd, 's_pos': sp, 's_self': np.ones(3), 't1': tt[1], 't30': tt[30], 't100': tt[100], 't300': tt[300],
+                                       'qweight': np.ones(3)})
     pop: pd.DataFrame = population_table(hand, TableSpec('population', 'realistic'))
-    r: pd.Series = pop[pop['col'] == 'hard'].iloc[0]
+    r: pd.Series = pop[pop['col'] == ALL].iloc[0]
     d_: float = float(sd.mean())
     a_: float = float((sp - mu).mean())
     h_: float = float((1.0 - mu).mean())
@@ -124,6 +125,7 @@ def main() -> int:
     example_choice(ck)
     offset(ck)
     weights(ck)
+    true_place(ck)
     return ck.finish()
 
 
@@ -141,7 +143,7 @@ def two_sources() -> ScoreCell:
 
 
 def synthetic_queries(c: ScoreCell) -> pd.DataFrame:
-    return pd.DataFrame({'qid': c.arrays['qid'], 'slide': [str(q).split('|')[0] for q in c.arrays['qid']], 'group': ['hard', 'easy'] * (Q // 2),
+    return pd.DataFrame({'qid': c.arrays['qid'], 'slide': [str(q).split('|')[0] for q in c.arrays['qid']],
                          'h_origin': 'gt', 'ncc': 0.9, 'in_val96': '', 'qweight': 1.0})
 
 
@@ -188,7 +190,7 @@ def margin(ck: Checks) -> None:
         t: Dict[str, np.ndarray] = margin_terms(fa, fb, k)
         ck.close(float(np.nanmax(np.abs(t['base'] - t['loss'] - t['tail'] - (fa['z'] - fa[f't{k}']).to_numpy()))), 0.0, 1e-9, f'margin: base - loss - tail = z - t{k}')
     table: pd.DataFrame = margin_table(pq, TableSpec('margin', 'realistic'))
-    ck.ok(len(table) == 3 and bool(table['loss'].notna().all()), 'margin: a row a stratum for the source against wsi:raw')
+    ck.ok(len(table) == 1 and bool(table['loss'].notna().all()), 'margin: one row (all) for the source against wsi:raw')
 
 
 def contrast(ck: Checks) -> None:
@@ -205,7 +207,7 @@ def contrast(ck: Checks) -> None:
 
 def synthetic_places(c: ScoreCell, same_place_px: float) -> CellPlaces:
     """Hand places of the synthetic file: pool tile n at (2n, 2n + 1), query q's true place at (2000q, 2000q + 1000), no soft shift."""
-    return CellPlaces('cell', c.arrays['qid'].astype(str), synthetic_queries(c)['group'].to_numpy().astype(str), np.ones(Q), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
+    return CellPlaces('cell', c.arrays['qid'].astype(str), np.ones(Q), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
                       np.arange(N * 2, dtype=np.float64).reshape(N, 2), np.zeros((Q, 2, 2, 2), dtype=np.int16), same_place_px)
 
 
@@ -242,10 +244,10 @@ def confusion(ck: Checks) -> None:
     ck.close(worst_hit, 0.0, 1e-9, 'positive_points: the mass ranked within 100 = hit100_lattice')
     ck.ok(bool(((want > 1e-9) & (want < 1.0 - 1e-9)).any()), 'positive_points: the identity is checked on a query with a share strictly between 0 and 1')
     places: Dict[str, CellPlaces] = {'cell': synthetic_places(c, 1.0)}
-    dist: pd.DataFrame = score_dist([c], places, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')], ('hard', 'easy'))
-    sums: pd.Series = dist.groupby(['row', 'recipe', 'stratum', 'kind'])['share'].sum()
-    ck.ok(len(sums) == 8 and bool(np.allclose(sums.to_numpy(), 1.0, rtol=0.0, atol=1e-9)), 'score_dist: the shares of every (row, recipe, stratum, kind) add to 1')
-    got: pd.DataFrame = confusers([c], places, 'realistic', ('syn|m|a',), ('hard', 'easy'))
+    dist: pd.DataFrame = score_dist([c], places, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')])
+    sums: pd.Series = dist.groupby(['row', 'recipe', 'kind'])['share'].sum()
+    ck.ok(len(sums) == 4 and bool(np.allclose(sums.to_numpy(), 1.0, rtol=0.0, atol=1e-9)), 'score_dist: the shares of every (row, recipe, kind) add to 1')
+    got: pd.DataFrame = confusers([c], places, 'realistic', ('syn|m|a',))
     nt: NegTable = neg_table(c, rec)
     qids: List[str] = [str(s) for s in c.arrays['qid']]
     truth: pd.DataFrame = got[got['slot'] == 0]
@@ -269,18 +271,18 @@ def example_choice(ck: Checks) -> None:
     """The ranked stratum (first row misses, second hits) takes the largest first-row ranks, ties by qid, fewer when it is smaller, and is listed first; the others are the
     seeded draw with the outcome's number in `outcomes_of`."""
     qids: np.ndarray = np.array(['q3', 'q1', 'q5', 'q0', 'q4', 'q2', 'a2', 'a0', 'a1', 'e1', 'e0'])
-    group: np.ndarray = np.array(['hard'] * 9 + ['easy'] * 2)
     first: np.ndarray = np.array([500.0, 900.0, 500.0, 101.0, 900.0, 300.0, 1.0, 2.0, 3.0, 200.0, 700.0])
     outcomes: Dict[str, np.ndarray] = {'g': first <= HIT_K, 'l': np.ones(len(first), dtype=bool)}
-    got: List[Tuple[str, Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, first, qids, group, ('hard', 'easy'), 2)
-    by: Dict[Tuple[str, Tuple[bool, ...]], Tuple[int, List[str]]] = {(g, o): (n, [str(qids[i]) for i in drawn]) for g, o, n, drawn in got}
+    got: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, first, qids, 2)
+    by: Dict[Tuple[bool, ...], Tuple[int, List[str]]] = {o: (n, [str(qids[i]) for i in drawn]) for o, n, drawn in got}
     ck.ok(RANKED_STRATA == {(False, True): 4}, 'examples: the one ranked stratum is first row misses, second hits, 4 queries')
-    ck.ok(by[('hard', (False, True))] == (6, ['q1', 'q4', 'q3', 'q5']), 'examples: the 4 largest first-row ranks, ties by qid')
-    ck.ok(by[('easy', (False, True))] == (2, ['e0', 'e1']), 'examples: a ranked stratum smaller than its count gives all of it')
+    ck.ok(by[(False, True)] == (8, ['q1', 'q4', 'e0', 'q3']), 'examples: the 4 largest first-row ranks, ties by qid')
+    small: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws({'g': np.array([False, False]), 'l': np.array([True, True])}, np.array([200.0, 700.0]), np.array(['e1', 'e0']), 2)
+    ck.ok({o: (n, [['e1', 'e0'][i] for i in d]) for o, n, d in small}[(False, True)] == (2, ['e0', 'e1']), 'examples: a ranked stratum smaller than its count gives all of it')
     oi: int = outcomes_of(2).index((True, True))
-    want: List[str] = [['a0', 'a1', 'a2'][i] for i in np.random.default_rng([DRAW_SEED, 0, oi]).choice(3, size=DRAWS, replace=False)]
-    ck.ok(by[('hard', (True, True))] == (3, want), 'examples: another stratum is the seeded draw, numbered as outcomes_of enumerates it')
-    ck.ok(strata_order(2)[0] == (False, True) and [o for g, o, _, _ in got if g == 'hard'] == strata_order(2) and sorted(strata_order(2)) == sorted(outcomes_of(2)),
+    want: List[str] = [['a0', 'a1', 'a2'][i] for i in np.random.default_rng([DRAW_SEED, oi]).choice(3, size=DRAWS, replace=False)]
+    ck.ok(by[(True, True)] == (3, want), 'examples: another stratum is the seeded draw, numbered as outcomes_of enumerates it')
+    ck.ok(strata_order(2)[0] == (False, True) and [o for o, _, _ in got] == strata_order(2) and sorted(strata_order(2)) == sorted(outcomes_of(2)),
           'examples: the ranked stratum first, every outcome once')
     ck.ok(chosen_label(('sig:grey', 'sig:lp-8+24'), (False, True)) == 'worst grey rank' and chosen_label(('sig:grey', 'sig:lp-8+24'), (True, True)) == SEEDED,
           'examples: how a query was chosen')
@@ -293,26 +295,24 @@ def offset(ck: Checks) -> None:
     qs: pd.DataFrame = synthetic_queries(c)
     pq: pd.DataFrame = pd.concat([per_query([c], r, qs) for r in ('realistic', 'turn-known')], ignore_index=True)
     wanted: List[Tuple[str, str]] = [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')]
-    band: pd.DataFrame = confuser_band(score_dist([c], {'cell': synthetic_places(c, 1.0)}, wanted, ('hard', 'easy')), BAND_QS)
-    got: pd.DataFrame = offset_curve(pq, band, wanted, ('hard', 'easy'), lattice_by_feature([c]))
+    band: pd.DataFrame = confuser_band(score_dist([c], {'cell': synthetic_places(c, 1.0)}, wanted), BAND_QS)
+    got: pd.DataFrame = offset_curve(pq, band, wanted, lattice_by_feature([c]))
     worst_lat: float = 0.0
     worst_centre: float = 0.0
     recipe: str
     for recipe in ('realistic', 'turn-known'):
         rk: pd.DataFrame = rank_table(pq, TableSpec('rank', recipe))
-        st: str
-        for st in ('hard', 'easy'):
-            g: pd.DataFrame = got[(got['recipe'] == recipe) & (got['stratum'] == st)]
-            r: pd.Series = rk[(rk['row'] == 'syn|m|a') & (rk['col'] == st)].iloc[0]
-            worst_lat = max(worst_lat, abs(float(g['lattice_sum'].iloc[0]) - float(r['R@100_lattice'])))
-            worst_lat = max(worst_lat, abs(float(g['R_lattice'].iloc[0]) - float(r['R@100_lattice'])))
-            if int(g['n_rank'].iloc[0]) == int(g['n_queries'].iloc[0]):
-                worst_centre = max(worst_centre, abs(float(g[g['offset'] == 0]['share'].iloc[0]) - float(r['R@100'])))
+        g: pd.DataFrame = got[got['recipe'] == recipe]
+        r: pd.Series = rk[(rk['row'] == 'syn|m|a') & (rk['col'] == ALL)].iloc[0]
+        worst_lat = max(worst_lat, abs(float(g['lattice_sum'].iloc[0]) - float(r['R@100_lattice'])))
+        worst_lat = max(worst_lat, abs(float(g['R_lattice'].iloc[0]) - float(r['R@100_lattice'])))
+        if int(g['n_rank'].iloc[0]) == int(g['n_queries'].iloc[0]):
+            worst_centre = max(worst_centre, abs(float(g[g['offset'] == 0]['share'].iloc[0]) - float(r['R@100'])))
     ck.close(worst_lat, 0.0, 1e-12, 'offset: Σ p · share = R@100_lattice of the rank table')
     ck.close(worst_centre, 0.0, 1e-12, 'offset: the share at offset 0 = R@100 of the rank table')
     ck.ok(bool(((got['share'] > 1e-9) & (got['share'] < 1 - 1e-9)).any()), 'offset: some share strictly between 0 and 1 (the identity is not trivial)')
-    ck.ok(len(got) == 2 * 2 * 3 and bool(got['band_lo'].notna().all()), 'offset: 2 recipes x 2 strata x 3 offsets, each with a band')   # synthetic radii (8, 16)
-    hand: pd.DataFrame = pd.DataFrame({'row': 'r', 'recipe': 'x', 'stratum': 'hard', 'kind': 'confuser', 'bin_lo': [0.0, 1.0], 'bin_hi': [1.0, 2.0], 'share': [0.5, 0.5]})
+    ck.ok(len(got) == 2 * 3 and bool(got['band_lo'].notna().all()), 'offset: 2 recipes x 3 offsets, each with a band')   # synthetic radii (8, 16)
+    hand: pd.DataFrame = pd.DataFrame({'row': 'r', 'recipe': 'x', 'kind': 'confuser', 'bin_lo': [0.0, 1.0], 'bin_hi': [1.0, 2.0], 'share': [0.5, 0.5]})
     hb: pd.Series = confuser_band(hand, (0.25, 0.5, 0.75)).iloc[0]
     ck.ok((float(hb['band_lo']), float(hb['band_mid']), float(hb['band_hi'])) == (0.5, 1.0, 1.5), 'confuser_band: linear quantiles of a hand histogram')
     other: ScoreCell = ScoreCell('syn', 'cell2', c.arrays, {**c.meta, 'stride': 64})
@@ -325,27 +325,27 @@ def offset(ck: Checks) -> None:
 
 
 def weights(ck: Checks) -> None:
-    """A query's weight counts in its group: score_dist's share is the weighted mean of the queries' own shares; a frame whose every query appears twice at weight 0.5 gives the rank
+    """A query's weight counts: score_dist's share is the weighted mean of the queries' own shares; a frame whose every query appears twice at weight 0.5 gives the rank
     table's R@100_lattice and the offset curves of the same frame at weight 1."""
     c: ScoreCell = synthetic()
     c.arrays['s_soft'] = np.random.default_rng(2).uniform(0.0, 0.4, c.arrays['s_soft'].shape).astype(np.float16)
     wanted: List[Tuple[str, str]] = [('realistic', 'syn|m|a')]
-    hard: List[int] = [0, 2, 4]                              # synthetic_queries: hard, easy, hard, easy, ...
+    kept: List[int] = [0, 2, 4]                              # the queries that weigh; the others weigh 0
 
     def shares(w: np.ndarray) -> np.ndarray:
         pl: CellPlaces = dataclasses.replace(synthetic_places(c, 1.0), weight=w)
-        d: pd.DataFrame = score_dist([c], {'cell': pl}, wanted, ('hard', 'easy'))
-        return d[d['stratum'] == 'hard'].sort_values(['kind', 'bin_lo'])['share'].to_numpy(np.float64)
+        d: pd.DataFrame = score_dist([c], {'cell': pl}, wanted)
+        return d.sort_values(['kind', 'bin_lo'])['share'].to_numpy(np.float64)
 
-    w: np.ndarray = np.array([0.5, 1.0, 2.0, 1.0, 1.5, 1.0])
+    w: np.ndarray = np.array([0.5, 0.0, 2.0, 0.0, 1.5, 0.0])
     own: Dict[int, np.ndarray] = {}
     q: int
-    for q in hard:
-        one: np.ndarray = np.ones(Q)
-        one[[h for h in hard if h != q]] = 0.0                # the hard stratum is this query alone
+    for q in kept:
+        one: np.ndarray = np.zeros(Q)
+        one[q] = 1.0                                          # the population is this query alone
         own[q] = shares(one)
-    expect: np.ndarray = sum(w[q] * own[q] for q in hard) / sum(w[q] for q in hard)
-    ck.close(float(np.abs(shares(w) - expect).max()), 0.0, 1e-12, 'score_dist: the share of a stratum is the weighted mean of its queries\' own shares')
+    expect: np.ndarray = sum(w[q] * own[q] for q in kept) / sum(w[q] for q in kept)
+    ck.close(float(np.abs(shares(w) - expect).max()), 0.0, 1e-12, 'score_dist: the share is the weighted mean of the queries\' own shares')
     qs: pd.DataFrame = synthetic_queries(c)
     pq: pd.DataFrame = pd.concat([per_query([c], r, qs) for r in ('realistic', 'turn-known')], ignore_index=True)
     twice: pd.DataFrame = pq.copy()
@@ -358,12 +358,31 @@ def weights(ck: Checks) -> None:
         two_rank: pd.DataFrame = rank_table(twice, TableSpec('rank', recipe))
         ck.close(float(np.nanmax(np.abs(one_rank['R@100_lattice'].to_numpy(np.float64) - two_rank['R@100_lattice'].to_numpy(np.float64)))), 0.0, 1e-12,
                  f'rank table [{recipe}]: two queries of weight 0.5 = one of weight 1 (R@100_lattice)')
-    band: pd.DataFrame = confuser_band(score_dist([c], {'cell': synthetic_places(c, 1.0)}, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')], ('hard', 'easy')), BAND_QS)
+    band: pd.DataFrame = confuser_band(score_dist([c], {'cell': synthetic_places(c, 1.0)}, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')]), BAND_QS)
     both: List[Tuple[str, str]] = [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')]
-    one_curve: pd.DataFrame = offset_curve(pq, band, both, ('hard', 'easy'), lattice_by_feature([c]))
-    two_curve: pd.DataFrame = offset_curve(twice, band, both, ('hard', 'easy'), lattice_by_feature([c]))
+    one_curve: pd.DataFrame = offset_curve(pq, band, both, lattice_by_feature([c]))
+    two_curve: pd.DataFrame = offset_curve(twice, band, both, lattice_by_feature([c]))
     worst: float = max(float(np.nanmax(np.abs(one_curve[col].to_numpy(np.float64) - two_curve[col].to_numpy(np.float64)))) for col in ('z', 'share'))
     ck.close(worst, 0.0, 1e-12, 'offset_curve: two queries of weight 0.5 = one of weight 1 (z, share)')
+
+
+def true_place(ck: Checks) -> None:
+    """true_place on a synthetic per-query frame: 4 slides x 5 queries; rows ref, same (= ref), far (ref + 0.5)."""
+    rng: np.random.Generator = np.random.default_rng(3)
+    q: List[str] = [f's{i % 4}|{i}' for i in range(20)]
+    slides: List[str] = [f's{i % 4}' for i in range(20)]
+    base: np.ndarray = rng.uniform(0.3, 0.45, 20)
+    frames: List[pd.DataFrame] = [pd.DataFrame({'row': f'f|m|{name}', 'recipe': 'realistic', 'qid': q, 's_pos': base + shift, 'slide': slides, 'qweight': 1.0})
+                                  for name, shift in (('ref', 0.0), ('same', 0.0), ('far', 0.5))]
+    t: pd.DataFrame = true_place_table(pd.concat(frames, ignore_index=True), TableSpec('true_place', 'realistic', pair=('f|m|ref',)))
+    by: pd.DataFrame = t[t['col'] == ALL].set_index('row')
+    ck.close(by.loc['f|m|same', 'overlap'], 1.0, 1e-12, 'true_place: a row equal to the reference overlaps it fully')
+    ck.close(by.loc['f|m|far', 'overlap'], 0.0, 1e-12, 'true_place: a row 0.5 above the reference does not overlap it')
+    ck.close(by.loc['f|m|far', 'd_mean'], 0.5, 1e-9, 'true_place: d = row - reference')
+    ck.close(by.loc['f|m|ref', 'mean'], float(base.mean()), 1e-9, 'true_place: the mean of s_pos')
+    ck.ok(bool(by.loc['f|m|ref', 'mean_lo'] <= by.loc['f|m|ref', 'mean'] <= by.loc['f|m|ref', 'mean_hi']), 'true_place: the interval holds the mean')
+    ck.ok(bool(np.isnan(by.loc['f|m|ref', 'overlap'])), 'true_place: no overlap on the reference itself')
+    ck.ok(bool(by.loc['f|m|same', 'overlap_lo'] <= 1.0 + 1e-12 and by.loc['f|m|far', 'overlap_hi'] <= 1e-12), 'true_place: the overlap intervals')
 
 
 if __name__ == '__main__':

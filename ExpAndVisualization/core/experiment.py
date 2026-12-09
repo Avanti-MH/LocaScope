@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 import torch
 
+from locascope.core.FigureFile import figure_snapshot, remove_stale_figures
 from locascope.host.cpu import cpus_available
 
 from ExpAndVisualization.core.availability import (MIN_GROUPS, PARTIAL_RC, Availability, Groups, Lack, availability_of, enough, log_lines, narrow_figure, narrow_table,
@@ -23,10 +24,10 @@ from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, c
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
 from ExpAndVisualization.core.card.stats import QUERY_COLUMNS, per_query, per_twin
-from ExpAndVisualization.core.card.tables import TABLES, TableSpec, long_table, write_tables
+from ExpAndVisualization.core.card.tables import TABLES, TableSpec, write_tables
 from ExpAndVisualization.core.contract import TILE
 from ExpAndVisualization.core.evalsets.sets import EvalSet, query_topleft
-from ExpAndVisualization.core.figures import FIGURES, FigureSpec, append_note
+from ExpAndVisualization.core.figures import FIGURES, FigureSpec
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORE_CACHE
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scorecache import MADE_BY, Need, cell_address
@@ -46,7 +47,6 @@ class Experiment:
     figures: Tuple[FigureSpec, ...]
     twin_groups: Tuple[Tuple[str, ...], ...] = ()      # groups of sources of one geometry that are scored against each other (twin scores)
     claim: str = ''                                    # the five items of the proof (claim, test, controls, not shown, what it becomes), printed at the head of the report
-    verdict: Optional[Callable[[pd.DataFrame], str]] = None      # the long table -> 'holds' | 'does not hold' | 'undetermined' (+ detail), by the rules fixed before any number
     groups: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()      # (name, feature specs) of what the reader compares; a feature in no group is a group of its own (`availability.resolve_groups`)
     probes: Tuple[Callable[[str], Optional[str]], ...] = ()   # report only: feature spec -> what it lacks outside the score files (e.g. a pipeline cache entry), None = nothing
 
@@ -58,15 +58,9 @@ REPORT_HEADER: str = (
     'the pipeline\'s. (2) A real photo has no truth table in RealTest: its pipeline rank is that of the candidate stage 3 verified; whether a candidate at the right position '
     'with a wrong turn would be accepted by stage 3 is not verified. (3) `R@K` is the centre-aligned read (the position is known: a ceiling); `R@K_lattice` is the expectation '
     'over a uniform offset to the nearest lattice window: conclusions read that column; in a real search windows within +-256 px also count, so it is a lower bound. '
-    '(4) `all` weighs each group by (population / photos in the set) and assumes the excluded photos are like the kept ones within a group; for the `fov` set this does not hold '
-    '(the excluded are edge and outside-tissue photos), so hard and easy read apart are the main reading. The population is the photos inside the tissue (region class in / edge).')
-
-
-def group_weights(es: EvalSet) -> Tuple[Tuple[str, float], ...]:
-    """A query of group g weighs (the photos g stands for, `EvalSet.population`) / (the queries of g in the set): every group is scaled to the photos it stands for."""
-    pop: Dict[str, int] = es.population()                 # the keys are `es.groups`
-    n: Dict[str, int] = {g: int((es.queries['group'] == g).sum()) for g in pop}
-    return tuple((g, pop[g] / n[g] if n[g] else 1.0) for g in pop)
+    '(4) Every table and figure reads all queries of the set as one population, each query weighing its `qweight` (Ki67: 1; PLISM: 1 / the shots of its place); '
+    '`<column>=<value>` rows split by the set\'s splits. The queries are the screening list\'s photos placed inside the tissue (region class in / edge); the photos left out are in '
+    'the set\'s left_out.tsv.')
 
 
 def require_rankable(exp: Experiment, es: EvalSet) -> None:
@@ -188,17 +182,16 @@ def write_inputs(reads: Sequence[ScoreRead], out: Path) -> None:
     pd.DataFrame(rows, columns=['file', 'kind', 'set_id', 'feature', 'cell', 'identity', 'job']).to_csv(out / 'inputs.tsv', sep='\t', index=False)
 
 
-#: (set, features, recipe) -> (per-query frame, population weights, the features not read)
-FigureMemo = Dict[Tuple[str, Tuple[str, ...], str], Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...], Tuple[str, ...]]]
+#: (set, features, recipe) -> (per-query frame, the features not read)
+FigureMemo = Dict[Tuple[str, Tuple[str, ...], str], Tuple[pd.DataFrame, Tuple[str, ...]]]
 
 
-def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], gw: Tuple[Tuple[str, float], ...], memo: FigureMemo,
-                 exp_groups: Groups) -> Tuple[pd.DataFrame, Tuple[Tuple[str, float], ...], Tuple[str, ...]]:
-    """The frame a figure draws, the population weights of its queries and the features not read: the experiment's own frame, or (`fs.evalset`) the per-query frame of the
+def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], memo: FigureMemo, exp_groups: Groups) -> Tuple[pd.DataFrame, Tuple[str, ...]]:
+    """The frame a figure draws and the features not read: the experiment's own frame, or (`fs.evalset`) the per-query frame of the
     existing score files of `fs.features` in that evaluation set, under `fs.recipe` (read once a (set, features, recipe); nothing is scored). A group (of `exp_groups`) with a
     file missing is left out whole; when fewer than MIN_GROUPS groups would be left, a ValueError names the missing files."""
     if not fs.evalset:
-        return frames[fs.frame], gw, ()
+        return frames[fs.frame], ()
     key: Tuple[str, Tuple[str, ...], str] = (fs.evalset, fs.features, fs.recipe)
     if key not in memo:
         es: EvalSet = EvalSet.load(EVALSET_ROOT / fs.evalset)
@@ -223,7 +216,7 @@ def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], gw: Tuple[Tupl
                 fetched: Optional[ScoreCell] = got[(f, cell)]
                 if fetched is not None:
                     cells.append(fetched)
-        memo[key] = (per_query(cells, fs.recipe, es.queries, QUERY_COLUMNS + es.splits), group_weights(es), tuple(f for f in fs.features if f in av.dropped_features))
+        memo[key] = (per_query(cells, fs.recipe, es.queries, QUERY_COLUMNS + es.splits), tuple(f for f in fs.features if f in av.dropped_features))
     return memo[key]
 
 
@@ -290,7 +283,7 @@ def places_of(es: EvalSet, cells: Sequence[ScoreCell]) -> Dict[str, CellPlaces]:
     for name in dict.fromkeys(c.cell for c in cells):
         rows: np.ndarray = es.rows_of(name)
         qs: pd.DataFrame = es.queries.iloc[rows]
-        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['group'].to_numpy().astype(str), qs['qweight'].to_numpy(np.float64), query_topleft(qs), es.pool(name).centres.astype(np.float64),
+        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['qweight'].to_numpy(np.float64), query_topleft(qs), es.pool(name).centres.astype(np.float64),
                                es.soft[rows], float(es.config['same_place']) * TILE)
     return out
 
@@ -309,14 +302,14 @@ def figure_rows(exp: Experiment, name: str) -> List[Tuple[str, str]]:
 
 def score_dist_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     """The score distributions the `score_dist` figures of the experiment draw (`card.confusion.score_dist`)."""
-    return score_dist(cells, places_of(es, cells), figure_rows(exp, 'score_dist'), es.groups)
+    return score_dist(cells, places_of(es, cells), figure_rows(exp, 'score_dist'))
 
 
 def confusers_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: List[TwinCell], made: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     """The drawn examples and their confusers of the `confusers` figures (`card.confusion.confusers`); `evalset` names the set the figure reads the tiles of."""
     places: Dict[str, CellPlaces] = places_of(es, cells)
     have: Set[str] = {c.feature for c in cells}
-    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), es.groups, fs.select) for fs in exp.figures
+    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), fs.select) for fs in exp.figures
                                  if fs.frame == 'confusers']
     out: pd.DataFrame = pd.concat(parts, ignore_index=True)
     out.insert(0, 'evalset', exp.evalset)
@@ -340,7 +333,7 @@ def pairs_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: Lis
             pairs: List[Tuple[str, str]]
             found_by: str
             pairs, found_by = pair_rows(fs)
-            parts.append(pair_frame(cells, places, fs.recipe, pairs, found_by, es.groups))
+            parts.append(pair_frame(cells, places, fs.recipe, pairs, found_by))
     return pd.concat(parts, ignore_index=True)
 
 
@@ -353,8 +346,8 @@ def offset_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins: Li
     """The offset curves of the `offset` figures (`card.offset.offset_curve`): from the per-query frame (`made['query']`, made before: 'query' is registered first), the
     confusers' band from `card.confusion.score_dist` of the same rows."""
     wanted: List[Tuple[str, str]] = figure_rows(exp, 'offset')
-    band: pd.DataFrame = confuser_band(score_dist(cells, places_of(es, cells), wanted, es.groups))
-    return offset_curve(made['query'], band, wanted, es.groups, lattice_by_feature(cells))
+    band: pd.DataFrame = confuser_band(score_dist(cells, places_of(es, cells), wanted))
+    return offset_curve(made['query'], band, wanted, lattice_by_feature(cells))
 
 
 register(FRAME_SOURCES, 'offset')(FrameSource(wants_frame('offset'), offset_frame, 'offset.tsv'))
@@ -366,7 +359,7 @@ def json_value(o: object) -> str:
 
 
 def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
-    """The tables and figures of the experiment from its score files, written to `out` (the caller says where). With a group lacking data (`scan_cells`) and at least MIN_GROUPS left, a partial report: no verdict, the
+    """The tables and figures of the experiment from its score files, written to `out` (the caller says where). With a group lacking data (`scan_cells`) and at least MIN_GROUPS left, a partial report: the
     missing groups named in the log, at the head of table.md and in red under every figure, exit PARTIAL_RC. A figure's note goes under the PNG files it adds: a figure that
     rewrote an earlier figure's file name would be missed (no experiment does)."""
     READS.clear()
@@ -392,10 +385,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
         print('\n'.join(mixed), flush=True)
         return 1
     out.mkdir(parents=True, exist_ok=True)
-    old: Path
-    for old in out.glob('*.png'):           # the report's own figures only: a renamed figure must not sit next to the new ones
-        old.unlink()
-    gw: Tuple[Tuple[str, float], ...] = group_weights(es)
+    before: Dict[Path, float] = figure_snapshot(out)        # the report's own figures only (either format)
     frames: Dict[str, pd.DataFrame] = {}
     name: str
     src: FrameSource
@@ -413,41 +403,32 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
             skipped.append((title, table_needs(ts)))
             print(f'MISSING {exp.name}: table {title} skipped: it needs {sorted(table_needs(ts) & av.dropped_features)}', flush=True)
             continue
-        tables.append((title, TABLES[ts.table](frames[ts.frame], replace(narrowed, group_weights=gw, splits=es.splits))))
+        tables.append((title, TABLES[ts.table](frames[ts.frame], replace(narrowed, splits=es.splits))))
     head: str = REPORT_HEADER
     if av.partial:
         head = partial_head(av, skipped, dict(labels)) + '\n\n' + head
     if exp.claim:
         head += '\n\n' + exp.claim
-    if exp.verdict is not None:
-        if av.partial:
-            head += f'\n\nverdict: not computed (partial data: {", ".join(av.dropped)} missing; the rules read every group)'
-            print(f'MISSING {exp.name}: verdict not computed (partial data)', flush=True)
-        else:
-            head += f'\n\nverdict: {exp.verdict(long_table(tables))}'
     write_tables(tables, out, head)
     notes: List[str] = note_lines(av, dict(labels)) if av.partial else []
     fs: FigureSpec
     memo: FigureMemo = {}
     for fs in exp.figures:
         frame: pd.DataFrame
-        weights: Tuple[Tuple[str, float], ...]
         lacking: Tuple[str, ...]
-        frame, weights, lacking = figure_input(fs, frames, gw, memo, groups)
+        frame, lacking = figure_input(fs, frames, memo, groups)
         shown: FigureSpec = narrow_figure(fs, av.dropped_features | frozenset(lacking))
-        before: Set[Path] = set(out.glob('*.png'))
-        FIGURES[fs.figure](frame, replace(shown, labels=tuple(labels.items()), group_weights=weights), out)
         extra: List[str] = notes + ([f'PARTIAL DATA: no score files in {fs.evalset} for {", ".join(lacking)}; not drawn.'] if lacking else [])
-        png: Path
-        for png in sorted(set(out.glob('*.png')) - before):
-            append_note(png, extra)                                            # nothing is done when there is nothing to say
+        FIGURES[fs.figure](frame, replace(shown, labels=tuple(labels.items()), notes=tuple(extra)), out)
     write_inputs(READS, out)
     mixed = mixed_identities(READS)
     if mixed:
         print('\n'.join('MIXED IDENTITIES (the report is not valid): ' + m for m in mixed), flush=True)
         return 1
-    (out / 'run.json').write_text(json.dumps({'experiment': asdict(exp), 'set_id': es.set_id, 'group_weights': gw,
-                                              'n_group': {g: int((es.queries['group'] == g).sum()) for g in es.groups}}, indent=1, default=json_value))
+    (out / 'run.json').write_text(json.dumps({'experiment': asdict(exp), 'set_id': es.set_id,
+                                              'n_queries': int(len(es.queries))}, indent=1, default=json_value))
+    stale: List[Path] = remove_stale_figures(out, before)   # a renamed figure must not sit next to the new ones; only now that every new figure exists
+    print(f'{exp.name}: {len(stale)} stale figures removed', flush=True)
     if av.partial:
         print(f'PARTIAL REPORT {exp.name}: {len(av.kept)} of {len(av.groups)} groups; exit {PARTIAL_RC}', flush=True)
         return PARTIAL_RC

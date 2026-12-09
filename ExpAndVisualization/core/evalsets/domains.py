@@ -150,7 +150,7 @@ def seed_of(seed: int, qid: str, k: str, j: int) -> int:
 
 def native_gap(lab: LabGap) -> DomainGapConfig:
     """The domain gap of a simulator's own FoV: the lab's gap (its photometric draw ranges, its scale, its rotation) with the geometric parts the lab takes off put back (the stage
-    shift and the lens of `NATIVE_RECIPE`, which `bench` has too), so the FoV is drawn as a training FoV of the recipe is. A lab with its own resolution loss / correlated noise
+    shift and the lens of `NATIVE_RECIPE`, which `bench` has too), so the FoV is drawn as the FoV recipe draws it, with the lab's own scale range (generic 0.95-1.05, lab and the labs built on it 1.08-1.16; WinViT training replaces it by its own range). A lab with its own resolution loss / correlated noise
     (`LabGap.extra`) has its noise left to `lab_extras`: the recipe's development has neither."""
     recipe: DomainGapConfig = FOV_RECIPES[NATIVE_RECIPE].gap
     gap: DomainGapConfig = dataclasses.replace(lab.base, geometric=True, photometric=True, stage_shift_max=recipe.stage_shift_max,

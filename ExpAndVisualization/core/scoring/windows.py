@@ -63,7 +63,7 @@ WINDOW_SCORERS: Dict[str, Type[WindowScorer]] = {}       # 'winembed' | 'slidewi
 
 
 def phase_config(arm: str, name: str = '') -> Any:
-    """The first phase's config of the repo's arm text (`uni2:WinEmbed::cls_avg-edge1024+vit1024-RankInfoNCE+SubJitter@300`); `name`: the numerics of an FM encoder
+    """The first phase's config of the repo's arm text (`uni2:WinEmbed::cls_avg-expedge+vit1024-RankInfoNCE+SubJitter@300`); `name`: the numerics of an FM encoder
     ('' = the arm's own). A CoAE encoder does not read it: its FM has its own (the checkpoint's)."""
     cfg: Any = stage2_retrieval.recipe('arm:' + arm)[2].phases[0]
     return cfg if not name else replace(cfg, encoder=cfg.encoder.with_model(dtype=name))

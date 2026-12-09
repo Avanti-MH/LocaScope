@@ -20,7 +20,7 @@ TEST_OUT: Path = RESULTS / 'tests'             # the tests' output (was tests/ha
 
 
 def report_root(user: str) -> Path:
-    """The directory of the reports of one user of core: 'domaingap_analysis', 'main_table', 'matcher_scope', 'measurements', 'phasetiles' or 'pseudogt'."""
+    """The directory of the reports of one user of core: 'domaingap_analysis', 'main_table', 'matcher_scope', 'measurements', 'phasetiles', 'pseudogt' or 'stage3_merge'."""
     return RESULTS / user
 
 

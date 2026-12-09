@@ -4,8 +4,9 @@ from __future__ import annotations
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from locascope.core.FigureFile import MISSING_INK  # noqa: F401  (re-exported: outside.py imports it from here)
 from locascope.core.PlotStyle import GRID, GRID_LW, INK, INK_SOFT, style_axes  # noqa: F401  (re-exported)
 
 import matplotlib.pyplot as plt          # noqa: E402
@@ -33,9 +34,8 @@ class FigureSpec:
     by_source: bool = False              # shift: one panel a source (a line a feature)
     x_order: Tuple[str, ...] = ()        # arms_by_source: the sources on the x axis, in this order
     labels: Tuple[Tuple[str, str], ...] = ()          # feature spec -> its short name (set by the experiment's report)
-    group_weights: Tuple[Tuple[str, float], ...] = (('hard', 1.0), ('easy', 1.0))      # the set's groups and their weights (set by the report): figures draw one stratum per group, in this order
     frame: str = 'query'                 # 'query' | 'twin': the per-query or the per-twin frame it draws
-    cells: Tuple[Tuple[str, ...], ...] = ()      # arms_by_source: a grid, a row of the grid per tuple and a cell per feature spec in it (one figure a stratum); empty: one cell of every feature
+    cells: Tuple[Tuple[str, ...], ...] = ()      # arms_by_source: a grid, a row of the grid per tuple and a cell per feature spec in it (one figure); empty: one cell of every feature
     evalset: str = ''                    # draw the score files of this evaluation set (read by the report, with `features`) instead of the experiment's own frame; empty: the experiment's
     features: Tuple[str, ...] = ()       # with `evalset`: the feature specs whose score files are read
     tag: str = ''                        # added to the file name of scatter_e30 / shift / confusers, so two specs of one figure kind do not write one file
@@ -45,6 +45,7 @@ class FigureSpec:
     ylim: Tuple[float, ...] = ()         # gain_by_domain: the y range (low, high) of every panel, so two analyses can pin one range; empty: the data's own, shared by the panels
     panels: Tuple[str, ...] = ()         # tolerance: the panels left to right, each '<axis>@<domain>' (domaingap_analysis/common/tolerance.py AXES); empty for every other figure
     columns: Tuple[Tuple[str, str], ...] = ()     # score_dist: the panels' columns left to right; offset: the lines of every panel; each (recipe, source); `recipe` of the spec is the conclusions'
+    notes: Tuple[str, ...] = ()            # the red lines under every file the figure writes (set by core.experiment from partial data); empty: none
 
 
 Figure = Callable[[pd.DataFrame, FigureSpec, Path], Path]
@@ -66,13 +67,10 @@ PHOTO_RAW_NOTE: str = r'$^{\mathrm{rot2wsi}}$'
 
 #: the neutral grey of the e30 = 0 reference
 REFERENCE: str = '#8c8c8c'
-MISSING_INK: str = '#c00000'          # the text that names what is not drawn
-NOTE_FONT_PT: float = 8.0             # the red note under a figure drawn from partial data
-NOTE_PAD_PX: int = 12                 # white space above and below the note, px
 
-#: the marks are sized in output pixels (the figures are saved at DPI)
-DPI: int = 150
-PX: float = 72.0 / DPI                   # one output pixel in points
+#: the marks are sized in pixels of a MARK_DPI raster: their size on paper is fixed, whatever resolution the figure is written at (locascope.core.FigureFile.FIGURE_DPI)
+MARK_DPI: float = 150.0
+PX: float = 72.0 / MARK_DPI                # one mark pixel in points
 MARKER_PX: float = 16.0                  # marker diameter (>= 8 px)
 RING_PX: float = 2.0                     # the white edge around a marker, so overlapping points stay apart
 HOLLOW_EDGE_PT: float = 1.6              # the coloured edge of a hollow marker, points
@@ -217,7 +215,7 @@ def direct_labels(fig: plt.Figure, ax: plt.Axes, points: List[Tuple[float, float
     fig.canvas.draw()
     renderer: Any = fig.canvas.get_renderer()
     centres: np.ndarray = ax.transData.transform(np.array([(x, y) for x, y, _ in points]))
-    pad: float = MARKER_PX / 2 * fig.dpi / DPI
+    pad: float = MARKER_PX / 2 * fig.dpi / MARK_DPI
     placed: List[Bbox] = []
     x: float
     y: float
@@ -275,24 +273,3 @@ def legends(ax: plt.Axes, features: List[str], sources: List[str], labels: Dict[
         plt.setp(leg.get_texts(), color=INK)
         plt.setp(leg.get_title(), color=INK)
     flush_headers(second, [domain_label(fam) for fam in families])
-
-
-def append_note(path: Path, lines: Sequence[str]) -> None:
-    """Appends a white strip with `lines` in MISSING_INK under the saved PNG `path` (rewrites it). The image above the strip keeps every pixel (`figimage`, no resampling);
-    nothing is done when `lines` is empty."""
-    if not lines:
-        return
-    img: np.ndarray = np.round(plt.imread(path) * 255.0).astype(np.uint8)      # H x W x (3|4); bytes, so that figimage copies them as they are
-    h: int = img.shape[0]
-    w: int = img.shape[1]
-    font_px: float = NOTE_FONT_PT * DPI / 72.0
-    chars: int = max(20, int(w / (font_px * TITLE_CHAR_EM)))
-    text: str = '\n'.join(textwrap.fill(line, chars, break_long_words=False, break_on_hyphens=False) for line in lines)
-    n_lines: int = text.count('\n') + 1
-    strip: int = int(round(n_lines * font_px * 1.35)) + 2 * NOTE_PAD_PX
-    # + 0.5 px: the canvas truncates inches x DPI to whole pixels, which must not lose a column or a row to the float rounding
-    fig: plt.Figure = plt.figure(figsize=((w + 0.5) / DPI, (h + strip + 0.5) / DPI), dpi=DPI, facecolor='white')
-    fig.figimage(img, xo=0, yo=strip, origin='upper')                           # the old figure on top, unchanged
-    fig.text(NOTE_PAD_PX / w, (strip - NOTE_PAD_PX) / (h + strip), text, ha='left', va='top', fontsize=NOTE_FONT_PT, color=MISSING_INK)
-    fig.savefig(path, dpi=DPI)                                                  # no bbox_inches: the size is exactly w x (h + strip)
-    plt.close(fig)

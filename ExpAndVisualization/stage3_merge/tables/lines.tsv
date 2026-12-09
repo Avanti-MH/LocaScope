@@ -1,0 +1,14 @@
+row	col	stage3	s2	s3	cache	seg	sample
+windows	x1	windows x1	slidewin-Uni2CoAE-RPV2-fm-cls-mean-	sift-nn-ratio-magsac-ncc-stop-b98e8f7c9605ab00	RealTest	hest	screen
+windows	x2	windows x2	slidewin-Uni2CoAE-RPV2-fm-cls-mean-	x2-sift-nn-ratio-magsac-ncc-stop-899ff523ee89c3cd	ExpRealTest	hest	screen
+windows	x4	windows x4	slidewin-Uni2CoAE-RPV2-fm-cls-mean-	x4-sift-nn-ratio-magsac-ncc-stop-9200d34436435d20	ExpRealTest	hest	screen
+seed	x1	seed x1	merge-raw-seed-k300-	sift-nn-ratio-magsac-ncc-stop-b98e8f7c9605ab00	ExpRealTest	hest	screen
+seed	x2	seed x2	merge-raw-seed-k300-	x2-sift-nn-ratio-magsac-ncc-stop-899ff523ee89c3cd	ExpRealTest	hest	screen
+seed	x4	seed x4	merge-raw-seed-k300-	x4-sift-nn-ratio-magsac-ncc-stop-9200d34436435d20	ExpRealTest	hest	screen
+nms	x2	nms x2	merge-raw-nms-k300-	x2-sift-nn-ratio-magsac-ncc-stop-899ff523ee89c3cd	ExpRealTest	hest	screen
+nms	x4	nms x4	merge-raw-nms-k300-	x4-sift-nn-ratio-magsac-ncc-stop-9200d34436435d20	ExpRealTest	hest	screen
+g1c4	x2	g1c4 x2	merge-raw-g1c4-k300-	x2-sift-nn-ratio-magsac-ncc-stop-899ff523ee89c3cd	ExpRealTest	hest	screen
+g1c4	x4	g1c4 x4	merge-raw-g1c4-k300-	x4-sift-nn-ratio-magsac-ncc-stop-9200d34436435d20	ExpRealTest	hest	screen
+Cascaded Lists	nms x4, then seed x2	Cascaded Lists nms x4 + seed x2	slidewin-Uni2CoAE-RPV2-fm-cls-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-74a812e4ec2bec6a	ExpRealTest	hest	screen
+Cascaded Lists	nms x4, then g1c4 x2	Cascaded Lists nms x4 + g1c4 x2	slidewin-Uni2CoAE-RPV2-fm-cls-mean-	cascade-list-nms-x4-g1c4-x2-sift-magsac-ncc-stop-78818f067bf251d4	ExpRealTest	hest	screen
+Cascaded Lists	seed x4, then seed x2	Cascaded Lists seed x4 + seed x2	slidewin-Uni2CoAE-RPV2-fm-cls-mean-	cascade-list-seed-x4-seed-x2-sift-magsac-ncc-stop-67311256c1a583b8	ExpRealTest	hest	screen

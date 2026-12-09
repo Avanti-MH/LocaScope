@@ -1,6 +1,6 @@
 """The layouts of a screening table: each turns the long table (core/screening.LONG_COLUMNS, plus any measured columns) into cells; `render` writes long.tsv,
 table.md (every layout asked, in order) and table_<layout>.tex (booktabs, core/table_render). A cell is TODO where the line's entry is missing (pending) or a
-measured value is not there, '—' where the number does not exist for the line (no rank, no master list).
+measured value is not there, '—' where the number does not exist for the line (no rank).
     python -m ExpAndVisualization.core.screen_layouts <table.tsv> <out dir> [layout,...]      (a compute node)"""
 from __future__ import annotations
 
@@ -13,17 +13,20 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from ExpAndVisualization.core import screening
-from ExpAndVisualization.core.screening import DATASETS, FOUND_NCC, KS, PARTS, TEXT_COLUMNS, Population, measure
+from ExpAndVisualization.core.screening import DATASETS, FOUND_NCC, KS, PARTS, SAMPLES, TEXT_COLUMNS, Population, measure
 from ExpAndVisualization.core.table_render import Cells, markdown, tex
 
 TODO: str = 'TODO'
 DASH: str = '—'
-LOWER_BOUND: str = 'lower bound'
 #: found rule -> how a note under a table says it
 FOUND_TEXT: Dict[str, str] = {'ncc': f'NCC >= {FOUND_NCC}',
                               'ncc+centre32': f'NCC >= {FOUND_NCC} and the centre within {screening.CHECKLIST_TOL_PX:g} px of the confirmed place'}
 if set(FOUND_TEXT) != set(screening.FOUND_RULES):
     raise ValueError(f'screen_layouts: FOUND_TEXT {sorted(FOUND_TEXT)} and FOUND_RULES {sorted(screening.FOUND_RULES)} name different rules')
+#: sample -> how a note under a table says which photos it counts
+SAMPLE_TEXT: Dict[str, str] = {'screen': 'the screening list', 'full': 'every photo'}
+if set(SAMPLE_TEXT) != set(SAMPLES):
+    raise ValueError(f'screen_layouts: SAMPLE_TEXT {sorted(SAMPLE_TEXT)} and SAMPLES {sorted(SAMPLES)} name different samples')
 
 
 def pct(v: float) -> str:
@@ -52,15 +55,30 @@ def measured(r: pd.Series, key: str, fmt: Callable[[float], str]) -> str:
 
 
 def found(r: pd.Series, key: str) -> str:
-    """A found rate (a fraction column of the long table) as a percent, '≥ ' in front when the line's rate over all photos is a lower bound."""
-    return todo_or(r, lambda: DASH if pd.isna(r[key]) else ('≥ ' if r['rate_all_kind'] == LOWER_BOUND else '') + pct(float(r[key])))
+    """A found rate (a fraction column of the long table) as a percent."""
+    return todo_or(r, lambda: DASH if pd.isna(r[key]) else pct(float(r[key])))
+
+
+def found_of_needed(r: pd.Series) -> str:
+    """'<found>/<needed>'; TODO for a missing line."""
+    return todo_or(r, lambda: f"{int(r['found'])}/{int(r['needed'])}")
+
+
+def found_interval(r: pd.Series) -> str:
+    """'<rate %> [<lo95 %>, <hi95 %>]'; TODO for a missing line, a dash where the rate does not exist."""
+    return todo_or(r, lambda: DASH if pd.isna(r['rate']) else f"{pct(r['rate'])} [{pct(r['lo95'])}, {pct(r['hi95'])}]")
+
+
+def extra(r: pd.Series, key: str, fmt: Callable[[float], str]) -> str:
+    """A column only some lines have (joined by a report, e.g. second_list_photos): TODO for a missing line, a dash where the table or the line has no value."""
+    return TODO if r['missing'] else DASH if key not in r.index or pd.isna(r[key]) else fmt(float(r[key]))
 
 
 def ranks(r: pd.Series) -> List[str]:
-    """R@K of every K in KS (over all photos); a dash each when the line has no stage 2 rank (a missing line is still TODO)."""
+    """R@K of every K in KS (of the line's sample); a dash each when the line has no stage 2 rank (a missing line is still TODO)."""
     if not r['missing'] and not r['ranked']:
         return [DASH for _ in KS]
-    return [found(r, f'R@{k}_all_low') for k in KS]
+    return [found(r, f'R@{k}') for k in KS]
 
 
 def rank_heads() -> List[str]:
@@ -68,14 +86,13 @@ def rank_heads() -> List[str]:
 
 
 def long_cells(long: pd.DataFrame) -> Cells:
-    head: List[str] = ['Row', 'Column', 'Stage 3', 'Dataset', 'Found all (%)', 'Found 1819 (%) [95%]', 'Hard found'] + rank_heads() + ['Status']
+    head: List[str] = ['Row', 'Column', 'Stage 3', 'Dataset', 'Sample', 'Found', 'Found (%) [95%]'] + rank_heads() + ['Status']
     rows: List[List[str]] = []
     r: pd.Series
     for _, r in long.iterrows():
-        rows.append([str(r['row']), str(r['col']), str(r['stage3']), str(r['dataset']), found(r, 'rate_all_low'),
-                     todo_or(r, lambda: DASH if pd.isna(r['rate1819']) else f"{pct(r['rate1819'])} [{pct(r['lo95'])}, {pct(r['hi95'])}]"),
-                     number(r, 'hard', lambda v: f'{int(v)}')] + ranks(r)
-                    + [f'pending: {r["pending"]}' if r['missing'] else str(r['rate_all_kind'])])
+        rows.append([str(r['row']), str(r['col']), str(r['stage3']), str(r['dataset']), str(r['sample']),
+                     found_of_needed(r), found_interval(r)] + ranks(r)
+                    + [f'pending: {r["pending"]}' if r['missing'] else ''])
     return head, rows
 
 
@@ -94,11 +111,11 @@ def time_cells(long: pd.DataFrame) -> Cells:
 
 def found_cells(long: pd.DataFrame) -> Cells:
     head: List[str] = ['Method', 'Found (%)'] + rank_heads()
-    return head, [[method(r), found(r, 'rate_all_low')] + ranks(r) for _, r in long.iterrows()]
+    return head, [[method(r), found(r, 'rate')] + ranks(r) for _, r in long.iterrows()]
 
 
 #: the metrics of a variants / grid cell: (header suffix, long column, whether it is a rank)
-GRID_METRICS: Tuple[Tuple[str, str, bool], ...] = (('found', 'rate_all_low', False),) + tuple((f'R@{k}', f'R@{k}_all_low', True) for k in KS)
+GRID_METRICS: Tuple[Tuple[str, str, bool], ...] = (('found', 'rate', False),) + tuple((f'R@{k}', f'R@{k}', True) for k in KS)
 #: the R@K a grid shows in the .tex (table.md shows every K)
 TEX_GRID_KS: Tuple[int, ...] = (1, 10)
 
@@ -109,7 +126,7 @@ def grid_cell(r: pd.Series, key: str, is_rank: bool) -> str:
         return TODO
     if pd.isna(r[key]) or (is_rank and not r['ranked']):
         return DASH
-    return ('≥ ' if r['rate_all_kind'] == LOWER_BOUND else '') + pct(float(r[key]))
+    return pct(float(r[key]))
 
 
 def grid_metrics(for_tex: bool) -> Tuple[Tuple[str, str, bool], ...]:
@@ -161,27 +178,33 @@ def grid_cells(long: pd.DataFrame, with_parts: bool, for_tex: bool = False) -> C
 
 def routes_cells(long: pd.DataFrame) -> Cells:
     head: List[str] = ['Route', 'Found (%)', 's/photo', 'Map MB/slide']
-    return head, [[method(r), found(r, 'rate_all_low'), number(r, 't_total_s', '{:.2f}'.format), measured(r, 'map_mb_slide', '{:.1f}'.format)]
+    return head, [[method(r), found(r, 'rate'), number(r, 't_total_s', '{:.2f}'.format), measured(r, 'map_mb_slide', '{:.1f}'.format)]
                   for _, r in long.iterrows()]
 
 
 def main_cells(long: pd.DataFrame) -> Cells:
     head: List[str] = ['Method', 'Found (%)'] + rank_heads() + ['s/photo', 'Map build s/slide']
-    return head, [[method(r), found(r, 'rate_all_low')] + ranks(r) + [measured(r, 'pc_s_photo', '{:.2f}'.format), measured(r, 'pc_map_build_s', '{:.1f}'.format)]
+    return head, [[method(r), found(r, 'rate')] + ranks(r) + [measured(r, 'pc_s_photo', '{:.2f}'.format), measured(r, 'pc_map_build_s', '{:.1f}'.format)]
                   for _, r in long.iterrows()]
 
 
 def stage3_cells(long: pd.DataFrame) -> Cells:
     head: List[str] = ['Stage 3', 'Found (%)', 'Stage 3 s/photo', 'Stage 3 s/photo (1 worker)', 'Windows checked']
-    return head, [[str(r['row']), found(r, 'rate_all_low'), number(r, 't_stage3_s', '{:.2f}'.format), number(r, 't_stage3_serial_s', '{:.2f}'.format),
+    return head, [[str(r['row']), found(r, 'rate'), number(r, 't_stage3_s', '{:.2f}'.format), number(r, 't_stage3_serial_s', '{:.2f}'.format),
                    number(r, 'windows_checked', '{:.1f}'.format)] for _, r in long.iterrows()]
 
 
 def size_cells(long: pd.DataFrame) -> Cells:
     head: List[str] = ['Model', 'Found (%)'] + rank_heads() + ['s/photo', 'WinViT parameters', 'Map MB/slide']
-    return head, [[method(r), found(r, 'rate_all_low')] + ranks(r)
+    return head, [[method(r), found(r, 'rate')] + ranks(r)
                   + [number(r, 't_total_s', '{:.2f}'.format), measured(r, 'params', lambda v: f'{v / 1e6:.1f} M'), measured(r, 'map_mb_slide', '{:.1f}'.format)]
                   for _, r in long.iterrows()]
+
+
+def readscale_cells(long: pd.DataFrame) -> Cells:
+    head: List[str] = ['List', 'Read', 'Found', 'Found (%) [95%]', 'Stage 3 s/photo', 'Candidates checked', 'Second list (photos)']
+    return head, [[str(r['row']), str(r['col']), found_of_needed(r), found_interval(r), number(r, 't_stage3_s', '{:.2f}'.format),
+                   number(r, 'windows_checked', '{:.1f}'.format), extra(r, 'second_list_photos', lambda v: f'{int(v)}')] for _, r in long.iterrows()]
 
 
 @dataclass(frozen=True)
@@ -193,10 +216,11 @@ class LayoutSpec:
 
 
 LAYOUTS: Dict[str, LayoutSpec] = {
-    'long': LayoutSpec(long_cells, 4), 'time': LayoutSpec(time_cells, 3), 'found': LayoutSpec(found_cells, 1),
+    'long': LayoutSpec(long_cells, 5), 'time': LayoutSpec(time_cells, 3), 'found': LayoutSpec(found_cells, 1),
     'variants': LayoutSpec(partial(grid_cells, with_parts=True), 1, len(PARTS), partial(grid_cells, with_parts=True, for_tex=True)),
     'grid': LayoutSpec(partial(grid_cells, with_parts=False), 1, 0, partial(grid_cells, with_parts=False, for_tex=True)),
-    'routes': LayoutSpec(routes_cells, 1), 'main': LayoutSpec(main_cells, 1), 'stage3': LayoutSpec(stage3_cells, 1), 'size': LayoutSpec(size_cells, 1)}
+    'routes': LayoutSpec(routes_cells, 1), 'main': LayoutSpec(main_cells, 1), 'stage3': LayoutSpec(stage3_cells, 1), 'size': LayoutSpec(size_cells, 1),
+    'readscale': LayoutSpec(readscale_cells, 2)}
 
 
 def read_long(path: Path) -> pd.DataFrame:
@@ -210,16 +234,15 @@ def read_long(path: Path) -> pd.DataFrame:
     return t
 
 
-def note_lines(pops: Dict[str, Population]) -> List[str]:
-    """The sentence under the title: per dataset, its photos (len(pop.every)) and its found rule (FOUND_TEXT of DATASETS[d].found); `Found` = of all photos, a
-    screening line's value a lower bound (≥: its 1819 estimate, the photos outside the region boxes counted 0); R@K the same, found with the stage 2 rank <= K."""
+def note_lines(long: pd.DataFrame, pops: Dict[str, Population]) -> List[str]:
+    """Per (dataset, sample) of the table: its photos and its found rule; then what Found (%) and R@K mean."""
     out: List[str] = []
     d: str
-    pop: Population
-    for d, pop in pops.items():
-        out.append(f'{d}: {len(pop.every)} photos; found = {FOUND_TEXT[DATASETS[d].found]}.')
-    return out + ['Found = of all photos of the dataset; a screening line\'s value is a lower bound (≥: its 1819 estimate, the photos outside the region boxes '
-                  'counted 0). R@K: the same, found with the stage 2 rank <= K.']
+    s: str
+    for d, s in dict.fromkeys(zip(long['dataset'], long['sample'])):
+        out.append(f'{d}: {len(SAMPLES[s](pops[d]))} photos ({SAMPLE_TEXT[s]}); found = {FOUND_TEXT[DATASETS[d].found]}.')
+    return out + ['Found (%) = the photos found / the photos above (the 95 % Wilson interval of the share in brackets, in the long layout); '
+                  'R@K (%): the same, found with the stage 2 rank <= K.']
 
 
 def render(long: pd.DataFrame, pops: Dict[str, Population], layouts: Sequence[str], out: Path, title: str) -> None:
@@ -227,7 +250,7 @@ def render(long: pd.DataFrame, pops: Dict[str, Population], layouts: Sequence[st
     out.mkdir(parents=True, exist_ok=True)
     long.to_csv(out / 'long.tsv', sep='\t', index=False, float_format='%.4f')
     long = read_long(out / 'long.tsv')                         # table.md and the .tex render the stored numbers: they never differ from long.tsv
-    md: List[str] = [f'# {title}', ''] + note_lines(pops) + ['']
+    md: List[str] = [f'# {title}', ''] + note_lines(long, pops) + ['']
     name: str
     for name in layouts:
         spec: LayoutSpec = LAYOUTS[name]

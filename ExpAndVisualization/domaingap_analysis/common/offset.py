@@ -20,6 +20,7 @@ from ExpAndVisualization.core.card.offset import OFFSET_K                       
 from ExpAndVisualization.core.card.tables import TableSpec                                                                       # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                                       # noqa: E402
 from ExpAndVisualization.core.features.sig import SEARCH_PX                                                                     # noqa: E402
+from locascope.core.FigureFile import save_figure                                                      # noqa: E402
 from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT, LEGEND_FONT,   # noqa: E402
                                               LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec, feature_label, figure, mark, source_colour, style_axes, wrapped_suptitle)
 from ExpAndVisualization.domaingap_analysis.common.outside import SEARCHED, SHIFT0, red_lines                                   # noqa: E402
@@ -41,7 +42,6 @@ BAR_COLOUR: str = '#9e9ac8'              # the lattice-weight bars: a light viol
 P_BAR_PX: float = 5.0                    # width of a lattice-weight bar, level px
 P_BAR_ROOM: float = 4.0                  # the bars' axis runs to this x the largest p (bars stay in the lower quarter)
 PANEL_IN: Tuple[float, float, float] = (3.4, 3.4, 2.8)      # width, height of the z row, height of the share row (inches)
-OFFSET_DPI: int = 220                    # this figure's resolution (higher than core.figures.DPI)
 X_TICKS: Tuple[int, ...] = (0, 16, 32, 48, 64, 80, 96)
 RANDOM_PX: float = 1.5                   # width of the z = 0 line (output px)
 RANDOM_LABEL: str = 'random place'       # written on the z = 0 line of every z panel
@@ -115,99 +115,95 @@ def legend_handles(spec: FigureSpec, searched: bool, row: str) -> List[object]:
 
 @figure(OFFSET)
 def offset_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file a stratum (`spec.group_weights`: the set's groups), `offset<tag>_<stratum>.png`: a column per feature of `spec.rows` (order of appearance), the z row over the share row; a line per
-    (recipe, source) of `spec.columns`. Draws the `offset` frame only (no statistic here). A (feature, line, stratum) without rows is named in red. Returns the last path."""
+    """One file, `offset<tag>.png`: a column per feature of `spec.rows` (order of appearance), the z row over the share row; a line per
+    (recipe, source) of `spec.columns`. Draws the `offset` frame only (no statistic here). A (feature, line) without rows is named in red."""
     labels: Dict[str, str] = dict(spec.labels)
     features: List[str] = list(dict.fromkeys(row_parts(r)[0] for r in spec.rows))
     rid_of: Dict[Tuple[str, str], str] = {(row_parts(r)[0], row_parts(r)[2]): r for r in spec.rows}
-    path: Path = out
-    stratum: str
-    for stratum in [g for g, _ in spec.group_weights]:
-        sub: pd.DataFrame = frame[frame['stratum'] == stratum]
-        fig: plt.Figure
-        axes: np.ndarray
-        fig, axes = plt.subplots(2, len(features), figsize=(PANEL_IN[0] * len(features) + 2.8, PANEL_IN[1] + PANEL_IN[2]),
-                                 squeeze=False, sharex=True, sharey='row', gridspec_kw={'height_ratios': [PANEL_IN[1], PANEL_IN[2]]})
-        missing: List[str] = []
-        searched: bool = False
-        ci: int
-        f: str
-        for ci, f in enumerate(features):
-            top: plt.Axes = axes[0][ci]
-            bot: plt.Axes = axes[1][ci]
-            measure_of_col: str = ''
-            p_drawn: bool = False
-            li: int
-            recipe: str
-            source: str
-            for li, (recipe, source) in enumerate(spec.columns):
-                rid: Optional[str] = rid_of.get((f, source))
-                g: pd.DataFrame = sub[(sub['row'] == rid) & (sub['recipe'] == recipe)].sort_values('offset') if rid else sub.iloc[0:0]
-                if not len(g):
-                    missing.append(f'{feature_label(f, labels)} {source} [{recipe}]')
-                    continue
-                measure_of_col = str(g['measure'].iloc[0])
-                marker: str
-                filled: bool
-                marker, filled, _ = line_style(recipe, source)
-                colour: str = source_colour(source)
-                x: np.ndarray = g['offset'].to_numpy(np.float64) + (li - (len(spec.columns) - 1) / 2.0) * CURVE_DODGE_PX
-                top.axhspan(float(g['band_lo'].iloc[0]), float(g['band_hi'].iloc[0]), color=REFERENCE, alpha=BAND_ALPHA, lw=0, zorder=0)
-                top.axhline(float(g['t'].iloc[0]), color=colour, ls='--', lw=1.0, zorder=1)
-                curve(top, x, g, 'z', colour, marker, filled)
-                curve(bot, x, g, 'share', colour, marker, filled)
-                # below the panel, under the x label: inside it the numbers lay over the curves
-                bot.text(0.0, SUM_TEXT_Y - SUM_TEXT_STEP * li, f'Σp·R@{OFFSET_K} = {float(g["lattice_sum"].iloc[0]):.3f}  n = {int(g["n_queries"].iloc[0])}',
-                         transform=bot.transAxes, ha='left', va='top', fontsize=7, color=colour)
-                if not p_drawn:                    # the lattice weights of the feature (one set: lattice_by_feature checked they agree)
-                    ax2: plt.Axes = bot.twinx()
-                    ax2.bar(g['offset'], g['p'], width=P_BAR_PX, color=BAR_COLOUR, alpha=BAR_ALPHA, zorder=0)
-                    ax2.set_ylim(0.0, P_BAR_ROOM * float(g['p'].max()))
-                    ax2.set_yticks([])
-                    ax2.spines['top'].set_visible(False)
-                    if ci == len(features) - 1:
-                        ax2.set_ylabel('lattice weight p (bars)', fontsize=7)
-                    p_drawn = True
-            if measure_of_col.endswith(SEARCHED):
-                searched = True
-                ax: plt.Axes
-                for ax in (top, bot):
-                    ax.axvspan(-P_BAR_PX, SEARCH_PX, color=GRID, alpha=SPAN_ALPHA, lw=0, zorder=0)
-            top.axhline(0.0, color=INK, ls='-', lw=RANDOM_PX * PX, zorder=1)
-            top.text(0.98, 0.0, RANDOM_LABEL, transform=top.get_yaxis_transform(), ha='right', va='bottom', fontsize=6.5, color=INK)      # x in axes, y in z
-            top.set_title(f'{feature_label(f, labels)}\n{measure_title(measure_of_col)}', fontsize=8)
-            top.set_yscale('symlog', linthresh=Z_LINTHRESH)
-            bot.set_ylim(0.0, 1.02)
-            bot.set_xticks(X_TICKS)
-            bot.set_xlabel('centre offset (level px)', fontsize=7)
-            style_axes(top)
-            style_axes(bot)
-            for ax in (top, bot):            # every panel its own x and y tick labels (shared axes hide the inner ones)
-                ax.tick_params(labelleft=True, labelbottom=True, labelsize=7)
-        top_ax: plt.Axes
-        for top_ax in axes[0]:              # labelled z ticks within the drawn range (symlog's own leave the upper decade unlabelled when it is short)
-            lo: float
-            hi: float
-            lo, hi = top_ax.get_ylim()
-            top_ax.set_yticks([t for t in Z_TICKS if lo <= t <= hi])
-            top_ax.set_yticklabels([f'{t:g}' for t in Z_TICKS if lo <= t <= hi])
-            top_ax.set_ylim(lo, hi)
-        axes[0][0].set_ylabel('z = (s - mu_q) / sd_q\n(mean over queries)', fontsize=7)
-        axes[1][0].set_ylabel(f'R@{OFFSET_K} at this offset\n(share in the top {OFFSET_K})', fontsize=7)
-        row: str
-        ri: int
-        for ri, row in enumerate(('z', 'share')):      # one legend a row, beside it
-            axes[ri][-1].legend(handles=legend_handles(spec, searched, row), bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', fontsize=LEGEND_FONT, borderaxespad=0.0,
-                                labelcolor=INK)
-        if missing:
-            red_lines(fig, ['NOT DRAWN (no rows): ' + ', '.join(missing)])
-        wrapped_suptitle(fig, f'The true place offset from the centre, per feature [{stratum}]: top = z against the query\'s own negatives (mean over queries, 95 % interval over '
-                              f'slides), grey band = the bulk (5-95 %) of the negatives, solid z = 0 = a {RANDOM_LABEL}, dashed = the rank-{OFFSET_K} line; bottom = the share still within rank {OFFSET_K} (per '
-                              f'query: of the 4 directions of a ring). Σ p_r R@{OFFSET_K}(r) = R@{OFFSET_K}_lattice of the rank table; the centre weighs p_0 ~ 0.3 %. '
-                              'Hollow = turn-known, filled = realistic (the conclusion).', 9)
-        path = out / f'offset{spec.tag}_{stratum}.png'
-        fig.savefig(path, dpi=OFFSET_DPI, bbox_inches='tight')
-        plt.close(fig)
+    sub: pd.DataFrame = frame
+    fig: plt.Figure
+    axes: np.ndarray
+    fig, axes = plt.subplots(2, len(features), figsize=(PANEL_IN[0] * len(features) + 2.8, PANEL_IN[1] + PANEL_IN[2]),
+                             squeeze=False, sharex=True, sharey='row', gridspec_kw={'height_ratios': [PANEL_IN[1], PANEL_IN[2]]})
+    missing: List[str] = []
+    searched: bool = False
+    ci: int
+    f: str
+    for ci, f in enumerate(features):
+        top: plt.Axes = axes[0][ci]
+        bot: plt.Axes = axes[1][ci]
+        measure_of_col: str = ''
+        p_drawn: bool = False
+        li: int
+        recipe: str
+        source: str
+        for li, (recipe, source) in enumerate(spec.columns):
+            rid: Optional[str] = rid_of.get((f, source))
+            g: pd.DataFrame = sub[(sub['row'] == rid) & (sub['recipe'] == recipe)].sort_values('offset') if rid else sub.iloc[0:0]
+            if not len(g):
+                missing.append(f'{feature_label(f, labels)} {source} [{recipe}]')
+                continue
+            measure_of_col = str(g['measure'].iloc[0])
+            marker: str
+            filled: bool
+            marker, filled, _ = line_style(recipe, source)
+            colour: str = source_colour(source)
+            x: np.ndarray = g['offset'].to_numpy(np.float64) + (li - (len(spec.columns) - 1) / 2.0) * CURVE_DODGE_PX
+            top.axhspan(float(g['band_lo'].iloc[0]), float(g['band_hi'].iloc[0]), color=REFERENCE, alpha=BAND_ALPHA, lw=0, zorder=0)
+            top.axhline(float(g['t'].iloc[0]), color=colour, ls='--', lw=1.0, zorder=1)
+            curve(top, x, g, 'z', colour, marker, filled)
+            curve(bot, x, g, 'share', colour, marker, filled)
+            # below the panel, under the x label: inside it the numbers lay over the curves
+            bot.text(0.0, SUM_TEXT_Y - SUM_TEXT_STEP * li, f'Σp·R@{OFFSET_K} = {float(g["lattice_sum"].iloc[0]):.3f}  n = {int(g["n_queries"].iloc[0])}',
+                     transform=bot.transAxes, ha='left', va='top', fontsize=7, color=colour)
+            if not p_drawn:                    # the lattice weights of the feature (one set: lattice_by_feature checked they agree)
+                ax2: plt.Axes = bot.twinx()
+                ax2.bar(g['offset'], g['p'], width=P_BAR_PX, color=BAR_COLOUR, alpha=BAR_ALPHA, zorder=0)
+                ax2.set_ylim(0.0, P_BAR_ROOM * float(g['p'].max()))
+                ax2.set_yticks([])
+                ax2.spines['top'].set_visible(False)
+                if ci == len(features) - 1:
+                    ax2.set_ylabel('lattice weight p (bars)', fontsize=7)
+                p_drawn = True
+        if measure_of_col.endswith(SEARCHED):
+            searched = True
+            ax: plt.Axes
+            for ax in (top, bot):
+                ax.axvspan(-P_BAR_PX, SEARCH_PX, color=GRID, alpha=SPAN_ALPHA, lw=0, zorder=0)
+        top.axhline(0.0, color=INK, ls='-', lw=RANDOM_PX * PX, zorder=1)
+        top.text(0.98, 0.0, RANDOM_LABEL, transform=top.get_yaxis_transform(), ha='right', va='bottom', fontsize=6.5, color=INK)      # x in axes, y in z
+        top.set_title(f'{feature_label(f, labels)}\n{measure_title(measure_of_col)}', fontsize=8)
+        top.set_yscale('symlog', linthresh=Z_LINTHRESH)
+        bot.set_ylim(0.0, 1.02)
+        bot.set_xticks(X_TICKS)
+        bot.set_xlabel('centre offset (level px)', fontsize=7)
+        style_axes(top)
+        style_axes(bot)
+        for ax in (top, bot):            # every panel its own x and y tick labels (shared axes hide the inner ones)
+            ax.tick_params(labelleft=True, labelbottom=True, labelsize=7)
+    top_ax: plt.Axes
+    for top_ax in axes[0]:              # labelled z ticks within the drawn range (symlog's own leave the upper decade unlabelled when it is short)
+        lo: float
+        hi: float
+        lo, hi = top_ax.get_ylim()
+        top_ax.set_yticks([t for t in Z_TICKS if lo <= t <= hi])
+        top_ax.set_yticklabels([f'{t:g}' for t in Z_TICKS if lo <= t <= hi])
+        top_ax.set_ylim(lo, hi)
+    axes[0][0].set_ylabel('z = (s - mu_q) / sd_q\n(mean over queries)', fontsize=7)
+    axes[1][0].set_ylabel(f'R@{OFFSET_K} at this offset\n(share in the top {OFFSET_K})', fontsize=7)
+    row: str
+    ri: int
+    for ri, row in enumerate(('z', 'share')):      # one legend a row, beside it
+        axes[ri][-1].legend(handles=legend_handles(spec, searched, row), bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', fontsize=LEGEND_FONT, borderaxespad=0.0,
+                            labelcolor=INK)
+    if missing:
+        red_lines(fig, ['NOT DRAWN (no rows): ' + ', '.join(missing)])
+    wrapped_suptitle(fig, f'The true place offset from the centre, per feature: top = z against the query\'s own negatives (mean over queries, 95 % interval over '
+                          f'slides), grey band = the bulk (5-95 %) of the negatives, solid z = 0 = a {RANDOM_LABEL}, dashed = the rank-{OFFSET_K} line; bottom = the share still within rank {OFFSET_K} (per '
+                          f'query: of the 4 directions of a ring). Σ p_r R@{OFFSET_K}(r) = R@{OFFSET_K}_lattice of the rank table; the centre weighs p_0 ~ 0.3 %. '
+                          'Hollow = turn-known, filled = realistic (the conclusion).', 9)
+    path: Path = save_figure(fig, out / f'offset{spec.tag}', note=spec.notes)
+    plt.close(fig)
     return path
 
 

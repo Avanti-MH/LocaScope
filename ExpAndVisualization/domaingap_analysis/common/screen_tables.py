@@ -1,4 +1,4 @@
-"""The thesis table of a step letter that is counted from the RealTest caches: a table file (domaingap_analysis/tables/<name>.tsv, the columns core/screening.py documents)
+"""The table of a step letter that is counted from the RealTest caches: a table file (domaingap_analysis/tables/<name>.tsv, the columns core/screening.py documents)
 turned into long.tsv, table.md and table_<layout>.tex in the report folder of `name` (common/layout.py). One function for A's motivating table and D's variants table."""
 from __future__ import annotations
 

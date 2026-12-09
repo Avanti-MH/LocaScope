@@ -141,11 +141,11 @@ def lattice_hit_stats(c: ScoreCell, recipe: NegativeRecipe) -> Dict[str, np.ndar
     return out
 
 
-QUERY_COLUMNS: Tuple[str, ...] = ('slide', 'group', 'h_origin', 'ncc', 'in_val96', 'qweight')      # what a per-query frame takes from the evaluation set's query table
+QUERY_COLUMNS: Tuple[str, ...] = ('slide', 'h_origin', 'ncc', 'in_val96', 'qweight')      # what a per-query frame takes from the evaluation set's query table
 
 
 def per_query(cells: Sequence[ScoreCell], recipe_name: str, queries: pd.DataFrame, columns: Tuple[str, ...] = QUERY_COLUMNS) -> pd.DataFrame:
-    """One row per (feature, measure, source, query) under recipe `recipe_name`: every statistic of `STATS`, the query's `columns` of the evaluation set's query table (QUERY_COLUMNS: slide, group, h_origin, ncc, in_val96, qweight), and
+    """One row per (feature, measure, source, query) under recipe `recipe_name`: every statistic of `STATS`, the query's `columns` of the evaluation set's query table (QUERY_COLUMNS: slide, h_origin, ncc, in_val96, qweight), and
     `row` = `feature|measure|source`."""
     recipe: NegativeRecipe = NEGATIVES[recipe_name]
     meta: pd.DataFrame = queries.drop_duplicates('qid').set_index('qid')
@@ -208,7 +208,7 @@ def twin_stat(name: str) -> Callable[[TwinStat], TwinStat]:
 
 
 def per_twin(cells: Sequence[TwinCell], queries: pd.DataFrame) -> pd.DataFrame:
-    """One row per (feature, measure, group, query): every statistic of `TWIN_STATS`, the query's slide, group, h_origin, ncc, in_val96, `recipe` = TWIN_RECIPE and
+    """One row per (feature, measure, group, query): every statistic of `TWIN_STATS`, the query's slide, h_origin, ncc, in_val96, `recipe` = TWIN_RECIPE and
     `row` = `feature|measure|<the group's geometry>`."""
     meta: pd.DataFrame = queries.drop_duplicates('qid').set_index('qid')
     parts: List[pd.DataFrame] = []

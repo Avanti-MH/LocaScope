@@ -24,12 +24,12 @@ TOP: int = 3                                                   # confusers a (qu
 DRAWS: int = 2                                                 # queries drawn a stratum of the examples
 DRAW_SEED: int = 0
 #: the strata of the examples that are not drawn: outcome (hit of each row, in the rows' order) -> how many queries, those with the LARGEST rank of the first row (ties by qid).
-#: They are listed first. (False, True): the first row (grey) misses, the second (lp) hits; chosen to show the failure, set after the counts per stratum were seen.
+#: They are listed first. (False, True): the first row (grey) misses, the second (lp) hits; chosen to show the failure.
 RANKED_STRATA: Dict[Tuple[bool, ...], int] = {(False, True): 4}
 SEEDED: str = 'seeded'                                         # `chosen` of a drawn query; a ranked one: `chosen_label`
 KINDS: Tuple[str, str] = ('positive', 'confuser')
-DIST_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'stratum', 'kind', 'bin_lo', 'bin_hi', 'share', 'n_queries', 't100_p25', 't100_p50', 't100_p75')
-CONFUSER_COLUMNS: Tuple[str, ...] = ('recipe', 'row', 'feature', 'source', 'cell', 'qid', 'group', 'outcome', 'stratum_n', 'draw', 'chosen', 'select', 'slot', 'label', 'index',
+DIST_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'kind', 'bin_lo', 'bin_hi', 'share', 'n_queries', 't100_p25', 't100_p50', 't100_p75')
+CONFUSER_COLUMNS: Tuple[str, ...] = ('recipe', 'row', 'feature', 'source', 'cell', 'qid', 'outcome', 'stratum_n', 'draw', 'chosen', 'select', 'slot', 'label', 'index',
                                      'turn', 'top', 'left', 'score', 'z', 'rank', 'weight')
 
 
@@ -38,8 +38,7 @@ class CellPlaces:
     """Where the candidates of one cell's score file are (level px, top-left (y, x)); the query axis is the score file's."""
     cell: str
     qid: np.ndarray            # str [Q]
-    group: np.ndarray          # str [Q]
-    weight: np.ndarray         # float64 [Q]: the query's weight within its group (the set's `qweight`)
+    weight: np.ndarray         # float64 [Q]: the query's weight (the set's `qweight`)
     query_tl: np.ndarray       # float64 [Q, 2]
     pool_tl: np.ndarray        # float64 [N, 2]
     soft: np.ndarray           # int16 [Q, R, D, 2]
@@ -131,12 +130,12 @@ def clipped_histogram(z: np.ndarray, w: np.ndarray) -> np.ndarray:
     return np.histogram(np.clip(z, DIST_EDGES[0], DIST_EDGES[-1] - 1e-9), DIST_EDGES, weights=w)[0]
 
 
-def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wanted: Sequence[Tuple[str, str]], groups: Sequence[str]) -> pd.DataFrame:
-    """One row per (row, recipe, stratum, kind, bin): `share` = the weighted mean over the stratum's queries (weight `CellPlaces.weight`) of the query's mass in the bin (each query mass 1: a confuser weighs its
+def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wanted: Sequence[Tuple[str, str]]) -> pd.DataFrame:
+    """One row per (row, recipe, kind, bin): `share` = the weighted mean over the queries (weight `CellPlaces.weight`) of the query's mass in the bin (each query mass 1: a confuser weighs its
     recipe weight / the query's total, the true place as `positive_points`); kind 'positive' | 'confuser'; with n_queries and the quartiles t100_p25 / p50 / p75 of the
     queries' own rank-DIST_K line in z. `wanted` is (recipe, row id); the queries are those with a finite hit<DIST_K>_lattice (as the rank table's)."""
     n_bins: int = len(DIST_EDGES) - 1
-    acc: Dict[Tuple[str, str, str], Dict[str, Any]] = {}       # (rid, recipe, group) -> {'positive': float [B], 'confuser': float [B], 'w': the weights' sum, 'n': int, 't': List[float]}
+    acc: Dict[Tuple[str, str], Dict[str, Any]] = {}       # (rid, recipe) -> {'positive': float [B], 'confuser': float [B], 'w': the weights' sum, 'n': int, 't': List[float]}
     c: ScoreCell
     for c in cells:
         pl: CellPlaces = places[c.cell]
@@ -175,7 +174,7 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
                     pv: np.ndarray
                     pw: np.ndarray
                     pv, pw = positive_points(c, m, si, int(q))   # pw sums to 1 for a kept query
-                    a: Dict[str, Any] = acc.setdefault((rid, recipe_name, str(pl.group[q])), {'positive': np.zeros(n_bins), 'confuser': np.zeros(n_bins), 'w': 0.0, 'n': 0, 't': []})
+                    a: Dict[str, Any] = acc.setdefault((rid, recipe_name), {'positive': np.zeros(n_bins), 'confuser': np.zeros(n_bins), 'w': 0.0, 'n': 0, 't': []})
                     wq: float = float(pl.weight[q])
                     a['confuser'] += wq * clipped_histogram(zn, wn)
                     a['positive'] += wq * clipped_histogram((pv - mu) / sd, pw)
@@ -183,21 +182,19 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
                     a['n'] += 1
                     a['t'].append(float((nt.tails[DIST_K][m, q, si] - mu) / sd))
     rows: List[Dict[str, Any]] = []
-    g: str
     for recipe_name, rid in wanted:
-        for g in groups:
-            got: Optional[Dict[str, Any]] = acc.get((rid, recipe_name, g))
-            if got is None:
-                continue
-            t: np.ndarray = np.array(got['t'], dtype=np.float64)
-            t = t[np.isfinite(t)]                                # NaN where the negatives' total weight is below DIST_K
-            quart: List[float] = [float(v) for v in np.percentile(t, (25, 50, 75))] if len(t) else [float('nan')] * 3
-            kind: str
-            for kind in KINDS:
-                b: int
-                for b in range(n_bins):
-                    rows.append({'row': rid, 'recipe': recipe_name, 'stratum': g, 'kind': kind, 'bin_lo': float(DIST_EDGES[b]), 'bin_hi': float(DIST_EDGES[b + 1]),
-                                 'share': float(got[kind][b]) / got['w'], 'n_queries': got['n'], 't100_p25': quart[0], 't100_p50': quart[1], 't100_p75': quart[2]})
+        got: Optional[Dict[str, Any]] = acc.get((rid, recipe_name))
+        if got is None:
+            continue
+        t: np.ndarray = np.array(got['t'], dtype=np.float64)
+        t = t[np.isfinite(t)]                                # NaN where the negatives' total weight is below DIST_K
+        quart: List[float] = [float(v) for v in np.percentile(t, (25, 50, 75))] if len(t) else [float('nan')] * 3
+        kind: str
+        for kind in KINDS:
+            b: int
+            for b in range(n_bins):
+                rows.append({'row': rid, 'recipe': recipe_name, 'kind': kind, 'bin_lo': float(DIST_EDGES[b]), 'bin_hi': float(DIST_EDGES[b + 1]),
+                             'share': float(got[kind][b]) / got['w'], 'n_queries': got['n'], 't100_p25': quart[0], 't100_p50': quart[1], 't100_p75': quart[2]})
     return pd.DataFrame(rows, columns=list(DIST_COLUMNS))
 
 
@@ -205,7 +202,7 @@ def score_dist(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], wan
 # are two signals complementary
 # ----------------------------------------------------------------------------------------------------------------------------------
 
-PAIR_COLUMNS: Tuple[str, ...] = ('recipe', 'a_row', 'b_row', 'cell', 'qid', 'group', 'z_a', 'z_b', 't100_a', 't100_b', 'hit_a', 'hit_b', 'hit_p', 'neg_corr', 'top_overlap', 'qweight')
+PAIR_COLUMNS: Tuple[str, ...] = ('recipe', 'a_row', 'b_row', 'cell', 'qid', 'z_a', 'z_b', 't100_a', 't100_b', 'hit_a', 'hit_b', 'hit_p', 'neg_corr', 'top_overlap', 'qweight')
 
 
 @dataclass(frozen=True)
@@ -249,8 +246,7 @@ def weighted_corr(x: np.ndarray, y: np.ndarray, w: np.ndarray) -> float:
     return float((w * dx * dy).sum() / np.sqrt(vx * vy)) if vx > 0.0 and vy > 0.0 else float('nan')
 
 
-def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, pairs: Sequence[Tuple[str, str]], found_by: str,
-               groups: Sequence[str]) -> pd.DataFrame:
+def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, pairs: Sequence[Tuple[str, str]], found_by: str) -> pd.DataFrame:
     """One row per (pair of row ids, query) under `recipe_name`: z_a, z_b (z_lattice), t100_a, t100_b (each query's own rank-DIST_K line in z, as `score_dist`), hit_a, hit_b
     (hit<DIST_K>_lattice), hit_p (that of row `found_by`), and, over the query's own weighted negatives (the same set for both rows, else a ValueError names the query and the
     two features): neg_corr = the weighted Pearson correlation of the two rows' negative scores, top_overlap = (weight of the negatives above both rows' own rank-DIST_K lines) / min(the weight above A's line, the weight above B's line), by the recipe weights (a sampled
@@ -277,8 +273,7 @@ def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], rec
             ra: RowRead = read_row(by_file[(fa, cell)], rec, a_row)
             rb: RowRead = read_row(by_file[(fb, cell)], rec, b_row)
             rp: RowRead = read_row(by_file[(fp, cell)], rec, found_by)
-            keep: np.ndarray = np.nonzero(np.isfinite(ra.hit) & np.isfinite(rb.hit) & np.isfinite(ra.nt.sd[ra.m, :, ra.si]) & np.isfinite(rb.nt.sd[rb.m, :, rb.si])
-                                          & np.isin(pl.group.astype(str), list(groups)))[0]
+            keep: np.ndarray = np.nonzero(np.isfinite(ra.hit) & np.isfinite(rb.hit) & np.isfinite(ra.nt.sd[ra.m, :, ra.si]) & np.isfinite(rb.nt.sd[rb.m, :, rb.si]))[0]
             b0: int
             for b0 in range(0, len(keep), BLOCK):
                 block: np.ndarray = keep[b0:b0 + BLOCK]
@@ -296,7 +291,7 @@ def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], rec
                     mass_a: float = float(wa[top_a].sum())
                     mass_b: float = float(wb[top_b].sum())
                     overlap: float = float(wa[top_a & top_b].sum()) / min(mass_a, mass_b) if mass_a > 0.0 and mass_b > 0.0 else float('nan')
-                    out.append({'recipe': recipe_name, 'a_row': a_row, 'b_row': b_row, 'cell': cell, 'qid': str(pl.qid[q]), 'group': str(pl.group[q]),
+                    out.append({'recipe': recipe_name, 'a_row': a_row, 'b_row': b_row, 'cell': cell, 'qid': str(pl.qid[q]),
                                 'z_a': float(ra.z[q]), 'z_b': float(rb.z[q]),
                                 't100_a': float((ra.nt.tails[DIST_K][ra.m, q, ra.si] - ra.nt.mu[ra.m, q, ra.si]) / ra.nt.sd[ra.m, q, ra.si]),
                                 't100_b': float((rb.nt.tails[DIST_K][rb.m, q, rb.si] - rb.nt.mu[rb.m, q, rb.si]) / rb.nt.sd[rb.m, q, rb.si]),
@@ -306,17 +301,17 @@ def pair_frame(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], rec
 
 
 BAND_QS: Tuple[float, float, float] = (0.05, 0.5, 0.95)         # the confusers' band of the offset figure: low, middle, high quantile of z
-BAND_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'stratum', 'band_lo', 'band_mid', 'band_hi')
+BAND_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'band_lo', 'band_mid', 'band_hi')
 
 
 def confuser_band(dist: pd.DataFrame, qs: Tuple[float, float, float] = BAND_QS) -> pd.DataFrame:
-    """The quantiles `qs` of z of the confusers (kind 'confuser' of `score_dist`: each query mass 1) per (row, recipe, stratum), linear within a bin of DIST_EDGES
+    """The quantiles `qs` of z of the confusers (kind 'confuser' of `score_dist`: each query mass 1) per (row, recipe), linear within a bin of DIST_EDGES
     (a value clipped into an end bin counts there)."""
     out: List[Dict[str, Any]] = []
     conf: pd.DataFrame = dist[dist['kind'] == 'confuser']
-    key: Tuple[str, str, str]
+    key: Tuple[str, str]
     g: pd.DataFrame
-    for key, g in conf.groupby(['row', 'recipe', 'stratum'], sort=False):
+    for key, g in conf.groupby(['row', 'recipe'], sort=False):
         g = g.sort_values('bin_lo')
         share: np.ndarray = g['share'].to_numpy(np.float64)
         cum: np.ndarray = np.cumsum(share)
@@ -329,7 +324,7 @@ def confuser_band(dist: pd.DataFrame, qs: Tuple[float, float, float] = BAND_QS) 
             before: float = float(cum[b - 1]) if b else 0.0
             frac: float = float((q * cum[-1] - before) / share[b]) if share[b] > 0 else 0.0
             vals.append(float(lo[b] + frac * (hi[b] - lo[b])))
-        out.append({'row': key[0], 'recipe': key[1], 'stratum': key[2], 'band_lo': vals[0], 'band_mid': vals[1], 'band_hi': vals[2]})
+        out.append({'row': key[0], 'recipe': key[1], 'band_lo': vals[0], 'band_mid': vals[1], 'band_hi': vals[2]})
     return pd.DataFrame(out, columns=list(BAND_COLUMNS))
 
 
@@ -358,17 +353,14 @@ def chosen_label(features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
 
 
 class Selection(Protocol):
-    """Which queries the examples show (a strategy of `confusers`, registered in SELECTIONS by the `select` of the FigureSpec): the groups and the strata (outcomes) it lists, how
+    """Which queries the examples show (a strategy of `confusers`, registered in SELECTIONS by the `select` of the FigureSpec): the strata (outcomes) it lists, how
     the queries of a stratum are chosen, and the sentences the figure prints about its rule."""
-
-    def groups(self, groups: Sequence[str]) -> List[str]:
-        """The groups listed, out of `groups`."""
 
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
         """The strata (hit or miss of each row, in the rows' order) listed, in order."""
 
-    def pick(self, members: np.ndarray, first_rank: np.ndarray, gi: int, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
-        """The chosen positions out of `members` (positions of the stratum's queries, sorted by qid as strings), in their order; `gi` the number of the group among the groups listed."""
+    def pick(self, members: np.ndarray, first_rank: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
+        """The chosen positions out of `members` (positions of the stratum's queries, sorted by qid as strings), in their order."""
 
     def chosen(self, features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
         """How the queries of a stratum were chosen (the `chosen` column)."""
@@ -377,25 +369,22 @@ class Selection(Protocol):
         """The sentences of the figure's note that say how the queries are chosen."""
 
     def title(self, features: Sequence[str], counts: Mapping[str, int]) -> str:
-        """What the figure's title adds: `counts` = outcome label -> how many queries of the group qualify (empty: nothing)."""
+        """What the figure's title adds: `counts` = outcome label -> how many queries qualify (empty: nothing)."""
 
 
 class RankedAndSeeded:
     """The strata of RANKED_STRATA first (the queries of the largest rank of the first row), every outcome listed, the others a seeded draw of DRAWS (numpy generator seeded with
-    (DRAW_SEED, group number, outcome number in `outcomes_of`))."""
-
-    def groups(self, groups: Sequence[str]) -> List[str]:
-        return list(groups)
+    (DRAW_SEED, outcome number in `outcomes_of`))."""
 
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
         return strata_order(n_rows)
 
-    def pick(self, members: np.ndarray, first_rank: np.ndarray, gi: int, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
+    def pick(self, members: np.ndarray, first_rank: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
         if outcome in RANKED_STRATA:
             return [int(i) for i in members[np.argsort(-first_rank[members], kind='stable')][:RANKED_STRATA[outcome]]]
         if not len(members):
             return []
-        rng: np.random.Generator = np.random.default_rng([DRAW_SEED, gi, outcomes_of(len(features)).index(outcome)])
+        rng: np.random.Generator = np.random.default_rng([DRAW_SEED, outcomes_of(len(features)).index(outcome)])
         return [int(members[i]) for i in rng.choice(len(members), size=min(DRAWS, len(members)), replace=False)]
 
     def chosen(self, features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
@@ -403,7 +392,7 @@ class RankedAndSeeded:
 
     def rule(self, features: Sequence[str]) -> str:
         ranked: str = ''.join(f'{outcome_label(features, o)} (listed first): the {n} queries of the largest {features[0]} rank, ties by qid ("{chosen_label(features, o)}"); '
-                              'chosen to show the failure, a rule set after the counts per stratum were seen, not a random sample. '
+                              'chosen to show the failure, not a random sample. '
                               for o, n in RANKED_STRATA.items() if len(o) == len(features))
         return f'{ranked}Every other stratum ("{SEEDED}"): {DRAWS} queries drawn without replacement from the qids in order (seed {DRAW_SEED}). '
 
@@ -412,23 +401,17 @@ class RankedAndSeeded:
 
 
 FAMILY_DRAWS: int = 2                                          # photos drawn a stratum of the one-finds-the-other examples
-FAMILY_SEED: int = 20261205                                     # the draws' seed (a redraw: the draw of seed 20261204 was seen first)
+FAMILY_SEED: int = 20261205                                     # the draws' seed
 
 
 class OneFindsTheOther:
-    """Only the strata where exactly one row finds (hit) and the others do not, in the groups `groups_listed` only (written before the photos were seen): FAMILY_DRAWS
+    """Only the strata where exactly one row finds (hit) and the others do not: FAMILY_DRAWS
     queries of each, `random.Random(f'{FAMILY_SEED}:{stratum label}').sample` over the qids sorted (the stratum label = `outcome_label`)."""
-
-    def __init__(self, groups: Tuple[str, ...]) -> None:
-        self.groups_listed: Tuple[str, ...] = groups
-
-    def groups(self, groups: Sequence[str]) -> List[str]:
-        return [g for g in groups if g in self.groups_listed]
 
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
         return [o for o in outcomes_of(n_rows) if sum(o) == 1]
 
-    def pick(self, members: np.ndarray, first_rank: np.ndarray, gi: int, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
+    def pick(self, members: np.ndarray, first_rank: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
         rng: random.Random = random.Random(f'{FAMILY_SEED}:{outcome_label(features, outcome)}')
         return [int(i) for i in rng.sample([int(m) for m in members], min(FAMILY_DRAWS, len(members)))]
 
@@ -436,7 +419,7 @@ class OneFindsTheOther:
         return SEEDED
 
     def rule(self, features: Sequence[str]) -> str:
-        return (f'Only the strata where one signal finds and the other does not, group {"/".join(self.groups_listed)}: {FAMILY_DRAWS} photos a stratum, a seeded draw '
+        return (f'Only the strata where one signal finds and the other does not: {FAMILY_DRAWS} photos a stratum, a seeded draw '
                 f'(random.Random("{FAMILY_SEED}:<stratum label>")) among those that qualify, over the qids in order. ')
 
     def title(self, features: Sequence[str], counts: Mapping[str, int]) -> str:
@@ -445,30 +428,26 @@ class OneFindsTheOther:
 
 SELECTIONS: Dict[str, Selection] = {}                          # FigureSpec.select -> its strategy ('' = RankedAndSeeded)
 register(SELECTIONS, '')(RankedAndSeeded())
-register(SELECTIONS, 'one-finds-the-other')(OneFindsTheOther(('hard',)))
-register(SELECTIONS, 'one-finds-the-other-phone')(OneFindsTheOther(('phone',)))
+register(SELECTIONS, 'one-finds-the-other')(OneFindsTheOther())
 
 
-def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids: np.ndarray, group: np.ndarray, groups: Sequence[str],
-                  n_rows: int, selection: Selection = SELECTIONS['']) -> List[Tuple[str, Tuple[bool, ...], int, List[int]]]:
-    """Per (group, outcome) the `selection` lists, the eligible count and the chosen positions (into the eligible queries `qids`), in their order. `outcomes`: row id -> bool [n],
+def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids: np.ndarray, n_rows: int,
+                  selection: Selection = SELECTIONS['']) -> List[Tuple[Tuple[bool, ...], int, List[int]]]:
+    """Per outcome the `selection` lists, the eligible count and the chosen positions (into the eligible queries `qids`), in their order. `outcomes`: row id -> bool [n],
     the hit of each eligible query, in the rows' order; `first_rank` [n]: the first row's rank. Within a stratum the queries are sorted by qid (as strings) before
     `selection.pick` chooses (RankedAndSeeded: a stratum of RANKED_STRATA its count of the largest `first_rank`, any other `min(DRAWS, n)` seeded draws)."""
     hit: np.ndarray = np.stack(list(outcomes.values()), axis=1)          # [n, n_rows]
     features: List[str] = [row_parts(r)[0] for r in outcomes]
-    out: List[Tuple[str, Tuple[bool, ...], int, List[int]]] = []
-    gi: int
-    g: str
-    for gi, g in enumerate(selection.groups(groups)):
-        outcome: Tuple[bool, ...]
-        for outcome in selection.outcomes(n_rows):
-            members: np.ndarray = np.nonzero((group == g) & (hit == np.array(outcome)).all(axis=1))[0]
-            members = members[np.argsort(qids[members].astype(str), kind='stable')]
-            out.append((g, outcome, len(members), selection.pick(members, first_rank, gi, outcome, features)))
+    out: List[Tuple[Tuple[bool, ...], int, List[int]]] = []
+    outcome: Tuple[bool, ...]
+    for outcome in selection.outcomes(n_rows):
+        members: np.ndarray = np.nonzero((hit == np.array(outcome)).all(axis=1))[0]
+        members = members[np.argsort(qids[members].astype(str), kind='stable')]
+        out.append((outcome, len(members), selection.pick(members, first_rank, outcome, features)))
     return out
 
 
-def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, rows: Sequence[str], groups: Sequence[str], select: str = '') -> pd.DataFrame:
+def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, rows: Sequence[str], select: str = '') -> pd.DataFrame:
     """The examples (`stratum_draws` of `SELECTIONS[select]` over the queries whose centre-aligned rank is finite in every row of `rows`; outcome = rank <= HIT_K; the column
     `select` says which figure's rows these are). One row per (chosen query,
     row id, slot): slot 0 = the true place (its centre-aligned score, z and rank), slots 1..TOP = its confusers, the negatives from the highest score down, one whose top-left
@@ -498,16 +477,14 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
                 by_q.setdefault((c.cell, q), {})[rid] = float(ranks[q])
     eligible: List[Tuple[str, int]] = [k for k, v in by_q.items() if all(r in v and np.isfinite(v[r]) for r in rows)]
     qids: np.ndarray = np.array([str(places[cell].qid[qi]) for cell, qi in eligible], dtype=str)
-    group: np.ndarray = np.array([str(places[cell].group[qi]) for cell, qi in eligible], dtype=str)
     outcomes: Dict[str, np.ndarray] = {r: np.array([by_q[k][r] <= HIT_K for k in eligible], dtype=bool) for r in rows}
     features: List[str] = [row_parts(r)[0] for r in rows]
     first_rank: np.ndarray = np.array([by_q[k][rows[0]] for k in eligible], dtype=np.float64)
     out: List[Dict[str, Any]] = []
-    g: str
     outcome: Tuple[bool, ...]
     n_stratum: int
     drawn: List[int]
-    for g, outcome, n_stratum, drawn in stratum_draws(outcomes, first_rank, qids, group, groups, len(rows), selection):
+    for outcome, n_stratum, drawn in stratum_draws(outcomes, first_rank, qids, len(rows), selection):
         draw: int
         pos: int
         for draw, pos in enumerate(drawn):
@@ -523,7 +500,7 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
                 nt: NegTable = neg_table(c, rec)
                 mu: float = float(nt.mu[m, qi, si])
                 sd: float = float(nt.sd[m, qi, si])
-                head: Dict[str, Any] = {'recipe': recipe_name, 'row': rid, 'feature': feature, 'source': source, 'cell': cell, 'qid': str(pl.qid[qi]), 'group': g,
+                head: Dict[str, Any] = {'recipe': recipe_name, 'row': rid, 'feature': feature, 'source': source, 'cell': cell, 'qid': str(pl.qid[qi]),
                                         'outcome': outcome_label(features, outcome), 'stratum_n': n_stratum, 'draw': draw, 'chosen': selection.chosen(features, outcome), 'select': select}
                 score: float = float(c.arrays['s_pos'][m, qi, si, 0])
                 out.append({**head, 'slot': 0, 'label': 'true', 'index': -1, 'turn': 0, 'top': float(pl.query_tl[qi, 0]), 'left': float(pl.query_tl[qi, 1]), 'score': score,

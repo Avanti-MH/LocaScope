@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
+from locascope.core.FigureFile import save_figure  # noqa: E402
 import matplotlib.pyplot as plt                                                      # noqa: E402
 import numpy as np                                                                   # noqa: E402
 import torch                                                                         # noqa: E402
@@ -40,7 +41,6 @@ FREQ_SPAN: float = 4.0                           # figure 3 shows each band to +
 SPACE_SPAN: float = 2.0                          # figure 4 shows each band to +-SPACE_SPAN wavelengths (256 / f0 px) round the centre
 CHECK_TOL: float = 1e-5                          # the largest |difference| allowed between this script's unit vectors and the repo's
 SEED: int = 0                                    # the test image of the check
-DPI: int = 150
 
 
 def log_gabor(r: torch.Tensor, f0: float, sigma: float) -> torch.Tensor:
@@ -82,7 +82,7 @@ def check_against_repo() -> float:
     return diff
 
 
-def fig_taper(out: Path) -> None:
+def fig_taper(out: Path) -> Path:
     """1: the Tukey taper, a side (1-D) and the image (2-D outer product)."""
     w: np.ndarray = _taper(SIDE, CFG.taper_px, torch.device('cpu')).numpy()
     fig, ax = plt.subplots(1, 2, figsize=(10, 4))
@@ -96,11 +96,12 @@ def fig_taper(out: Path) -> None:
     ax[1].set(title='the 2-D taper (weight)', xlabel='x (px)', ylabel='y (px)')
     fig.colorbar(im, ax=ax[1], fraction=0.046)
     fig.tight_layout()
-    fig.savefig(out / '1_taper.png', dpi=DPI)
+    path: Path = save_figure(fig, out / '1_taper')
     plt.close(fig)
+    return path
 
 
-def fig_radial(out: Path) -> None:
+def fig_radial(out: Path) -> Path:
     """2: the radial response of each band, against frequency (cycles per 256 px) with the wavelength (px) on the top axis."""
     r: torch.Tensor = torch.logspace(np.log10(0.5), np.log10(128.0), 600)
     fig, ax = plt.subplots(figsize=(9, 4.5))
@@ -121,11 +122,12 @@ def fig_radial(out: Path) -> None:
     top.set_xlabel('wavelength (px)')
     ax.legend(loc='upper left', fontsize=8)
     fig.tight_layout()
-    fig.savefig(out / '2_radial.png', dpi=DPI)
+    path: Path = save_figure(fig, out / '2_radial')
     plt.close(fig)
+    return path
 
 
-def fig_frequency_plane(out: Path) -> None:
+def fig_frequency_plane(out: Path) -> Path:
     """3: each band's three filters in the frequency plane (DC at the centre): even = |lg|, odd x / odd y = the imaginary part."""
     fy, fx, r = frequency_grid(SIDE)
     lim: float = float(SIDE // 2) * 256.0 / SIDE
@@ -149,11 +151,12 @@ def fig_frequency_plane(out: Path) -> None:
             fig.colorbar(im, ax=ax[i, j], fraction=0.046)
     fig.suptitle('the filters in the frequency plane: even = log-Gabor; odd = log-Gabor x i f / |f| (the Riesz transform)')
     fig.tight_layout()
-    fig.savefig(out / '3_frequency_plane.png', dpi=DPI)
+    path: Path = save_figure(fig, out / '3_frequency_plane')
     plt.close(fig)
+    return path
 
 
-def fig_impulse(out: Path) -> None:
+def fig_impulse(out: Path) -> Path:
     """4: the impulse response of each filter (a unit pixel at the centre through it), each band to +-SPACE_SPAN of its own wavelengths
     round the centre, and the profile through the centre row (even, odd x) and column (odd y) over the same range."""
     fy, fx, r = frequency_grid(SIDE)
@@ -192,8 +195,9 @@ def fig_impulse(out: Path) -> None:
     fig.suptitle('impulse responses: even = a ring detector (lines), odd x / odd y = edge detectors along x / y; '
                  'their ratio at a pixel is the local phase')
     fig.tight_layout()
-    fig.savefig(out / '4_impulse.png', dpi=DPI)
+    path: Path = save_figure(fig, out / '4_impulse')
     plt.close(fig)
+    return path
 
 
 def spectrum_db(x: np.ndarray) -> np.ndarray:
@@ -203,7 +207,7 @@ def spectrum_db(x: np.ndarray) -> np.ndarray:
     return 20 * np.log10(np.maximum(s / s.max(), 1e-12))
 
 
-def fig_window_spectrum(out: Path) -> None:
+def fig_window_spectrum(out: Path) -> Path:
     """5: WHY the taper: the frequency-domain problem it solves, as a chain.
     cause    the FFT takes the tile as periodic: its right end is followed by its left end; where they differ, it sees a JUMP
     problem  a jump holds every frequency: the spectrum LEAKS (multiplying by the tile's sharp-edged rectangle = smearing the spectrum by a
@@ -251,23 +255,28 @@ def fig_window_spectrum(out: Path) -> None:
     border: np.ndarray = np.ones((SIDE, SIDE), bool)
     border[edge:-edge, edge:-edge] = False
     amps: List[np.ndarray] = []
+    spectra: List[np.ndarray] = []
     j: int
     name: str
     w2: np.ndarray
     for j, (name, w2) in enumerate((('no taper', np.ones((SIDE, SIDE))), ('Tukey taper', np.outer(tuk, tuk)))):
         spec: np.ndarray = np.fft.fft2(img * w2)
-        s2: np.ndarray = np.log10(np.abs(np.fft.fftshift(spec)) + 1e-6)
-        ax = fig.add_subplot(3, 2, 3 + j)
-        im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=float(np.percentile(s2, 5)), vmax=float(s2.max()))
-        picture_axes(ax)
-        ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)',
-               title=f'(c) the problem: a textured tile with a brightness gradient, {name}: log |spectrum|'
-               + (' -- the cross = the jump leaking' if j == 0 else ' -- no cross'))
-        fig.colorbar(im, ax=ax, fraction=0.046)
+        spectra.append(np.log10(np.abs(np.fft.fftshift(spec)) + 1e-6))
         fg: np.ndarray = spec * band
         amp: np.ndarray = np.sqrt(np.fft.ifft2(fg).real ** 2 + np.fft.ifft2(fg * (1j * fx.numpy() / r.numpy())).real ** 2
                                   + np.fft.ifft2(fg * (1j * fy.numpy() / r.numpy())).real ** 2)   # the band's local amplitude: |(even, odd x, odd y)|
         amps.append(amp)
+    s_lo: float = float(min(np.percentile(sp, 5) for sp in spectra))                     # one colour scale for both spectra: the levels compare
+    s_hi: float = float(max(sp.max() for sp in spectra))
+    s2: np.ndarray
+    for j, (name, s2) in enumerate(zip(('no taper', 'Tukey taper'), spectra)):
+        ax = fig.add_subplot(3, 2, 3 + j)
+        im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
+        picture_axes(ax)
+        ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)',
+               title=f'(c) the problem: log |spectrum| of a textured tile with a\nbrightness gradient, {name}'
+               + (': the cross = the jump leaking' if j == 0 else ': no cross'))
+        fig.colorbar(im, ax=ax, fraction=0.046)
     vmax: float = float(max(a.max() for a in amps))
     for j, (name, amp) in enumerate(zip(('no taper', 'Tukey taper'), amps)):
         ratio: float = float(amp[border].mean() / amp[inner].mean())
@@ -280,11 +289,12 @@ def fig_window_spectrum(out: Path) -> None:
                      + (' (a false ridge)' if j == 0 else ''))
         fig.colorbar(im, ax=ax, fraction=0.046)
         print(f'figure 5 (d): {name}: border / middle amplitude {ratio:.2f}', flush=True)
-    fig.suptitle('why the taper: the FFT takes the tile as periodic, its ends jump; the jump leaks over the spectrum (a-c) and the band-pass reads '
-                 'it as an edge along the border (d). The taper brings the ends to 0: no jump, no leak, no false edge.')
+    fig.suptitle('why the taper: the FFT takes the tile as periodic, its ends jump; the jump leaks over the spectrum (a-c)\n'
+                 'and the band-pass reads it as an edge along the border (d). The taper brings the ends to 0: no jump, no leak, no false edge.')
     fig.tight_layout()
-    fig.savefig(out / '5_window_spectrum.png', dpi=DPI)
+    path: Path = save_figure(fig, out / '5_window_spectrum')
     plt.close(fig)
+    return path
 
 
 def main() -> int:
@@ -293,12 +303,12 @@ def main() -> int:
     diff: float = check_against_repo()
     print(f'check: these filters give the repo\'s unit vectors (max |difference| {diff:.2g} <= {CHECK_TOL:g})', flush=True)
     print(f'recipe localphase: freqs {CFG.freqs}, lg_sigma {CFG.lg_sigma}, taper_px {CFG.taper_px}, cell {CFG.cell}', flush=True)
-    fig_taper(out)
-    fig_radial(out)
-    fig_frequency_plane(out)
-    fig_impulse(out)
-    fig_window_spectrum(out)
-    print(f'wrote {sorted(p.name for p in out.glob("*.png"))} -> {out}', flush=True)
+    written: List[Path] = [fig_taper(out),
+                           fig_radial(out),
+                           fig_frequency_plane(out),
+                           fig_impulse(out),
+                           fig_window_spectrum(out)]
+    print(f'wrote {[p.name for p in written]} -> {out}', flush=True)
     return 0
 
 

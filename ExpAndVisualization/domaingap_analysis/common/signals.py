@@ -1,5 +1,5 @@
 """The shared parts of the signal experiments of step C (`C_signals`: which cue to depend on, on the simulations, and does the chosen signal hold on the real photos):
-the recipes, the sources and the row ids they read, the common context of their claims and the verdict helpers. Every experiment of it uses `sig:`
+the recipes, the sources and the row ids they read, the common context of their claims. Every experiment of it uses `sig:`
 of `core/features/sig.py` (the fair path) and the "shift searched" measure; the signal is chosen on the SIMULATED columns only, the real photo is never used to set anything.
 The positions are the real photos' (the set `tile256`), taken as they are. The rings of `sig:poc-4-48`, the band 8 + 24, are the half-height rings of the log-Gabor bands
 (sigma / f0 = 0.55): r / f0 = exp(+-|ln 0.55| sqrt(2 ln 2)) = 0.50 .. 2.02, i.e. f0 = 8 -> rings 4-16, 24 -> 12-48, 8 + 24 -> 4-48. Registers nothing."""
@@ -7,10 +7,8 @@ from __future__ import annotations
 
 from typing import Dict, Optional, Sequence, Tuple
 
-import pandas as pd
-
 from ExpAndVisualization.core.card.cells import row_id
-from ExpAndVisualization.core.card.tables import TableSpec, lookup
+from ExpAndVisualization.core.card.tables import TableSpec
 from ExpAndVisualization.core.evalsets.queries import back_source, grid_source
 from ExpAndVisualization.core.features.coae import parse_coae, run_key
 from ExpAndVisualization.core.features.phase import phase_measure
@@ -75,25 +73,8 @@ def turn_of(sources: Sequence[str]) -> Tuple[str, ...]:
     return tuple(s for s in TURN_SOURCES if s in sources)
 
 
-STRATA: Tuple[str, ...] = ('hard', 'easy')
 CONTEXT: str = ('CONTEXT. Observation: learning the simulated gap did not work (A, B, C). The way out is a signal that is invariant by construction and still tells places apart; C shows which '
                 'one is chosen and why. Its result (the chosen signal) goes to S_phasetiles\' phasetiles rows. Common to the signal experiments: the fair path of `core/features/sig.py`, the "shift searched" '
                 'measure, R@K_lattice, `realistic`; the choice reads simulated columns only. NOT SHOWN: optimality; that the positions are the real photos\' (they are taken as they are); '
                 'a single 256 px tile (low frequencies are affected by the taper: a lower bound).')
 
-
-def combine(results: Sequence[Optional[bool]], detail: str) -> str:
-    """The verdict of one claim from its result in hard and easy: holds | holds on <stratum> only | does not hold | undetermined (a row is missing)."""
-    if any(r is None for r in results):
-        return 'undetermined (rows missing)'
-    if all(results):
-        return f'holds ({detail})'
-    if any(results):
-        return f'holds on {STRATA[list(results).index(True)]} only ({detail})'
-    return f'does not hold ({detail})'
-
-
-def interval_of(long: pd.DataFrame, recipe: str, a: str, b: str, st: str, y: str) -> Optional[Tuple[float, float]]:
-    """The interval of the paired difference of rows a - b in measure y (a column `d_<y>`) of the `paired [recipe]` table, in stratum st."""
-    r: Optional[pd.Series] = lookup(long, f'paired [{recipe}]', f'{a} - {b}', st)
-    return None if r is None else (float(r[f'd_{y}_lo']), float(r[f'd_{y}_hi']))

@@ -152,7 +152,7 @@ def note_lines(av: Availability, labels: Mapping[str, str]) -> List[str]:
 
 def partial_head(av: Availability, skipped: Sequence[Tuple[str, FrozenSet[str]]], labels: Mapping[str, str]) -> str:
     """The block at the top of table.md (before REPORT_HEADER); `skipped` is (table name, the features it needs) per table not written."""
-    lines: List[str] = [f'**PARTIAL REPORT.** {len(av.kept)} of {len(av.groups)} groups have data; the missing groups are in no table, no figure and no verdict.', '']
+    lines: List[str] = [f'**PARTIAL REPORT.** {len(av.kept)} of {len(av.groups)} groups have data; the missing groups are in no table and no figure.', '']
     lines += [f'- MISSING {label(g, labels)}: {short_of(av, g)}' for g in av.dropped]
     name: str
     need: FrozenSet[str]

@@ -2,6 +2,7 @@
 reads), and the helpers the analyses read their long tables with. They draw per-query frames and the card's tables; the means and intervals come from `core.card`."""
 from __future__ import annotations
 
+import fnmatch
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
@@ -14,10 +15,11 @@ import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.boot import Boot, Z95                                                         # noqa: E402
-from ExpAndVisualization.core.card.cells import row_id                                                           # noqa: E402
+from ExpAndVisualization.core.card.cells import row_id, row_parts                                                # noqa: E402
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
-from ExpAndVisualization.core.card.tables import TableSpec, population_arrays, population_side, select_rows     # noqa: E402
-from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, DPI, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT,   # noqa: E402
+from ExpAndVisualization.core.card.tables import ALL, TableSpec, population_arrays, population_side, select_rows     # noqa: E402
+from locascope.core.FigureFile import save_figure                                                      # noqa: E402
+from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT,   # noqa: E402
                                               LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, feature_label, feature_of, figure, legends, mark,
                                               source_colour, source_label, source_of, style_axes, wrapped_suptitle)
 
@@ -79,7 +81,6 @@ def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """The population e30 (`stat` e30, with its interval) or the share of the soft positives within the top K (`stat` hit30 / hit100) against their radius, one line a row
     (shape = model, colour = query domain); with `by_source` one panel a source, all on one y range."""
     sub: pd.DataFrame = derived(pq[pq['recipe'] == spec.recipe])
-    gw: Dict[str, float] = dict(spec.group_weights)
     radii: List[int] = sorted(int(c[3:]) for c in sub.columns if c.startswith('z_r') and c[3:].isdigit())
     labels: Dict[str, str] = dict(spec.labels)
     rids: List[str] = select_rows(sub, TableSpec('rank', spec.recipe, spec.rows))
@@ -100,7 +101,7 @@ def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         ys: List[float]
         errs: List[Tuple[float, float] | None]
         if spec.stat == 'e30':
-            w: np.ndarray = f['group'].map(gw).fillna(1.0).to_numpy(dtype=np.float64)
+            w: np.ndarray = f['qweight'].to_numpy(dtype=np.float64)
             los: List[float]
             his: List[float]
             ys, los, his = e30_curve(f, w, radii)
@@ -124,8 +125,7 @@ def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         style_axes(axes[0][p])
     wrapped_suptitle(fig, f'{ylabel} when the positive is replaced by one soft positive shifted by x px (the other soft positives are not candidates): model = shape, query domain = colour [{spec.recipe}]', 10)
     legends(axes[0][-1], list(dict.fromkeys(feature_of(r) for r in rids)), list(dict.fromkeys(source_of(r) for r in rids)), labels, 'e30 = 0 (the top-30 boundary)' if spec.stat == 'e30' else '')
-    path: Path = out / f'shift{spec.tag}_{spec.stat}_{spec.recipe}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    path: Path = save_figure(fig, out / f'shift{spec.tag}_{spec.stat}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path
 
@@ -146,59 +146,54 @@ def arm_k(spec: FigureSpec) -> int:
 
 def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """The grid of `arms_by_source`: a row per tuple of `spec.cells`, a cell per feature spec in it, x = the sources of `spec.x_order`, y = R@K_lattice with its interval;
-    a cell is one model, so every point is a circle and the colour is the source; one file a stratum (`arms_by_source_<recipe>_<stratum>.png`), the last path is returned."""
+    a cell is one model, so every point is a circle and the colour is the source; one file (`arms_by_source<tag>_<recipe>.png`)."""
     k: int = arm_k(spec)
     labels: Dict[str, str] = dict(spec.labels)
     n_cols: int = max(len(r) for r in spec.cells)
-    path: Path = out
-    stratum: str
-    for stratum in ('hard', 'easy'):
-        fig: plt.Figure
-        axes: np.ndarray
-        fig, axes = plt.subplots(len(spec.cells), n_cols, figsize=(2.6 * n_cols + 2.5, 2.8 * len(spec.cells)), squeeze=False, sharey=True)
-        ri: int
-        row_cells: Tuple[str, ...]
-        for ri, row_cells in enumerate(spec.cells):
-            ci: int
-            feature: str
-            for ci, feature in enumerate(row_cells):
-                ax: plt.Axes = axes[ri][ci]
-                ys: List[float] = []
-                lo: List[float] = []
-                hi: List[float] = []
-                source: str
-                for source in spec.x_order:
-                    hit: pd.DataFrame = rank[(rank['col'] == stratum) & (rank['row'] == f'{feature}|window score|{source}')]
-                    ys.append(float(hit[f'R@{k}_lattice'].iloc[0]) if len(hit) else float('nan'))
-                    lo.append(float(hit[f'R@{k}_lattice_lo'].iloc[0]) if len(hit) else float('nan'))
-                    hi.append(float(hit[f'R@{k}_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
-                x: np.ndarray = np.arange(len(spec.x_order))
-                y: np.ndarray = np.array(ys)
-                ax.plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
-                j: int
-                for j, source in enumerate(spec.x_order):
-                    mark(ax, float(x[j]), float(y[j]), 'o', source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
-                ax.set_xticks(x)
-                ax.set_xticklabels([source_label(s) for s in spec.x_order] if ri == len(spec.cells) - 1 else [], rotation=40, ha='right', fontsize=6)
-                ax.set_ylim(0.0, 1.02)
-                ax.set_title(feature_label(feature, labels), fontsize=8, color=MARK_INK if feature in spec.marked else INK)
-                if ci == 0:
-                    ax.set_ylabel(f'R@{k}')
-                style_axes(ax)
-        wrapped_suptitle(fig, f'R@{k} (the positive at a uniform offset from the nearest candidate window) on each query domain, a cell a model; blue title = marked models [{spec.recipe}, {stratum}]',
-                         9)
-        handles: List[Line2D] = [Line2D([], [], marker='o', color=source_colour(s), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=source_label(s)) for s in spec.x_order]
-        fig.legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left')
-        path = out / f'arms_by_source_{spec.recipe}_{stratum}.png'
-        fig.savefig(path, dpi=DPI, bbox_inches='tight')
-        plt.close(fig)
+    fig: plt.Figure
+    axes: np.ndarray
+    fig, axes = plt.subplots(len(spec.cells), n_cols, figsize=(2.6 * n_cols + 2.5, 2.8 * len(spec.cells)), squeeze=False, sharey=True)
+    ri: int
+    row_cells: Tuple[str, ...]
+    for ri, row_cells in enumerate(spec.cells):
+        ci: int
+        feature: str
+        for ci, feature in enumerate(row_cells):
+            ax: plt.Axes = axes[ri][ci]
+            ys: List[float] = []
+            lo: List[float] = []
+            hi: List[float] = []
+            source: str
+            for source in spec.x_order:
+                hit: pd.DataFrame = rank[(rank['col'] == ALL) & (rank['row'] == f'{feature}|window score|{source}')]
+                ys.append(float(hit[f'R@{k}_lattice'].iloc[0]) if len(hit) else float('nan'))
+                lo.append(float(hit[f'R@{k}_lattice_lo'].iloc[0]) if len(hit) else float('nan'))
+                hi.append(float(hit[f'R@{k}_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
+            x: np.ndarray = np.arange(len(spec.x_order))
+            y: np.ndarray = np.array(ys)
+            ax.plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+            j: int
+            for j, source in enumerate(spec.x_order):
+                mark(ax, float(x[j]), float(y[j]), 'o', source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+            ax.set_xticks(x)
+            ax.set_xticklabels([source_label(s) for s in spec.x_order] if ri == len(spec.cells) - 1 else [], rotation=40, ha='right', fontsize=6)
+            ax.set_ylim(0.0, 1.02)
+            ax.set_title(feature_label(feature, labels), fontsize=8, color=MARK_INK if feature in spec.marked else INK)
+            if ci == 0:
+                ax.set_ylabel(f'R@{k}')
+            style_axes(ax)
+    wrapped_suptitle(fig, f'R@{k} (the positive at a uniform offset from the nearest candidate window) on each query domain, a cell a model; blue title = marked models [{spec.recipe}]',
+                     9)
+    handles: List[Line2D] = [Line2D([], [], marker='o', color=source_colour(s), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=source_label(s)) for s in spec.x_order]
+    fig.legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left')
+    path: Path = save_figure(fig, out / f'arms_by_source{spec.tag}_{spec.recipe}', note=spec.notes)
+    plt.close(fig)
     return path
 
 
 @figure('arms_by_source')
 def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = the source (`spec.x_order`, a fixed list, not sorted by value), y = R@30_lattice with its interval, a line a feature (the features side by side at each source), hard and easy in
-    two panels on one y range; with `spec.cells` a grid of one cell a model, y = R@K_lattice (K from `stat`; `arms_grid`). The values and intervals are read from the `rank` table the report wrote (`long.tsv`); nothing is computed here."""
+    """x = the source (`spec.x_order`, a fixed list, not sorted by value), y = R@30_lattice with its interval, a line a feature (the features side by side at each source); with `spec.cells` a grid of one cell a model, y = R@K_lattice (K from `stat`; `arms_grid`). The values and intervals are read from the `rank` table the report wrote (`long.tsv`); nothing is computed here."""
     rank: pd.DataFrame = long_rows(out, 'rank', spec.recipe)
     if spec.cells:
         return arms_grid(rank, spec, out)
@@ -207,39 +202,35 @@ def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     features: List[str] = list(dict.fromkeys(r.partition('|')[0] for r in rids))
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4), squeeze=False, sharey=True)
-    p: int
-    stratum: str
-    for p, stratum in enumerate(('hard', 'easy')):
-        n: int
-        feature: str
-        for n, feature in enumerate(features):
-            ys: List[float] = []
-            lo: List[float] = []
-            hi: List[float] = []
-            source: str
-            for source in spec.x_order:
-                hit: pd.DataFrame = rank[(rank['col'] == stratum) & rank['row'].str.startswith(feature + '|') & rank['row'].str.endswith('|' + source)]
-                if len(hit) > 1:
-                    raise ValueError(f'arms_by_source: {len(hit)} rank rows for {feature} at {source}; narrow FigureSpec.rows')
-                ys.append(float(hit['R@30_lattice'].iloc[0]) if len(hit) else float('nan'))
-                lo.append(float(hit['R@30_lattice_lo'].iloc[0]) if len(hit) else float('nan'))
-                hi.append(float(hit['R@30_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
-            x: np.ndarray = np.arange(len(spec.x_order)) + (n - (len(features) - 1) / 2.0) * ARMS_DODGE
-            y: np.ndarray = np.array(ys)
-            axes[0][p].plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
-            j: int
-            for j, source in enumerate(spec.x_order):
-                mark(axes[0][p], float(x[j]), float(y[j]), MARKERS.of(feature), source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
-        axes[0][p].set_xticks(np.arange(len(spec.x_order)))
-        axes[0][p].set_xticklabels([source_label(s) for s in spec.x_order], rotation=30, ha='right', fontsize=8)
-        axes[0][p].set_title(stratum, fontsize=9)
-        axes[0][p].set_ylabel('R@30')
-        style_axes(axes[0][p])
+    fig, axes = plt.subplots(1, 1, figsize=(6.5, 4), squeeze=False)
+    ax: plt.Axes = axes[0][0]
+    n: int
+    feature: str
+    for n, feature in enumerate(features):
+        ys: List[float] = []
+        lo: List[float] = []
+        hi: List[float] = []
+        source: str
+        for source in spec.x_order:
+            hit: pd.DataFrame = rank[(rank['col'] == ALL) & rank['row'].str.startswith(feature + '|') & rank['row'].str.endswith('|' + source)]
+            if len(hit) > 1:
+                raise ValueError(f'arms_by_source: {len(hit)} rank rows for {feature} at {source}; narrow FigureSpec.rows')
+            ys.append(float(hit['R@30_lattice'].iloc[0]) if len(hit) else float('nan'))
+            lo.append(float(hit['R@30_lattice_lo'].iloc[0]) if len(hit) else float('nan'))
+            hi.append(float(hit['R@30_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
+        x: np.ndarray = np.arange(len(spec.x_order)) + (n - (len(features) - 1) / 2.0) * ARMS_DODGE
+        y: np.ndarray = np.array(ys)
+        ax.plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+        j: int
+        for j, source in enumerate(spec.x_order):
+            mark(ax, float(x[j]), float(y[j]), MARKERS.of(feature), source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+    ax.set_xticks(np.arange(len(spec.x_order)))
+    ax.set_xticklabels([source_label(s) for s in spec.x_order], rotation=30, ha='right', fontsize=8)
+    ax.set_ylabel('R@30')
+    style_axes(ax)
     wrapped_suptitle(fig, f'R@30 (the positive at a uniform offset from the nearest lattice window: the search grid) of each model (shape) on each query domain (colour) [{spec.recipe}]', 10)
-    legends(axes[0][-1], features, list(spec.x_order), labels)
-    path: Path = out / f'arms_by_source_{spec.recipe}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    legends(ax, features, list(spec.x_order), labels)
+    path: Path = save_figure(fig, out / f'arms_by_source{spec.tag}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path
 
@@ -271,26 +262,23 @@ def gain_tables(recipe: str, pairs: Tuple[Tuple[str, str], ...], sources: Sequen
 @figure('gain_by_domain')
 def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """x = the query domains of `GAIN_GROUPS` (those with rows), y = R@100_lattice(WinViT) - R@100_lattice(slidewin) of the same feature, paired per query: the card's `paired` table
-    (mean and slide-bootstrap interval), read from `long.tsv` like `arms_by_source`; nothing is computed here. A panel a stratum (hard | easy), a row of panels a (WinViT, slidewin) pair of
+    (mean and slide-bootstrap interval), read from `long.tsv` like `arms_by_source`; nothing is computed here. A row of panels a (WinViT, slidewin) pair of
     `spec.pairs`; one y range over the figure (`spec.ylim`, else the data's)."""
     paired: pd.DataFrame = long_rows(out, 'paired', spec.recipe)
     labels: Dict[str, str] = dict(spec.labels)
-    strata_names: Tuple[str, ...] = ('hard', 'easy')
     column: str = f'd_hit{GAIN_K}_lattice'
     present: List[str] = [s for s in GAIN_SOURCES if any(paired['row'].str.contains(f'|{GAIN_MEASURE}|{s} - ', regex=False))]
-    # one table of the figure: (pair, stratum, source) -> (mean, lo, hi)
-    values: Dict[Tuple[int, str, str], Tuple[float, float, float]] = {}
+    # one table of the figure: (pair, source) -> (mean, lo, hi)
+    values: Dict[Tuple[int, str], Tuple[float, float, float]] = {}
     i: int
     winvit: str
     slidewin: str
-    stratum: str
     source: str
     for i, (winvit, slidewin) in enumerate(spec.pairs):
-        for stratum in strata_names:
-            for source in present:
-                hit: pd.DataFrame = paired[(paired['col'] == stratum) & (paired['row'] == gain_row(winvit, slidewin, source))]
-                if len(hit):
-                    values[(i, stratum, source)] = (float(hit[column].iloc[0]), float(hit[f'{column}_lo'].iloc[0]), float(hit[f'{column}_hi'].iloc[0]))
+        for source in present:
+            hit: pd.DataFrame = paired[(paired['col'] == ALL) & (paired['row'] == gain_row(winvit, slidewin, source))]
+            if len(hit):
+                values[(i, source)] = (float(hit[column].iloc[0]), float(hit[f'{column}_lo'].iloc[0]), float(hit[f'{column}_hi'].iloc[0]))
     finite: List[float] = [v for triple in values.values() for v in triple if np.isfinite(v)]
     if not finite:
         raise ValueError(f'gain_by_domain: no paired row of {spec.pairs} in the report [{spec.recipe}]')
@@ -299,43 +287,86 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     xs: Dict[str, int] = {s: j for j, s in enumerate(present)}
     fig: plt.Figure
     axes: np.ndarray
-    fig, axes = plt.subplots(len(spec.pairs), len(strata_names), figsize=(4.2 * len(strata_names), 2.8 * len(spec.pairs) + 1.2), squeeze=False, sharey=True)
-    p: int
+    fig, axes = plt.subplots(len(spec.pairs), 1, figsize=(4.2, 2.8 * len(spec.pairs) + 1.2), squeeze=False, sharey=True)
     for i, (winvit, slidewin) in enumerate(spec.pairs):
-        for p, stratum in enumerate(strata_names):
-            ax: plt.Axes = axes[i][p]
-            ax.axhline(0.0, color=REFERENCE, lw=1.0, ls='--', zorder=1)
-            caption: str
-            group: Tuple[str, ...]
-            first: bool = True
-            for caption, group in GAIN_GROUPS:
-                members: List[str] = [s for s in group if s in xs]
-                if not members:
-                    continue
-                if not first:
-                    ax.axvline(xs[members[0]] - 0.5, color=GRID, lw=0.8, zorder=1)        # the separator between two groups
-                first = False
-                ax.text((xs[members[0]] + xs[members[-1]]) / 2.0, 0.98, caption, transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=6, color=INK_SOFT)
-                got: List[str] = [s for s in members if (i, stratum, s) in values]
-                if len(got) > 1:          # a line joins the points of one group only, never across a separator
-                    ax.plot([xs[s] for s in got], [values[(i, stratum, s)][0] for s in got], color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
-                for source in got:
-                    m: float
-                    lo: float
-                    hi: float
-                    m, lo, hi = values[(i, stratum, source)]
-                    mark(ax, float(xs[source]), m, MARKERS.of(winvit), source_colour(source), None, (m - lo, hi - m), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
-            ax.set_xlim(-0.6, len(present) - 0.4)
-            ax.set_ylim(ylim)
-            ax.set_xticks(np.arange(len(present)))
-            ax.set_xticklabels([source_label(s) for s in present] if i == len(spec.pairs) - 1 else [], rotation=40, ha='right', fontsize=6)
-            ax.set_title(f'{feature_label(winvit, labels)}, {stratum}', fontsize=8)
-            if p == 0:
-                ax.set_ylabel(f'ΔR@{GAIN_K} (WinViT − slidewin)')
-            style_axes(ax)
+        ax: plt.Axes = axes[i][0]
+        ax.axhline(0.0, color=REFERENCE, lw=1.0, ls='--', zorder=1)
+        caption: str
+        group: Tuple[str, ...]
+        first: bool = True
+        for caption, group in GAIN_GROUPS:
+            members: List[str] = [s for s in group if s in xs]
+            if not members:
+                continue
+            if not first:
+                ax.axvline(xs[members[0]] - 0.5, color=GRID, lw=0.8, zorder=1)        # the separator between two groups
+            first = False
+            ax.text((xs[members[0]] + xs[members[-1]]) / 2.0, 0.98, caption, transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=6, color=INK_SOFT)
+            got: List[str] = [s for s in members if (i, s) in values]
+            if len(got) > 1:          # a line joins the points of one group only, never across a separator
+                ax.plot([xs[s] for s in got], [values[(i, s)][0] for s in got], color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+            for source in got:
+                m: float
+                lo: float
+                hi: float
+                m, lo, hi = values[(i, source)]
+                mark(ax, float(xs[source]), m, MARKERS.of(winvit), source_colour(source), None, (m - lo, hi - m), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+        ax.set_xlim(-0.6, len(present) - 0.4)
+        ax.set_ylim(ylim)
+        ax.set_xticks(np.arange(len(present)))
+        ax.set_xticklabels([source_label(s) for s in present] if i == len(spec.pairs) - 1 else [], rotation=40, ha='right', fontsize=6)
+        ax.set_title(feature_label(winvit, labels), fontsize=8)
+        ax.set_ylabel(f'ΔR@{GAIN_K} (WinViT − slidewin)')
+        style_axes(ax)
     wrapped_suptitle(fig, f'ΔR@{GAIN_K} = R@{GAIN_K}_lattice(WinViT) − R@{GAIN_K}_lattice(slidewin) of the same feature, paired per query, mean with the 95 % slide-bootstrap interval; per query domain [{spec.recipe}]',
                      9)
-    path: Path = out / f'gain_by_domain_{spec.recipe}.png'
-    fig.savefig(path, dpi=DPI, bbox_inches='tight')
+    path: Path = save_figure(fig, out / f'gain_by_domain_{spec.recipe}', note=spec.notes)
+    plt.close(fig)
+    return path
+
+
+TRUE_PLACE_REF_LW: float = 2.2          # the reference row's line (the real photo) is drawn thicker
+TRUE_PLACE_LW: float = 1.2
+
+
+@figure('true_place')
+def true_place(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
+    """The weighted ECDF of s_pos of each row of `spec.rows` (in that order) under `spec.recipe`, one colour a source (`source_colour`), the reference row of the card's
+    `true_place` table thicker; the legend (right of the axes) gives each row's p50 [p10, p90] and, for the others, the overlap with the reference [interval], read from
+    long.tsv (`long_rows`): nothing is computed here but the drawn ECDF. A dashed line at the reference's p50."""
+    tab: pd.DataFrame = long_rows(out, 'true_place', spec.recipe)
+    tab = tab[tab['col'] == ALL]
+    if tab.empty:
+        raise ValueError(f'true_place: no true_place table [{spec.recipe}] in {out / "long.tsv"}')
+    ref: str = str(tab['reference'].iloc[0])
+    sub: pd.DataFrame = pq[pq['recipe'] == spec.recipe]
+    present: List[str] = list(dict.fromkeys(sub['row']))
+    ids: List[str] = list(dict.fromkeys(r for p in spec.rows for r in present if fnmatch.fnmatchcase(r, p)))
+    fig: plt.Figure
+    ax: plt.Axes
+    fig, ax = plt.subplots(figsize=(5.0, 3.4))
+    rid: str
+    for rid in ids:
+        f: pd.DataFrame = sub[sub['row'] == rid]
+        x: np.ndarray = f['s_pos'].to_numpy(dtype=np.float64)
+        w: np.ndarray = f['qweight'].to_numpy(dtype=np.float64)
+        ok: np.ndarray = np.isfinite(x) & (w > 0)
+        order: np.ndarray = np.argsort(x[ok])
+        xs: np.ndarray = x[ok][order]
+        cw: np.ndarray = np.cumsum(w[ok][order]) / w[ok].sum()
+        t: pd.Series = tab[tab['row'] == rid].iloc[0]
+        src: str = source_of(rid)
+        text: str = f'{source_label(src)}: {t["p50"]:.3f} [{t["p10"]:.3f}, {t["p90"]:.3f}]'
+        if rid != ref:
+            text += f'; overlap {t["overlap"]:.2f} [{t["overlap_lo"]:.2f}, {t["overlap_hi"]:.2f}]'
+        ax.step(xs, cw, where='post', color=source_colour(src), lw=TRUE_PLACE_REF_LW if rid == ref else TRUE_PLACE_LW, label=text)
+    ax.axvline(float(tab.loc[tab['row'] == ref, 'p50'].iloc[0]), color=REFERENCE, ls='--', lw=0.8)
+    ax.set_ylim(0.0, 1.0)
+    ax.set_xlabel(f'score at the true place ({feature_label(row_parts(ref)[0], dict(spec.labels))}: FM cosine, tile mean)')
+    ax.set_ylabel('share of the queries')
+    style_axes(ax)
+    ax.legend(loc='upper left', bbox_to_anchor=LEGEND_OUTSIDE, fontsize=LEGEND_FONT, frameon=False, title='median [p10, p90]', title_fontsize=LEGEND_FONT)
+    wrapped_suptitle(fig, f'The score at the true place by query domain, against the real photo ({source_label(source_of(ref))}) [{spec.recipe}]', 9)
+    path: Path = save_figure(fig, out / f'true_place{spec.tag}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path

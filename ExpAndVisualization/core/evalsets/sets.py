@@ -45,7 +45,6 @@ from ExpAndVisualization.core.evalsets.context import read_tiles
 from ExpAndVisualization.core.slides.reading import grey_np, open_slide, tile_at
 from ExpAndVisualization.core.paths import CHECKLISTS, EVALSET_ROOT, REALTEST_LISTS, report_root
 from ExpAndVisualization.core.registry import register
-from ExpAndVisualization.core.screening import GROUPS, master_counts
 
 QUERY_FILES: Tuple[str, ...] = ('queries.tsv', 'soft.npy', 'left_out.tsv', 'manifest.json')
 
@@ -93,7 +92,7 @@ class EvalSetConfig(IdentifiedConfig):
     placer: str = 'checklist'                            # PLACERS key: how the listed photos are put on their slide
     slide_dataset: str = 'ki67_with_photo'               # the dataset the slides are opened from (`reading.open_slide`)
     photos: str = 'ki67_with_photo'                      # the dataset whose photos the queries are (`AccessDatasets.photos_of`)
-    groups: str = 'screening'                            # GROUP_SOURCES key: the query groups, their populations, the query weights, the table-only splits
+    groups: str = 'screening'                            # GROUP_SOURCES key: the weight of a query and the queries.tsv columns a table also splits by (the key is part of the set's identity)
     dedupe_key: str = ''                                 # '' = same-place dedupe over the whole cell; else a key of `Placed.extra`: only among photos sharing its value
     place_rule: str = ''                                 # PLACE_RULES key: which picked queries a place keeps ('' = every one)
     frame_job: str = ''                                  # plism-at2: the RealTest cache job holding the AT2 images' stage 3 answers
@@ -129,21 +128,10 @@ def identity_text(cfg: EvalSetConfig) -> str:
 
 @dataclass(frozen=True)
 class GroupSource:
-    """The groups of a set's queries (`group`; the strata figures draw), the photos each stands for, the weight of each query within its group, and the queries.tsv columns a
-    table also splits by (each query weight 1 there)."""
-    names: Tuple[str, ...]
-    population: Callable[['EvalSet'], Dict[str, int]]
+    """How a set's queries weigh (`qweight`: every table and figure reads the set as one population, each query weighing this) and the queries.tsv columns a table also
+    splits by (`<column>=<value>`, each query weight 1 there)."""
     weights: Callable[[pd.DataFrame], np.ndarray]           # queries -> float64 [Q]
     splits: Tuple[str, ...] = ()
-
-
-def screening_population(es: 'EvalSet') -> Dict[str, int]:
-    return master_counts()
-
-
-def own_population(es: 'EvalSet') -> Dict[str, int]:
-    """Each group stands for its own queries: weight 1."""
-    return {g: int((es.queries['group'] == g).sum()) for g in es.groups}
 
 
 def unit_weights(qs: pd.DataFrame) -> np.ndarray:
@@ -151,13 +139,13 @@ def unit_weights(qs: pd.DataFrame) -> np.ndarray:
 
 
 def per_place_weights(qs: pd.DataFrame) -> np.ndarray:
-    """1 / (queries of the same `place`): a place weighs 1 in its group whatever the number of its shots."""
+    """1 / (queries of the same `place`): a place weighs 1 whatever the number of its shots."""
     return 1.0 / qs.groupby('place')['qid'].transform('count').to_numpy(dtype=np.float64)
 
 
 GROUP_SOURCES: Dict[str, GroupSource] = {
-    'screening': GroupSource(GROUPS, screening_population, unit_weights),
-    'plism-phone': GroupSource(('phone',), own_population, per_place_weights, splits=('device',))}
+    'screening': GroupSource(unit_weights),
+    'plism-phone': GroupSource(per_place_weights, splits=('device',))}
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -930,23 +918,15 @@ class EvalSet:
         return str(self.settings['photos'])
 
     @property
-    def groups(self) -> Tuple[str, ...]:
-        return GROUP_SOURCES[self.settings['groups']].names
-
-    @property
     def splits(self) -> Tuple[str, ...]:
         return GROUP_SOURCES[self.settings['groups']].splits
-
-    def population(self) -> Dict[str, int]:
-        """The photos each group stands for."""
-        return GROUP_SOURCES[self.settings['groups']].population(self)
 
     @staticmethod
     def load(root: Path) -> 'EvalSet':
         manifest: Dict[str, Any] = json.loads((root / 'manifest.json').read_text())
         queries: pd.DataFrame = pd.read_csv(root / 'queries.tsv', sep='\t', keep_default_na=False, na_values=['nan'])
         es: EvalSet = EvalSet(root, manifest, queries, np.load(root / 'soft.npy'))
-        queries['qweight'] = GROUP_SOURCES[es.settings['groups']].weights(queries)            # the weight of each query within its group, set by the set's group source
+        queries['qweight'] = GROUP_SOURCES[es.settings['groups']].weights(queries)            # the weight of each query, set by the set's group source
         return es
 
     def cells(self) -> List[str]:

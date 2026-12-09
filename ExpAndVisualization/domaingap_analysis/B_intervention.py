@@ -2,7 +2,7 @@
 
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
         B1: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
-        (WinViT - slidewin of the same feature, paired per query), a row of panels a feature, a panel a stratum (its folder in common/layout.py). The figure form is descriptive.
+        (WinViT - slidewin of the same feature, paired per query), a row of panels a feature (its folder in common/layout.py). The figure form is descriptive.
 """
 from __future__ import annotations
 

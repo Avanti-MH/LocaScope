@@ -27,12 +27,12 @@ class Feature:
     @property
     def sw(self) -> str:
         """The slidewin scorer spec of the feature (the arm text of the screening, without `arm:` and `@300`)."""
-        return f'slidewin{"@" + self.numerics if self.numerics else ""}:{self.encoder}:SlidingWindow::{self.pooling}-edge1024+mean'
+        return f'slidewin{"@" + self.numerics if self.numerics else ""}:{self.encoder}:SlidingWindow::{self.pooling}-expedge+mean'
 
     @property
     def wv(self) -> str:
         """The WinViT (vit1024) scorer spec."""
-        return f'winembed{"@" + self.numerics if self.numerics else ""}:{self.encoder}:WinEmbed::{self.pooling}-edge1024+vit1024-RankInfoNCE+SubJitter'
+        return f'winembed{"@" + self.numerics if self.numerics else ""}:{self.encoder}:WinEmbed::{self.pooling}-expedge+vit1024-RankInfoNCE+SubJitter'
 
 
 #: the factor table; the arm names are those of domaingap_analysis/tables/D3_variants.tsv (cache prefixes `Uni2CoAE-<variant>`; the weights of a variant are found by its name)

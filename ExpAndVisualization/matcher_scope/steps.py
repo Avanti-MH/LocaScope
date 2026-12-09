@@ -22,7 +22,9 @@ PLOT_HEADS: Tuple[str, ...] = ('sift', 'lgsift', 'akaze', 'aliked', 'loftr', 'ro
 #: 1to1: nothing is shrunk, the image grows with the box. fixedpx-own: every box at the pixel count of step 0, the photo untouched
 REGIMES: Tuple[str, ...] = ('1to1', 'fixedpx-own')
 ROTATION: str = 'rot'                  # the upright photo turned by 90 / 180 / 270, the finder told 0
-CRITERION: str = 'ncc+centre32'        # the accuracy criterion (LocalizationAccuracy.CRITERIA): NCC >= the found line and the centre within the tolerance
+TABLE_ROTATION: str = 'pre'            # the cost table's rotation mode: the finder is told the true turn (told nothing, most learned matchers find no photo)
+RIGHT_FLOOR: float = 0.9               # the cost table takes a step only where at least this share of the photos is right
+CRITERION: str = 'ncc+centre32'       # the accuracy criterion (LocalizationAccuracy.CRITERIA): NCC >= the found line and the centre within the tolerance
 #: (head, regime, line) the points leave out: the lgsift 1:1 tiled rows were measured before a fix of the repo and not rerun
 STALE: Tuple[Tuple[str, str, str], ...] = (('lgsift', '1to1', 'tiled'),)
 NET_COLS: Dict[str, str] = {'gpu_net': 'gpu_net_gb', 'host_net': 'host_net_gb'}
@@ -37,10 +39,6 @@ REASON_TEXT: Dict[str, str] = {
     'pred': f'host memory predicted over {HOST_CAP_GB:g} GB, next box not tried', 'index32': 'next tensor over PyTorch\'s 32-bit indexing',
     'slide': 'next box larger than the slide', 'time': f'step over {STEP_TIME_STOP_S:g} s of t_arm, larger boxes not run', 'cap': 'next box over the pixel cap',
     'error': 'the step failed with an error', 'read': 'the next box could not be read'}
-#: the short text of each stop tag the cost table shows a reader (same keys as REASON_TEXT)
-REASON_READER: Dict[str, str] = {
-    'pred': 'host memory (predicted)', 'mem': 'memory', 'index32': '32-bit index', 'slide': 'slide edge', 'time': 'time limit', 'cap': 'pixel cap', 'error': 'error',
-    'read': 'read failure'}
 
 
 def method_of(spec: str) -> str:
@@ -150,11 +148,21 @@ def plot_head_arms(r: pd.DataFrame) -> List[str]:
     return [a for p in PLOT_HEADS for a in found if method_of(a) == p]
 
 
-def points(df: pd.DataFrame) -> pd.DataFrame:
+def ran_for_all(rows: pd.DataFrame, k: int) -> bool:
+    """Whether a line ran step `k` for every photo and was not stopped on the way: every photo of `rows` (one arm's rows of one line, one rotation mode) has a measured row
+    (`kind` not empty) at `k`, and no row of step `k` or earlier carries a censor (`kmax`, the end of the ladder, is no stop)."""
+    upto: pd.DataFrame = rows[rows['k'] <= k]
+    if bool((~upto['censor'].isin(['', 'kmax'])).any()):
+        return False
+    measured: pd.DataFrame = rows[(rows['k'] == k) & (rows['kind'] != '')]
+    return measured['uid'].nunique() == rows['uid'].nunique()
+
+
+def points(df: pd.DataFrame, rotation: str = ROTATION) -> pd.DataFrame:
     """The numbers the figures draw, one row a (head, arm, regime, line, k, metric): value = step_value of the rows of that step (the median of t_arm / the net GPU / the net
-    host peak, the share right), n = the photos of that step; the rows of ROTATION only; STALE lines left out. Columns head, arm, regime, line, k, metric ('time' | 'gpu_net' |
+    host peak, the share right), n = the photos of that step; the rows of `rotation` only; STALE lines left out. Columns head, arm, regime, line, k, metric ('time' | 'gpu_net' |
     'host_net' | 'right'), value, n, stop (the line's stop_label, on every row of the line)."""
-    d: pd.DataFrame = df[df['rotation'] == ROTATION]
+    d: pd.DataFrame = df[df['rotation'] == rotation]
     rows: List[Dict[str, object]] = []
     regime: str
     for regime in REGIMES:

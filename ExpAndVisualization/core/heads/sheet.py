@@ -6,6 +6,7 @@ from typing import List, Tuple
 
 import numpy as np
 
+from locascope.core.FigureFile import save_figure
 from ExpAndVisualization.core.figures import INK, style_axes      # sets the Agg backend
 
 import matplotlib.pyplot as plt          # noqa: E402
@@ -13,7 +14,6 @@ import matplotlib.pyplot as plt          # noqa: E402
 from ExpAndVisualization.core.heads.pairs import PhotoKept      # noqa: E402
 
 CHECKER_PX: int = 64
-SHEET_DPI: int = 110
 PANELS: Tuple[str, str, str] = ('photo', 'scan through H^-1', f'checkerboard ({CHECKER_PX} px squares)')
 
 
@@ -26,7 +26,7 @@ def checkerboard(a: np.ndarray, b: np.ndarray, square: int) -> np.ndarray:
 
 
 def pair_sheet(kept: List[PhotoKept], title: str, out: Path) -> Path:
-    """One row a pair, lowest confidence first: the photo canvas, the scan through H^-1 on the same canvas, a checkerboard of the two."""
+    """One row a pair, lowest confidence first: the photo canvas, the scan through H^-1 on the same canvas, a checkerboard of the two. `out` is the path without its suffix; the returned path has it."""
     rows: List[PhotoKept] = sorted(kept, key=lambda k: k.conf)
     fig: plt.Figure
     axes: np.ndarray
@@ -50,6 +50,6 @@ def pair_sheet(kept: List[PhotoKept], title: str, out: Path) -> Path:
                              loc='left', fontsize=9, color=INK, pad=18)
     fig.suptitle(f'{title} -- truth: pseudo, unconfirmed (stage 3 of slidewin uni2, conf >= 0.6); evaluation only', y=1.0, va='bottom', fontsize=11, color=INK)
     fig.tight_layout()
-    fig.savefig(out, dpi=SHEET_DPI, bbox_inches='tight', facecolor='white')
+    path: Path = save_figure(fig, out)
     plt.close(fig)
-    return out
+    return path

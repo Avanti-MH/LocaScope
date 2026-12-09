@@ -57,7 +57,7 @@ def outside(ck: Checks) -> None:
 
 
 def gap_like(rng: np.random.Generator) -> pd.DataFrame:
-    """A synthetic complete gap frame (`gap_frame`'s columns) of `N_QUERIES` hard queries on 4 slides; h = a + l, as in the score files."""
+    """A synthetic complete gap frame (`gap_frame`'s columns) of `N_QUERIES` queries on 4 slides; h = a + l, as in the score files."""
     cols: Dict[str, Any] = {'effect': rng.normal(0.0, 1.0, N_QUERIES)}
     i: int
     for i in range(DRAWS):
@@ -72,7 +72,6 @@ def gap_like(rng: np.random.Generator) -> pd.DataFrame:
         terms: Dict[str, np.ndarray] = {'d': rng.uniform(0.5, 1.0, N_QUERIES), 'a': a, 'h': a + loss, 'l': loss}
         cols.update({f'{tag}_{k}': terms[k] for k in GAP_TERMS})
     cols['slide'] = [f's{q % 4}' for q in range(N_QUERIES)]
-    cols['group'] = 'hard'
     return pd.DataFrame(cols, index=pd.Index([f'q{q}' for q in range(N_QUERIES)], name='qid'))
 
 
@@ -87,7 +86,7 @@ def without(g: pd.DataFrame, axis: str) -> pd.DataFrame:
 
 def row_frame(g: pd.DataFrame) -> pd.DataFrame:
     """The frame of the queries the table row of `g` is computed on."""
-    return gap_row('f', 'hard', g, TableSpec('gap_plane', GAP_MAIN), roles_of(GROUP_H), [])[1]
+    return gap_row('f', g, TableSpec('gap_plane', GAP_MAIN), roles_of(GROUP_H), [])[1]
 
 
 def pairs(ck: Checks) -> None:

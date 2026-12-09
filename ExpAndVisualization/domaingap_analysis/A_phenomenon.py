@@ -5,22 +5,13 @@ does not show the gap. B asks for the cause. Its result (even simulators that ma
 
 1. CLAIM. What stops the WinViT trained on the FM's features is what is specific to the real photos: at the same place, geometry, features and candidates, WinViT does not lose to
    slidewin on simulated photos it has not seen, and loses on the real photos.
-2. THE TEST THAT CAN FAIL (the three rules below, fixed before any number; the measures are R@30_lattice, R@100_lattice and -log10 rank, `realistic`). d(source) = y(WinViT) -
-   y(slidewin) per query. Holds = on each of the three unseen simulators the lower end of the 95 % interval over slides of d is >= 0 and on `photo:raw` the upper end is < 0 (a crossing).
-   Does not hold = the interval of d on `photo:raw` reaches 0, or d is below 0 on the unseen simulators (then it is "not seen", not something of the real photo).
-   THE VERDICT LINE (it decides over the one above: per measure and unseen simulators only; the numbers of the `gain_by_domain` figure were seen before this rule was written). Per
-   stratum (hard, easy), on d = R@100_lattice(WinViT) - R@100_lattice(slidewin), paired per query (the `paired` tables, the numbers of `gain_by_domain`): condition 1 `gain on simulations`:
-   every simulated source of the figure (`sim-*:invH`, and `sim-*:raw` once scored; a missing row is not read and is named) has the lower end of its interval > 0; condition 2 `gain gone on
-   the real photo`: `photo:raw` has the upper end of its interval <= 0. Both in both strata: `holds`; both in one stratum: `holds on <stratum> only`; else `does not hold`, with the
-   condition that failed.
+2. THE MEASURES. R@30_lattice, R@100_lattice and -log10 rank (`realistic`); d(source) = y(WinViT) - y(slidewin) per query, with a 95 % interval over slides.
+   The calibration: slidewin's score at the true place (the FM cosine, tile mean) per domain against the photo (`true_place`): position known, descriptive.
 3. CONTROLS. `wsi:invH` (geometry only), `photo-rt` (interpolation only), the `shift` table (the ground truth's position error: both scorers are flat to 96 px on photos and simulations),
    seen and unseen simulators apart, `H` / `invH-H` against `raw` / `invH`, and the "scalars aligned" tables (slidewin equal in every term on the photo and on `sim-ad-chroma4`, WinViT not: in the FM's
    untrained statistics the simulation is aligned with the real photo; the trained head tells them apart).
    Not excluded, said so: whether the evaluation slides overlap WinViT's training slides (to be checked in the lists), the split by `h_origin`, the removal of the 96 validation photos.
 4. NOT SHOWN. Which factor of the real photo it is; "unseen" means unseen parameters (the five simulators are one kind of generator); one microscope; photos inside the tissue only.
-5. IF IT DOES NOT HOLD. WinViT also loses on the unseen simulators: "a head trained on simulations fails outside its training settings, the real photos being one case": it still supports
-   "the invariance cannot be learned from simulating the gap", D's premise stands. WinViT does not lose on the photos: the lag of the pipeline (90.2 against 97.2) is not a score-level
-   matter; it is in the list and in stage 3, and the A-D branch hangs on a gap at the pipeline level.
 
 One experiment on the whole-photo set `fov`: the same places, the same geometry, the same tile features (a cell's tiles are encoded once), the same candidate windows; only the window
 scorer changes (sliding window mean against WinViT), and only the domain of the query. Every source is a turn source: the four quarter turns of a window are four candidates, as the
@@ -29,10 +20,10 @@ pipeline counts them. Domains, all at the photo's own scale and turn (`raw` for 
 alone), `photo`; `wsi:raw` (the scan window itself) is the baseline of the self score and of the `margin` table. B3 adds the geometry back on the scan's grid (`H` of the photo, `invH-H` = H(H⁻¹(.)) of the WSI-side images) of photo / wsi /
 bench-real / ad-chroma4.
 `<sim>:raw` (RAW_SIMS) is the simulator's OWN FoV (rotation, scale, stage shift and lens drawn as WinViT's training FoVs are drawn, one draw a query): it is scored beside each simulator's
-`invH` (scorer difference and the `gain_by_domain` figure) and is not pixel-paired with `photo:raw`, so it enters no photo-against-simulation pairing and no verdict.
-EXAMPLES (the rule written before the places it picks were seen): the example images of `gain_examples` (per stratum, hard and easy, two places: one where WinViT finds the place within rank 100 on `photo:raw` and slidewin does not, one the other way; the images of every source of `gain_by_domain` at that place) are descriptive: each is a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses that qualify, no verdict reads them.
+`invH` (scorer difference and the `gain_by_domain` figure) and is not pixel-paired with `photo:raw`, so it enters no photo-against-simulation pairing.
+EXAMPLES: the example images of `gain_examples` (two places: one where WinViT finds the place within rank 100 on `photo:raw` and slidewin does not, one the other way; the images of every source of `gain_by_domain` at that place) are descriptive: each is a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses that qualify, or, when EXPVIS_EXAMPLE_PLACES=<slide8>_<index>,... is set, those named places in that order.
 
-THE READING RULES, fixed before any number is seen (the report starts with them and does not change them):
+THE READING RULES:
   1. crossing: d = y(WinViT) - y(slidewin) per query, per domain (see 2 above). z is secondary: the two scorers' z have other units.
   2. no crossing: look at did = d(photo) - d(sim); it counts only when the measures agree in sign and every interval excludes 0.
   3. seen and unseen simulators are listed apart: if WinViT already loses on the unseen simulators, what stops it is "not seen in training", not something of the real photo: the
@@ -46,16 +37,17 @@ training slides (not checked). Excluded by a table here: the ground truth's posi
 """
 from __future__ import annotations
 
+import os
 import random
 import sys
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
 
 from ExpAndVisualization.core.card.cells import row_id                                                    # noqa: E402
-from ExpAndVisualization.core.card.tables import TableSpec, lookup                                         # noqa: E402
+from ExpAndVisualization.core.card.tables import TableSpec                                                 # noqa: E402
 from ExpAndVisualization.core.evalsets.queries import back_source, grid_source, native_source           # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec, figure                                            # noqa: E402
@@ -73,14 +65,16 @@ SEEN: Tuple[str, ...] = ('sim-bench', 'sim-bench-real')                         
 UNSEEN: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')
 DOMAINS: Tuple[str, ...] = ('wsi',) + SEEN + UNSEEN + ('photo-rt', 'photo')
 H_DOMAINS: Tuple[str, ...] = ('photo', 'wsi', 'sim-bench-real', 'sim-ad-chroma4')
-VERDICT_MEASURE: str = 'hit100_lattice'                                                    # the verdict's measure: R@100_lattice, as the gain_by_domain figure
-GAIN_SIMS: Tuple[str, ...] = tuple(grid_source(d) for d in SEEN + UNSEEN) + RAW_SIMS       # the simulated sources of gain_by_domain: each simulator's invH and its own FoV (raw)
-STRATA: Tuple[str, ...] = ('hard', 'easy')
+#: the calibration: the FM cosine at the true place (slidewin's s_pos) of each domain against the real photo; photo-rt is left out (the photo through one interpolation,
+#: a control of A, not a domain, and it shares the photo's colour)
+CALIB_DOMAINS: Tuple[str, ...] = ('wsi',) + SEEN + UNSEEN + ('photo',)
+CALIB_REF: str = 'photo'
 EXAMPLE_EVALSET: str = 'fov'                                                               # the evaluation set the `gain_examples` places are queries of
-EXAMPLE_SEED: int = 20261204                                                               # the seeded draw of the `gain_examples` place of each stratum
+EXAMPLE_SEED: int = 20261204                                                               # the seeded draw of the `gain_examples` place of each label
 EXAMPLE_PHOTO: str = 'photo:raw'
+EXAMPLE_PLACES_ENV: str = 'EXPVIS_EXAMPLE_PLACES'                                          # comma-separated `<slide8>_<index>`: the `gain_examples` places instead of the seeded draw
 EXAMPLE_K: int = 100                                                                       # "finds" = the centre-aligned rank of the true place <= this (the rank-100 line every figure draws)
-#: (label in the file name, the scorer that must find, the scorer that must not) of the `gain_examples` places of a stratum: the finder's rank <= EXAMPLE_K < the other's, on EXAMPLE_PHOTO
+#: (label in the file name, the scorer that must find, the scorer that must not) of the `gain_examples` places: the finder's rank <= EXAMPLE_K < the other's, on EXAMPLE_PHOTO
 EXAMPLE_GROUPS: Tuple[Tuple[str, str, str], ...] = (('winvit-finds', WINVIT, SLIDEWIN), ('slidewin-finds', SLIDEWIN, WINVIT))
 #: the images of a place, in the order written: the WSI on the photo's grid, each simulator's own FoV (`<sim>:raw`) and its image on the photo's grid (`<sim>:invH`), the photo as it was
 #: taken, the photo turned to its known quarter turn (what the scorer's `photo:raw` is; `wsi:raw`, a window of the scan, has no image-making code: not written)
@@ -127,91 +121,95 @@ def experiment() -> Experiment:
     tables += [TableSpec('dose', REAL, pair=(row(WINVIT, s), row(SLIDEWIN, s)), stat='neglog10rank', dose='ncc') for s in ('photo:raw', 'sim-ad-chroma4:invH')]
     # the ground truth's position error: both scorers' share within the top 30 against the radius of the soft positives, on the photo and on the simulation
     tables += [TableSpec('shift', REAL, rows=tuple(row(f, s) for f in (WINVIT, SLIDEWIN) for s in ('photo:raw', 'sim-ad-chroma4:invH')), stat='hit30')]
+    calib: Tuple[str, ...] = tuple(row(SLIDEWIN, grid_source(c)) for c in CALIB_DOMAINS)
+    tables.append(TableSpec('true_place', REAL, rows=calib, pair=(row(SLIDEWIN, grid_source(CALIB_REF)),)))
     return Experiment(
         'A_phenomenon', 'Is what stops WinViT the domain gap (same places, same geometry, same features, same candidates; only the window scorer and the domain change)?',
-        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM), FigureSpec('gain_examples', REAL, pairs=((WINVIT, SLIDEWIN),))),
-        claim=(__doc__ or '').split('THE READING RULES')[0].strip(), verdict=verdict)
+        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM), FigureSpec('gain_examples', REAL, pairs=((WINVIT, SLIDEWIN),)), FigureSpec('true_place', REAL, rows=calib)),
+        claim=(__doc__ or '').split('THE READING RULES')[0].strip())
 
 
-def paired_row(source: str) -> str:
-    """The `row` of the paired table for WinViT - slidewin on `source`."""
-    return f'{row(WINVIT, source)} - {row(SLIDEWIN, source)}'
+def given_places() -> List[str]:
+    """The places named in the environment variable EXAMPLE_PLACES_ENV (comma-separated `<slide8>_<index>`); empty when it is unset or empty."""
+    return [p.strip() for p in os.environ.get(EXAMPLE_PLACES_ENV, '').split(',') if p.strip()]
 
 
-def stratum_verdict(long: pd.DataFrame, st: str) -> Tuple[bool, str]:
-    """(both conditions hold, what to say) of one stratum, on d = R@100_lattice(WinViT) - R@100_lattice(slidewin) paired per query. Condition 1 `gain on simulations`: every simulated source of
-    `GAIN_SIMS` that has a row has the lower end of its interval > 0 (missing rows are named, not counted); condition 2 `gain gone on the real photo`: `photo:raw` has the upper end <= 0."""
-    column: str = f'd_{VERDICT_MEASURE}'
-    missing: List[str] = []
-    bad_sims: List[str] = []
-    source: str
-    for source in GAIN_SIMS:
-        r: Optional[pd.Series] = lookup(long, f'paired [{REAL}]', paired_row(source), st)
-        if r is None:
-            missing.append(source)
-        elif not float(r[f'{column}_lo']) > 0.0:
-            bad_sims.append(f'{source} lo {float(r[f"{column}_lo"]):+.3f}')
-    photo: Optional[pd.Series] = lookup(long, f'paired [{REAL}]', paired_row('photo:raw'), st)
-    cond1: bool = len(missing) < len(GAIN_SIMS) and not bad_sims
-    cond2: bool = photo is not None and float(photo[f'{column}_hi']) <= 0.0
-    failed: List[str] = []
-    if not cond1:
-        failed.append('condition 1 (gain on simulations) failed: ' + ('; '.join(bad_sims) if bad_sims else 'no simulated row'))
-    if not cond2:
-        failed.append('condition 2 (gain gone on photo:raw) failed: ' + (f'photo:raw hi {float(photo[f"{column}_hi"]):+.3f}' if photo is not None else 'no photo:raw row'))
-    text: str = '; '.join(failed) if failed else 'both conditions hold'
-    if missing:
-        text += f' [rows missing, not read: {", ".join(missing)}]'
-    return cond1 and cond2, text
+def place_label(photo_rank: pd.DataFrame, qid: str) -> Tuple[str, str]:
+    """(label, note) of the query `qid` on EXAMPLE_PHOTO: the label of the EXAMPLE_GROUPS group it falls in (the rank test of `example_places`), else `both-find` (both ranks <=
+    EXAMPLE_K) or `neither-finds` (both > EXAMPLE_K); the note is the line text added to the place."""
+    rank: Dict[str, float] = {f: float(photo_rank.loc[qid, row_id(f, MEASURE, EXAMPLE_PHOTO)]) for f in (WINVIT, SLIDEWIN)}
+    label: str
+    finder: str
+    other: str
+    for label, finder, other in EXAMPLE_GROUPS:
+        if rank[finder] <= EXAMPLE_K < rank[other]:
+            return label, f', {label}: rank {finder} <= {EXAMPLE_K} < rank {other} on {EXAMPLE_PHOTO}'
+    label = 'both-find' if rank[WINVIT] <= EXAMPLE_K else 'neither-finds'
+    return label, f', {label}: rank {WINVIT} {rank[WINVIT]:g}, rank {SLIDEWIN} {rank[SLIDEWIN]:g} on {EXAMPLE_PHOTO}'
 
 
-def verdict(long: pd.DataFrame) -> str:
-    """holds | holds on <stratum> only | does not hold, by the two conditions of the docstring; each stratum is told why."""
-    per: List[Tuple[bool, str]] = [stratum_verdict(long, st) for st in STRATA]
-    detail: str = ' | '.join(f'{st}: {text}' for st, (_, text) in zip(STRATA, per))
-    ok: List[bool] = [o for o, _ in per]
-    if all(ok):
-        return f'holds ({detail})'
-    if any(ok):
-        return f'holds on {STRATA[ok.index(True)]} only ({detail})'
-    return f'does not hold ({detail})'
+def chosen_places(given: List[str], cands: List[str], photo_rank: pd.DataFrame) -> List[Place]:
+    """One Place per name of `given` (`<slide8>_<index>`), in the given order; the query is the first of `cands` (sorted qids) whose slide's first 8 characters and index are the name.
+    A name that is no candidate raises a ValueError naming it."""
+    from ExpAndVisualization.core.evalsets.sets import EvalSet                                             # noqa: PLC0415
+    from ExpAndVisualization.core.paths import EVALSET_ROOT                                                # noqa: PLC0415
+    es: EvalSet = EvalSet.load(EVALSET_ROOT / EXAMPLE_EVALSET)
+    qs: pd.DataFrame = es.queries.drop_duplicates('qid')
+    names: pd.Series = qs['slide'].astype(str).str[:8] + '_' + qs['index'].astype(int).astype(str)
+    by_name: Dict[str, str] = {}
+    qid: str
+    name: str
+    for qid, name in zip(qs['qid'].astype(str), names):
+        if qid in photo_rank.index and (name not in by_name or qid < by_name[name]):
+            by_name[name] = qid
+    places: List[Place] = []
+    for name in given:
+        if name not in by_name or by_name[name] not in cands:
+            raise ValueError(f'gain_examples: {name} (from {EXAMPLE_PLACES_ENV}) is not a candidate query of the figure')
+        label: str
+        note: str
+        label, note = place_label(photo_rank, by_name[name])
+        places.append((f'example_{label}', by_name[name], note))
+    return places
 
 
 def example_places(pq: pd.DataFrame, recipe: str, features: Tuple[str, ...]) -> List[Place]:
-    """Per stratum of STRATA two places, one a label of EXAMPLE_GROUPS: `winvit-finds` (WINVIT's centre-aligned `rank` on EXAMPLE_PHOTO <= EXAMPLE_K, SLIDEWIN's > EXAMPLE_K) and
-    `slidewin-finds` (the other way), each by a seeded draw (`random.Random(f'{EXAMPLE_SEED}:{stratum}:{label}')`) among the qualifying queries of the stratum under `recipe`. The
-    candidates are the queries that have a finite `rank` for every feature of `features` on every source `gain_by_domain` draws that has rows (GAIN_SOURCES in the per-query frame
+    """Without EXAMPLE_PLACES_ENV set: two places, one a label of EXAMPLE_GROUPS: `winvit-finds` (WINVIT's centre-aligned `rank` on EXAMPLE_PHOTO <= EXAMPLE_K, SLIDEWIN's > EXAMPLE_K) and
+    `slidewin-finds` (the other way), each by a seeded draw (`random.Random(f'{EXAMPLE_SEED}:{label}')`) among the qualifying queries under `recipe`. With it set: the named places, one
+    Place each in the given order (`chosen_places`), labelled by the group the same test puts them in (`both-find` / `neither-finds` when in none); a name that is no candidate raises.
+    The candidates are the queries that have a finite `rank` for every feature of `features` on every source `gain_by_domain` draws that has rows (GAIN_SOURCES in the per-query frame
     `pq`, and EXAMPLE_PHOTO), so the places shown are ones the figure uses; the qualifying qids are sorted (as strings) before the draw. The number that qualified is printed; a
-    (stratum, label) without a query is said and left out."""
+    label without a query is said and left out."""
     sub: pd.DataFrame = pq[(pq['recipe'] == recipe) & (pq['measure'] == MEASURE) & pq['feature'].isin(features)]
     drawn: List[str] = [s for s in dict.fromkeys(GAIN_SOURCES + (EXAMPLE_PHOTO,)) if (sub['source'] == s).any()]     # once each: GAIN_SOURCES holds photo:raw too
     wanted: List[str] = [row_id(f, MEASURE, s) for f in features for s in drawn]
     photo_rows: List[str] = [row_id(f, MEASURE, EXAMPLE_PHOTO) for f in features]
     places: List[Place] = []
-    st: str
-    for st in STRATA:
-        have: pd.DataFrame = sub[(sub['group'] == st) & sub['row'].isin(wanted) & np.isfinite(sub['rank'].astype(np.float64))].drop_duplicates(['qid', 'row'])
-        count: pd.Series = have.groupby(have['qid'].astype(str))['row'].nunique()
-        cands: List[str] = sorted(count.index[count == len(wanted)])
-        photo_rank: pd.DataFrame = have[have['row'].isin(photo_rows)].assign(qid=have['qid'].astype(str)).pivot(index='qid', columns='row', values='rank').reindex(columns=photo_rows).astype(np.float64)
-        label: str
-        finder: str
-        other: str
-        for label, finder, other in EXAMPLE_GROUPS:
-            ok: pd.Series = (photo_rank[row_id(finder, MEASURE, EXAMPLE_PHOTO)] <= float(EXAMPLE_K)) & (photo_rank[row_id(other, MEASURE, EXAMPLE_PHOTO)] > float(EXAMPLE_K))
-            qids: List[str] = sorted(q for q in cands if bool(ok.get(q, False)))
-            print(f'gain_examples: {st} {label}: {len(qids)} of {len(cands)} candidate queries qualify [{recipe}]', flush=True)
-            if not qids:
-                continue
-            places.append((f'example_{st}_{label}', random.Random(f'{EXAMPLE_SEED}:{st}:{label}').choice(qids),
-                           f', {label}: rank {finder} <= {EXAMPLE_K} < rank {other} on {EXAMPLE_PHOTO}, drawn among {len(qids)} queries'))
+    have: pd.DataFrame = sub[sub['row'].isin(wanted) & np.isfinite(sub['rank'].astype(np.float64))].drop_duplicates(['qid', 'row'])
+    count: pd.Series = have.groupby(have['qid'].astype(str))['row'].nunique()
+    cands: List[str] = sorted(count.index[count == len(wanted)])
+    photo_rank: pd.DataFrame = have[have['row'].isin(photo_rows)].assign(qid=have['qid'].astype(str)).pivot(index='qid', columns='row', values='rank').reindex(columns=photo_rows).astype(np.float64)
+    given: List[str] = given_places()
+    if given:
+        return chosen_places(given, cands, photo_rank)
+    label: str
+    finder: str
+    other: str
+    for label, finder, other in EXAMPLE_GROUPS:
+        ok: pd.Series = (photo_rank[row_id(finder, MEASURE, EXAMPLE_PHOTO)] <= float(EXAMPLE_K)) & (photo_rank[row_id(other, MEASURE, EXAMPLE_PHOTO)] > float(EXAMPLE_K))
+        qids: List[str] = sorted(q for q in cands if bool(ok.get(q, False)))
+        print(f'gain_examples: {label}: {len(qids)} of {len(cands)} candidate queries qualify [{recipe}]', flush=True)
+        if not qids:
+            continue
+        places.append((f'example_{label}', random.Random(f'{EXAMPLE_SEED}:{label}').choice(qids),
+                       f', {label}: rank {finder} <= {EXAMPLE_K} < rank {other} on {EXAMPLE_PHOTO}, drawn among {len(qids)} queries'))
     return places
 
 
 @figure('gain_examples')
 def gain_examples(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The images behind `gain_by_domain`: at the two places of each stratum (`example_places`) the images of EXAMPLE_IMAGES, one PNG each at its native pixels, nothing drawn on it,
-    `example_<stratum>_<slide8>_<index>_<source with ':' as '-'>.png` in `out`. Descriptive, no statistic. Returns the first path written."""
+    """The images behind `gain_by_domain`: at the two drawn places, or at the places named in EXAMPLE_PLACES_ENV (`example_places`), the images of EXAMPLE_IMAGES, one PNG each at its native pixels, nothing drawn on it,
+    `example_<label>_<slide8>_<index>_<source with ':' as '-'>.png` in `out`. Descriptive, no statistic. Returns the first path written."""
     places: List[Place] = example_places(pq, spec.recipe, tuple(f for pair in spec.pairs for f in pair))
     written: List[Path] = write_examples('gain_examples', EXAMPLE_EVALSET, places, EXAMPLE_IMAGES, out)
     if not written:

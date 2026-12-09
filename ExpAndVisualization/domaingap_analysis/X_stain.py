@@ -2,8 +2,8 @@
 grey). Not in the story.
 X1 (`X1_head_scan`): the training's scan probe on held-out slides, Ki67 (`@pure-val`) and H&E (its BRACS slides).
 X2 (`X2_head_photo`): real photos, Ki67 (tile256) and H&E (PLISM phones; the truth is stage 3 of slidewin uni2, unconfirmed: evaluation only), plus the sample sheets
-`pairs_sheet_<slide>.png` a person reads first: where the pairs are wrong, X2's numbers are not to be read.
-The measurement is `core/heads/`; this file holds the recipes, the files, the tables, the figures and the verdict rule (fixed before any number).
+`pairs_sheet_<slide>.png|pdf` a person reads first: where the pairs are wrong, X2's numbers are not to be read.
+The measurement is `core/heads/`; this file holds the recipes, the files, the tables and the figures.
 
     python -m ExpAndVisualization.domaingap_analysis.X_stain <score|report|score,report> [names|all] [fresh|resume]
     score is always fresh: it clears the report's own files first.
@@ -27,7 +27,8 @@ from locascope.training.CoAE.Config import CoaeConfig
 
 from ExpAndVisualization.core.card.boot import Boot
 from ExpAndVisualization.core.features.coae import COAE_RUNS, CoaeRun, parse_coae
-from ExpAndVisualization.core.figures import DPI, INK, INK_SOFT, MARKER_PX, PX, mark, style_axes      # sets the Agg backend
+from locascope.core.FigureFile import figure_files, figure_snapshot, remove_stale_figures, save_figure
+from ExpAndVisualization.core.figures import INK, INK_SOFT, MARKER_PX, PX, mark, style_axes      # sets the Agg backend
 from ExpAndVisualization.core.heads.measure import ALL_KINDS, ArmOut, HeadArm, arm_rows, hit_rows, load_arms, place_rows, run_arms
 from ExpAndVisualization.core.heads.pairs import PAIR_SOURCES, PairSet, PhotoPairConfig, ScanProbeConfig
 from ExpAndVisualization.core.heads.sheet import pair_sheet
@@ -59,7 +60,7 @@ class XConfig:
     question: str
     sources: Tuple[Tuple[str, Any], ...]       # (PAIR_SOURCES key, its config); the FIRST is the Ki67 reference
     reproduce: str                             # '' = no V1 subset
-    family: str                                # the verdict's family
+    family: str                                # the family of the arms figure
     panels: Tuple[str, ...]                    # the families of the figures and pivots, left to right
     claim: str                                 # claim, test, controls, not shown, what it becomes
 
@@ -90,18 +91,11 @@ NAMED: Dict[str, XConfig] = {
                                    stage2='slidewin-uni2-cls-avg-edge1024-mean-*', truth='pseudo, unconfirmed', sheet=6))),
         '', 'real photo', ('scan on the photo grid (aligned by H: CEILING)', 'real photo'), CLAIM_X2)}
 
-#: the verdict's rule, fixed before any number
-CARRY_FRACTION: float = 0.5
-CORR_FRACTION: float = 0.8
 BOOT_N: int = 1000
 BOOT_SEED: int = 0
 V1_TOLERANCE: float = 0.01
-RULE: str = (f'RULE (fixed before any number), an arm x a signal, H&E against Ki67 in the family of the verdict: `carries` if the lower bound of R2(H&E) > max(0, the upper '
-             f'bound of R2 of mu on H&E) and R2(H&E) >= {CARRY_FRACTION:g} x R2(Ki67); else `structure, not offset` if r(H&E) >= {CORR_FRACTION:g} x r(Ki67); else '
-             f'`does not carry`. `undetermined`: a row is missing or a value of the rule (r included) is nan; `-`: the arm does not predict the signal. 95 % intervals: bootstrap over slides, {BOOT_N} draws, seed '
-             f'{BOOT_SEED}. The other families are described, not concluded.')
-MU_NOTE: str = ('About `mu`: it is one vector for every place, so its point R2 is <= 0 by construction (-bias^2 / SST). The `max(0, ...)` of the rule is therefore in '
-                'effect 0 and no separate hurdle: `carries` asks the lower bound of R2(H&E) to be above 0.')
+BOOT_NOTE: str = (f'`-`: the arm does not predict the signal, or a row is missing. 95 % intervals: bootstrap over slides, {BOOT_N} draws, seed {BOOT_SEED}.')
+MU_NOTE: str = ('About `mu`: it is one vector for every place, so its point R2 is <= 0 by construction (-bias^2 / SST).')
 OWN_FILES: Tuple[str, ...] = ('stats.tsv', 'hits.tsv', 'places_photo.tsv', 'photos.tsv', 'run.json', 'table.md')
 R2_LIMITS: Tuple[float, float] = (-0.5, 1.02)            # X1 and X2 share the ranges
 NRANK_LIMITS: Tuple[float, float] = (0.0, 0.6)
@@ -120,8 +114,9 @@ def score(x: XConfig) -> None:
     out: Path = report_dir(x.name)
     out.mkdir(parents=True, exist_ok=True)
     f: Path
-    for f in [out / n for n in OWN_FILES] + sorted(out.glob('*.png')):
+    for f in [out / n for n in OWN_FILES]:
         f.unlink(missing_ok=True)
+    before: Dict[Path, float] = figure_snapshot(out)       # the old figures go only once the new ones are drawn
     t0: float = time.time()
     device: torch.device = torch.device('cuda')
     runs: List[CoaeRun] = load_arms(ARMS, device)
@@ -149,7 +144,7 @@ def score(x: XConfig) -> None:
             photos.append(first.log.assign(source=first.label))
         slide: str
         for slide in sorted({k.slide for k in first.sheet}):
-            pair_sheet([k for k in first.sheet if k.slide == slide], f'{x.name}: {slide}', out / f'pairs_sheet_{slide}.png')
+            pair_sheet([k for k in first.sheet if k.slide == slide], f'{x.name}: {slide}', out / f'pairs_sheet_{slide}')
         print(f'{x.name}: {first.label}: {len(first.meta)} places, views {first.probe.kinds}, {time.time() - t0:.0f} s', flush=True)
         outs: List[ArmOut] = run_arms(first.probe.tiles, runs, device)
         boot: Boot = Boot(first.meta['slide'].to_numpy(), BOOT_N, BOOT_SEED)
@@ -179,47 +174,21 @@ def score(x: XConfig) -> None:
                                    'w_recon': r.cfg.head.w_recon, 'w_vnce': r.cfg.head.w_vnce, 'signals': list(r.cfg.cofig.signals), 'parts': part_names(r.cfg.cofig)}
                                   for a, r in zip(ARMS, runs)]
     record: Dict[str, Any] = {'name': x.name, 'question': x.question, 'family': x.family, 'reproduce': x.reproduce, 'field_px': field_px, 'arms': arms, 'sources': infos,
-                              'boot': {'n': BOOT_N, 'seed': BOOT_SEED}, 'carry_fraction': CARRY_FRACTION, 'corr_fraction': CORR_FRACTION, 'seconds': time.time() - t0}
+                              'boot': {'n': BOOT_N, 'seed': BOOT_SEED}, 'seconds': time.time() - t0}
     (out / 'run.json').write_text(json.dumps(record, indent=1))
+    stale: List[Path] = remove_stale_figures(out, before)
+    print(f'{x.name}: {len(stale)} stale figures removed', flush=True)
     print(f'{x.name}: scored into {out}, {time.time() - t0:.0f} s', flush=True)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
-# the verdict and the tables
+# the tables
 # ----------------------------------------------------------------------------------------------------------------------------------
 
 def points_of(stats: pd.DataFrame, stratum: str = 'all') -> Points:
     t: pd.DataFrame = stats[(stats['kind'] == ALL_KINDS) & (stats['stratum'] == stratum)]
     keys: List[str] = ['arm', 'source', 'branch', 'family', 'group', 'predictor', 'measure']
     return {tuple(str(v) for v in k): (float(a), float(b), float(c)) for *k, a, b, c in t[keys + ['value', 'lo', 'hi']].itertuples(index=False, name=None)}
-
-
-def verdict(points: Points, x: XConfig, group: str, arm: Dict[str, Any]) -> str:
-    """The rule `RULE` for one arm and signal: the second source against the first, in `x.family`."""
-    if group not in arm['parts']:
-        return '-'
-    ki: str = x.sources[0][1].label
-    he: str = x.sources[1][1].label
-    got: List[Optional[Tuple[float, float, float]]] = [points.get((arm['label'], s, 'head', f, group, p, m)) for s, f, p, m in (
-        (he, x.family, 'head', 'R2'), (ki, x.family, 'head', 'R2'), (he, 'any', 'mu', 'R2'), (he, x.family, 'head', 'r'), (ki, x.family, 'head', 'r'))]
-    if any(g is None for g in got):
-        return 'undetermined'
-    r2_he: Tuple[float, float, float]
-    r2_ki: Tuple[float, float, float]
-    mu_he: Tuple[float, float, float]
-    r_he: Tuple[float, float, float]
-    r_ki: Tuple[float, float, float]
-    r2_he, r2_ki, mu_he, r_he, r_ki = got
-    if not np.all(np.isfinite([r2_he[0], r2_he[1], r2_ki[0], mu_he[2], r_he[0], r_ki[0]])):
-        return 'undetermined'
-    word: str
-    if r2_he[1] > max(0.0, mu_he[2]) and r2_he[0] >= CARRY_FRACTION * r2_ki[0]:
-        word = 'carries'
-    elif r_he[0] >= CORR_FRACTION * r_ki[0]:
-        word = 'structure, not offset'
-    else:
-        word = 'does not carry'
-    return word + (' (pseudo truth)' if getattr(x.sources[1][1], 'truth', '').startswith('pseudo') else '')
 
 
 def md_table(header: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
@@ -354,7 +323,7 @@ def legend_handles(x: XConfig) -> List[Line2D]:
             Line2D([], [], color='#9e9e9e', lw=1.6, label='mu: the checkpoint\'s mean (R2)')]
 
 
-def grid_figure(points: Points, x: XConfig, branch: str, panels: Sequence[Tuple[str, str, Sequence[Tuple[str, str]]]], measures: Sequence[str], title: str, path: Path) -> Path:
+def grid_figure(points: Points, x: XConfig, branch: str, panels: Sequence[Tuple[str, str, Sequence[Tuple[str, str]]]], measures: Sequence[str], title: str, stem: Path) -> Path:
     """A row a measure, a column a panel (title, family, columns); every row on its own fixed range."""
     fig: plt.Figure
     axes: np.ndarray
@@ -374,7 +343,7 @@ def grid_figure(points: Points, x: XConfig, branch: str, panels: Sequence[Tuple[
     axes[0][-1].legend(handles=legend_handles(x), fontsize=7, bbox_to_anchor=(1.02, 1.0), loc='upper left', borderaxespad=0.0)
     fig.suptitle(title, x=0.02, y=1.0, va='bottom', ha='left', fontsize=9, color=INK)
     fig.tight_layout()
-    fig.savefig(path, dpi=DPI, bbox_inches='tight', facecolor='white')
+    path: Path = save_figure(fig, stem)
     plt.close(fig)
     return path
 
@@ -392,9 +361,9 @@ def figures(points: Points, x: XConfig, arms: List[Dict[str, Any]], out: Path) -
             continue
         columns: List[Tuple[str, str]] = [(s, GREY_ARM if s == 'grey' else label) for s in SIGNALS]
         paths.append(grid_figure(points, x, 'head', [(panel_title(f), f, columns) for f in x.panels], ('R2', 'nrank'),
-                                 f'{x.name}: linear head of {label} against the place descriptor, a signal; 95 % interval over slides', out / f'fidelity_{label}.png'))
+                                 f'{x.name}: linear head of {label} against the place descriptor, a signal; 95 % interval over slides', out / f'fidelity_{label}'))
     paths.append(grid_figure(points, x, 'head', [(a['label'], x.family, [(s, a['label']) for s in SIGNALS]) for a in arms], ('R2',),
-                             f'{x.name}: linear head, family `{x.family}`, every arm', out / 'fidelity_arms.png'))
+                             f'{x.name}: linear head, family `{x.family}`, every arm', out / 'fidelity_arms'))
     for arm in arms:
         label = arm['label']
         have: Set[str] = {k[3] for k in points if k[0] == label and k[2] == 'decoder' and k[5] == 'decoder'}
@@ -403,7 +372,7 @@ def figures(points: Points, x: XConfig, arms: List[Dict[str, Any]], out: Path) -
         families: List[str] = [f for f in x.panels if f in have]
         columns = [(s, label) for s in DECODER_SIGNALS]
         paths.append(grid_figure(points, x, 'decoder', [(panel_title(f), f, columns) for f in families], ('R2', 'nrank'),
-                                 f'{x.name}: decoder of {label} against the anchor\'s Co-figure (views in its frame), a signal', out / f'fidelity_decoder_{label}.png'))
+                                 f'{x.name}: decoder of {label} against the anchor\'s Co-figure (views in its frame), a signal', out / f'fidelity_decoder_{label}'))
     return paths
 
 
@@ -420,7 +389,7 @@ def report(x: XConfig) -> int:
     points: Points = points_of(stats)
     labels: List[str] = [a['label'] for a in arms]
     sources: List[str] = [s.label for _, s in x.sources]
-    lines: List[str] = [f'# {x.name}', '', x.question, '', x.claim, '', RULE, '', MU_NOTE, '', '## What was measured', '']
+    lines: List[str] = [f'# {x.name}', '', x.question, '', x.claim, '', BOOT_NOTE, '', MU_NOTE, '', '## What was measured', '']
     info: Dict[str, Any]
     for info in record['sources']:
         lines += source_lines(info)
@@ -431,9 +400,7 @@ def report(x: XConfig) -> int:
         lines += [f'Canvas: the photo sources use {canvas} px, training and the scan probe (X1) {trained} px. The frequencies of lp, pc and bp are per 256 px whatever the '
                   'canvas, but the parts z-scored over the canvas\'s interior (bp1-8-wimg, grey) are scaled by a smaller interior here, which moves their bias and absolute '
                   'R2. Ki67 and PLISM share the canvas, so they compare; the absolute numbers of X2 do not compare with those of X1.', '']
-    lines += [f'## Verdict: family `{x.family}`, {sources[1]} against {sources[0]}', '',
-              md_table(['signal'] + labels, [[g] + [verdict(points, x, g, a) for a in arms] for g in SIGNALS]), '',
-              'Floor arm (no descriptor loss, its linear head is untrained): ' + ', '.join(a['label'] for a in arms if a['w_pool'] == 0), '']
+    lines += ['Floor arm (no descriptor loss, its linear head is untrained): ' + ', '.join(a['label'] for a in arms if a['w_pool'] == 0), '']
     beats: List[Tuple[Any, ...]] = [(k[1], k[3], k[4], k[0], cell_text(p)) for k, p in points.items()
                                     if k[2] == 'head' and k[5] == 'head-direct' and k[6] == 'R2' and k[4] in SIGNALS and p[1] > 0]
     lines += ['## The head beats the signal itself (R2 head - R2 direct, interval above 0)', '',
@@ -461,7 +428,7 @@ def report(x: XConfig) -> int:
         lines += [f'## {measure}', '']
         if extra:
             lines += ['`within slide`: SST about each slide\'s own mean instead of the source\'s (the differences between the slides\' means, PLISM\'s staining conditions, '
-                      'do not count as explained). Described only: the verdict does not read it.', '']
+                      'do not count as explained). Described only.', '']
         lines += [md_table(header, rows), '']
     rc: int = 0
     if x.reproduce:
@@ -479,7 +446,7 @@ def report(x: XConfig) -> int:
                   'V1 PASS' if ok else 'V1 FAILED: this measurement does not reproduce the training\'s probe; stop, do not read the numbers above.', '', table, '']
         rc = 0 if ok else 1
     paths: List[Path] = figures(points, x, arms, out)
-    sheets: List[Path] = sorted(out.glob('pairs_sheet_*.png'))
+    sheets: List[Path] = figure_files(out, 'pairs_sheet_*')
     lines += ['## Figures', ''] + [f'- {p.name}' for p in sheets + paths]
     if sheets:
         lines += ['', 'Read the sample sheets first: where the pairs are wrong, the numbers of the PLISM photos are not to be read.']

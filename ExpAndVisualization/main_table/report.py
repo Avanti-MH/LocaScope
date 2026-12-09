@@ -1,4 +1,4 @@
-"""The main table and the three ablation tables of the thesis, one table file each (tables/<name>.tsv, the columns core/screening.py documents), counted from the caches
+"""The main table and the three ablation tables, one table file each (tables/<name>.tsv, the columns core/screening.py documents), counted from the caches
 (`screening.measure`), joined with the measured numbers (core/measurements.py) and written by the layouts of core/screen_layouts.py. A line whose run is not in the cache yet
 is a TODO row; nothing waits for it.
     python -m ExpAndVisualization.main_table.report [main,stage1,stage3,vit_size|all]     -> results/main_table/<name>/{long.tsv,table.md,table_<layout>.tex}"""
@@ -78,7 +78,7 @@ def add_params(long: pd.DataFrame) -> pd.DataFrame:
 @dataclass(frozen=True)
 class MainTable:
     file: str                                          # under TABLE_DIR
-    layouts: Tuple[str, ...]                           # screen_layouts.LAYOUTS keys, the first is the thesis's
+    layouts: Tuple[str, ...]                           # screen_layouts.LAYOUTS keys, in the order table.md lists them
     measures: Tuple[str, ...] = ()                     # measurements.MEASURES keys attached before rendering
     extra: Optional[Callable[[pd.DataFrame], pd.DataFrame]] = None    # more columns the table's layout reads
 

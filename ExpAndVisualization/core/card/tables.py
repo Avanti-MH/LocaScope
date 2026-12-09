@@ -19,16 +19,16 @@ from ExpAndVisualization.core.contract import ID_SOURCE
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.table_render import tex
 
+ALL: str = 'all'          # the stratum of every query of the set: the one population a table reads (the splits add rows beside it)
 
 @dataclass(frozen=True)
 class TableSpec:
     table: str                         # TABLES key
     recipe: str                        # NEGATIVES key (the conclusions' recipe comes first in an experiment)
     rows: Tuple[str, ...] = ()         # fnmatch patterns on `feature|measure|source`; empty = every row
-    pair: Tuple[str, ...] = ()         # paired: (a, b) row ids; did: (a_c1, b_c1, a_c2, b_c2); contrast: n row ids; dose: optionally (a, b); decompose: optionally (a, b)
+    pair: Tuple[str, ...] = ()         # true_place: (the reference row id,); paired: (a, b) row ids; did: (a_c1, b_c1, a_c2, b_c2); contrast: n row ids; dose: optionally (a, b); decompose: optionally (a, b)
     stat: str = 'z'                    # dose, shift: the statistic ('z' = z and consumed; hit30 / hit100 = the share within the top K)
     dose: str = 'ncc'                  # dose: the queries.tsv column; the dose is 1 - ncc when it is ncc
-    group_weights: Tuple[Tuple[str, float], ...] = (('hard', 1.0), ('easy', 1.0))      # the population weight of a query of each group
     signs: Tuple[float, ...] = ()      # contrast: one coefficient a row id of `pair`
     frame: str = 'query'               # 'query' = the per-query frame of `per_query`; 'twin' = the per-twin frame of `per_twin`
     features: Tuple[str, ...] = ()     # gap_plane: the feature specs whose pool and twin score files are read
@@ -41,21 +41,15 @@ class TableSpec:
 
 
 def strata(pq: pd.DataFrame, spec: TableSpec) -> Dict[str, Tuple[pd.DataFrame, np.ndarray]]:
-    """The subsets of the per-query frame, each with its weight vector: every group of `spec.group_weights` (each query weighs its `qweight`), then every value of each of `spec.splits`
-    (`<column>=<value>`, each query weighs 1), then `all` (the groups' population weights x `qweight`)."""
-    gw: Dict[str, float] = dict(spec.group_weights)
-    out: Dict[str, Tuple[pd.DataFrame, np.ndarray]] = {}
-    g: str
-    for g in gw:
-        sub: pd.DataFrame = pq[pq['group'] == g]
-        out[g] = (sub, sub['qweight'].to_numpy(dtype=np.float64))
+    """The subsets of the per-query frame, each with its weight vector: ALL (every query, weight `qweight`), then every value of each of `spec.splits`
+    (`<column>=<value>`, each query weighs 1)."""
+    out: Dict[str, Tuple[pd.DataFrame, np.ndarray]] = {ALL: (pq, pq['qweight'].to_numpy(dtype=np.float64))}
     col: str
     for col in spec.splits:
         v: Any
         for v in sorted(pq[col].unique()):
             part: pd.DataFrame = pq[pq[col] == v]
             out[f'{col}={v}'] = (part, np.ones(len(part)))
-    out['all'] = (pq, pq['group'].map(gw).fillna(1.0).to_numpy(dtype=np.float64) * pq['qweight'].to_numpy(dtype=np.float64))
     return out
 
 
@@ -375,7 +369,7 @@ DID_SIGNS: Tuple[float, ...] = (1.0, -1.0, -1.0, 1.0)
 
 
 def contrast_label(signs: Sequence[float], pair: Sequence[str]) -> str:
-    """The `row` label of a contrast table: `<sign> <row id>` for each term (the one place that writes it; a verdict and a figure look the row up by it)."""
+    """The `row` label of a contrast table: `<sign> <row id>` for each term (the one place that writes it; a figure looks the row up by it)."""
     return ' '.join(f'{s:+g} {r}' for s, r in zip(signs, pair))
 
 
@@ -543,6 +537,76 @@ def shift_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+TRUE_PLACE_BINS: np.ndarray = np.linspace(-1.0, 1.0, 101)          # the overlap's histogram: bins of width 0.02 over the cosine's range
+TRUE_PLACE_QS: Tuple[float, ...] = (0.1, 0.25, 0.5, 0.75, 0.9)
+TRUE_PLACE_NAN: Dict[str, float] = {'n_paired': np.nan, 'd_mean': np.nan, 'd_lo': np.nan, 'd_hi': np.nan, 'overlap': np.nan, 'overlap_lo': np.nan, 'overlap_hi': np.nan}
+
+
+def unit_histograms(x: np.ndarray, w: np.ndarray, code: np.ndarray, units: int) -> np.ndarray:
+    """float [units, len(TRUE_PLACE_BINS) - 1]: the weighted histogram of `x` of each unit (`code` = the unit of each value, as `Boot.code`); a value outside the bins
+    goes to the nearest end bin. Non-finite x or w <= 0 are left out."""
+    ok: np.ndarray = np.isfinite(x) & (w > 0)
+    b: np.ndarray = np.clip(np.digitize(x[ok], TRUE_PLACE_BINS) - 1, 0, len(TRUE_PLACE_BINS) - 2)
+    out: np.ndarray = np.zeros((units, len(TRUE_PLACE_BINS) - 1))
+    np.add.at(out, (code[ok], b), w[ok])
+    return out
+
+
+def overlap_coefficient(ha: np.ndarray, hb: np.ndarray) -> np.ndarray:
+    """sum over the bins of min(ha / sum ha, hb / sum hb), along the last axis (NaN where a histogram is empty): 1 = the same distribution, 0 = disjoint."""
+    with np.errstate(invalid='ignore', divide='ignore'):
+        return np.minimum(ha / ha.sum(-1, keepdims=True), hb / hb.sum(-1, keepdims=True)).sum(-1)
+
+
+@table('true_place', note='s_pos = the query\'s score at its true place (the right quarter turn, centre-aligned): the position is known, so it describes how alike the '
+                          'domains are to the scorer, it is not a search result. For a window scorer with a cosine per tile and the mean (slidewin) it is the FM cosine '
+                          'between the image and the scan at the true place. d = row - reference per query (the queries both have); overlap = the overlap coefficient of '
+                          'the two weighted histograms (bins 0.02) on those queries; intervals: 95 % slide bootstrap.')
+def true_place_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
+    """Per row of `spec.rows` (and stratum): n, slides, eff_slides, the weighted p10 / p25 / p50 / p75 / p90 and mean of s_pos with the mean's interval; against the
+    reference row `spec.pair[0]` (not on the reference itself): n_paired, d_mean with its interval, overlap with its interval. Columns: row, col, reference, n, slides,
+    eff_slides, p10, p25, p50, p75, p90, mean, mean_lo, mean_hi, n_paired, d_mean, d_lo, d_hi, overlap, overlap_lo, overlap_hi."""
+    if len(spec.pair) != 1:
+        raise ValueError(f'true_place: pair = (the reference row id,), got {spec.pair}')
+    ref: str = spec.pair[0]
+    sub0: pd.DataFrame = pq[pq['recipe'] == spec.recipe]
+    ids: List[str] = select_rows(sub0, spec)
+    require_rows(pq, ids + [ref], spec.recipe)
+    out: List[Dict[str, Any]] = []
+    st: str
+    for st, (sub, w) in strata(sub0, spec).items():
+        rid: str
+        for rid in ids:
+            m: np.ndarray = (sub['row'] == rid).to_numpy()
+            f: pd.DataFrame = sub[m]
+            x: np.ndarray = f['s_pos'].to_numpy(dtype=np.float64)
+            boot: Boot = Boot(f['slide'].to_numpy())
+            row: Dict[str, Any] = {'row': rid, 'col': st, 'reference': ref, **counts_columns(boot, len(f))}
+            row.update({f'p{int(round(100 * q))}': v for q, v in zip(TRUE_PLACE_QS, wquantile(x, w[m], TRUE_PLACE_QS))})
+            row['mean'] = wmean(x, w[m])
+            row['mean_lo'], row['mean_hi'] = boot.interval(x, w[m])
+            row.update(TRUE_PLACE_NAN)
+            if rid != ref:
+                fa: pd.DataFrame
+                fb: pd.DataFrame
+                wa: np.ndarray
+                fa, fb, wa = aligned(sub, rid, ref, w)                    # the queries both rows have, same order, the row's weights
+                xa: np.ndarray = fa['s_pos'].to_numpy(dtype=np.float64)
+                xb: np.ndarray = fb['s_pos'].to_numpy(dtype=np.float64)
+                ok: np.ndarray = np.isfinite(xa) & np.isfinite(xb)
+                bp: Boot = Boot(fa['slide'].to_numpy())
+                d: np.ndarray = xa - xb
+                ha: np.ndarray = unit_histograms(np.where(ok, xa, np.nan), wa, bp.code, len(bp.names))
+                hb: np.ndarray = unit_histograms(np.where(ok, xb, np.nan), wa, bp.code, len(bp.names))
+                res: np.ndarray = overlap_coefficient(bp.counts @ ha, bp.counts @ hb)            # one value a resample
+                res = res[np.isfinite(res)]
+                row.update(n_paired=float(ok.sum()), d_mean=wmean(d, wa), overlap=float(overlap_coefficient(ha.sum(0), hb.sum(0))))
+                row['d_lo'], row['d_hi'] = bp.interval(d, wa)
+                row['overlap_lo'], row['overlap_hi'] = (tuple(float(v) for v in np.percentile(res, Z95)) if len(res) else (np.nan, np.nan))
+            out.append(row)
+    return pd.DataFrame(out)
+
+
 def long_table(frames: Sequence[Tuple[str, pd.DataFrame]]) -> pd.DataFrame:
     """All the tables one below the other: the columns row, col, stage3 (= the table's name), then the numbers of each."""
     longs: List[pd.DataFrame] = []
@@ -557,7 +621,7 @@ def long_table(frames: Sequence[Tuple[str, pd.DataFrame]]) -> pd.DataFrame:
 
 
 def lookup(long: pd.DataFrame, stage3: str, row: str, col: str) -> Optional[pd.Series]:
-    """The line of the long table for table `stage3`, row id `row` and stratum `col`; None where there is none (a verdict reads its numbers through this)."""
+    """The line of the long table for table `stage3`, row id `row` and stratum `col`; None where there is none."""
     hit: pd.DataFrame = long[(long['stage3'] == stage3) & (long['row'] == row) & (long['col'] == col)]
     return hit.iloc[0] if len(hit) else None
 
