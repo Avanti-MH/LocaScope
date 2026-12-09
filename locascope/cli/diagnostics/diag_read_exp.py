@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import hashlib
 import math
 import os
 import random
@@ -64,6 +63,7 @@ import torch
 from pathlib import Path
 
 from locascope.paths import job_result_dir   # noqa: E402
+from locascope.core.config.ConfigIdentity import digest                     # noqa: E402
 
 
 from locascope.core.slides.AccessDatasets import locate                                     # noqa: E402
@@ -576,7 +576,7 @@ def load_crops(path: str, wsi: SafeSlide) -> List[CropRead]:
 
 
 def _digest(img: Optional[np.ndarray]) -> str:
-    return 'none' if img is None else hashlib.blake2b(img.tobytes()).hexdigest()
+    return 'none' if img is None else digest(img)
 
 
 def _crop_direct(reader: SlideReader, wsi: SafeSlide, c: CropRead) -> Tuple[str, float, float]:
@@ -623,8 +623,8 @@ def _replay(crops: List[CropRead], workers: int, read_one: Callable[[CropRead], 
                 after: Dict[str, int] = stats()
                 for key, v in after.items():
                     rose[kind][key] = rose[kind].get(key, 0) + v - before.get(key, 0)
-                for i, (digest, rs, rz) in zip(part, got):
-                    digests[i] = digest
+                for i, (crop_digest, rs, rz) in zip(part, got):
+                    digests[i] = crop_digest
                     secs[i] = (rs, rz)
     return wall, digests, secs, rose
 

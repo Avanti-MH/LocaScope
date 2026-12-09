@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import copy
 import threading
+import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -309,6 +310,7 @@ class GridRead:
 
     def __init__(self, blocks: _Blocks, workers: int, kind: str = 'processes'):
         self._blocks, self.workers, self.kind = blocks, int(workers), kind
+        self.wait_s: float = 0.0
 
     def __len__(self) -> int:
         return len(self._blocks.plan)
@@ -329,7 +331,15 @@ class GridRead:
         return n
 
     def __iter__(self) -> Iterator[GridBlock]:
-        for blocks in WORKER_KINDS[self.kind](self._blocks, self.workers, None, _identity):
+        items: Iterator[List[GridBlock]] = iter(WORKER_KINDS[self.kind](self._blocks, self.workers, None, _identity))
+        self.wait_s = 0.0                                   # seconds spent waiting for the next item
+        while True:
+            started: float = time.perf_counter()
+            try:
+                blocks: List[GridBlock] = next(items)
+            except StopIteration:
+                return
+            self.wait_s += time.perf_counter() - started
             yield from blocks
 
 

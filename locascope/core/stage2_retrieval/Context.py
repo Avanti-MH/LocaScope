@@ -350,7 +350,16 @@ def encode_level(reader: Any, levels: SlideLevels, level: int, encoder: Any, dev
     if features is None:
         blocks: Any = reader.read_grid(regions, grids, ds, tile=levels.tile_size, offset=levels.overlap,
                                        level=int(level))
+        import time                                               # noqa: PLC0415
+        from locascope.host.memory import vram                    # noqa: PLC0415
+        started: float = time.perf_counter()
         features = WsiFeaturesMap.from_grid_read(blocks, regions, grids, encoder, **geo)
+        took: float = time.perf_counter() - started
+        # the consumer waits for a block while the device may still be working on the batch before: `waited` is an upper
+        # bound of the time lost to reading
+        print(f'    stage 2 encode: level {int(level)}  {blocks.n_tiles:,} tiles in {took:.1f} sec = '
+              f'{blocks.n_tiles / max(took, 1e-9):.0f} tile/s  waited {blocks.wait_s:.1f} sec for blocks  {vram()}',
+              flush=True)
         if feature_store is not None:
             feature_store.save(features)
     tensors: List[Tuple[torch.Tensor, torch.Tensor]] = [(fm.main_feature_grid(), fm.overlap_feature_grid())

@@ -396,7 +396,8 @@ def t_a_coae_name_builds_its_trunk_config() -> None:
     assert isinstance(cfg, CoaeEncoderConfig) and cfg.fm == 'uni2' and cfg.pooling == ''
     assert cfg.weights == coae_weights('xP2', 'uni2') and cfg.checkpoints() == (cfg.weights,)
     assert encoder_config('uni2').checkpoints() == ()
-    assert cfg.own_tile == 256 and encoder_config('uni2').own_tile == 256 and encoder_config('uni2').for_tile(256) is encoder_config('uni2')
+    uni2: Any = encoder_config('uni2')
+    assert cfg.own_tile == 256 and uni2.own_tile == 256 and uni2.for_tile(256) is uni2
     from locascope.core.backbones.Uni2 import UNI_ARCH, _TIMM_KWARGS
     uni_cfg: Any = encoder_config('UniCoAE+xP2')
     assert isinstance(uni_cfg, CoaeEncoderConfig) and uni_cfg.fm == 'uni' and uni_cfg.pooling == '' and uni_cfg.own_tile == 224
