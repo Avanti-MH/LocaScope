@@ -18,15 +18,16 @@
 #    TESTS="retriever,config,stage2" sbatch deploy/slurm/TestSuite.sh
 #    LOCASCOPE_ROOT=<another checkout> TESTS=... sbatch -J Exp<Name> <that checkout>/deploy/slurm/TestSuite.sh   # run a copy, not the repo
 #    TESTS="retriever:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh     # name:sub1,sub2 = only those subsets
-#    TESTS=all,weights,deep sbatch -t 04:00:00 deploy/slurm/TestSuite.sh                 # every tier of every suite; the estimate must fit -t
+#    TESTS=all,weights sbatch -t 04:00:00 deploy/slurm/TestSuite.sh                      # every suite, base and weights tiers; the estimate must fit -t
+#    TEST_DATA=<file> TESTS=stages,readpath sbatch deploy/slurm/TestSuite.sh             # the data steps too: the file names the data (KEY=VALUE, tests/suites.py DATA_KNOBS)
 #    TESTS=all sbatch -t <time> deploy/slurm/TestSuite.sh                                # base tier only: nothing outside the repo
 #
 #  Suites: coae simgpu hestft routing retriever ladder datasets ainn analyze config stages patching
 #          readpath store tissuemask, and stage2 (= retriever + config + the stage 1+2 run of stages).
-#  Tiers (tests/suites.py TIERS): base / weights / deep; a named suite runs all its tiers.
+#  Tiers (tests/suites.py TIERS): base always; weights with the weights token; data only on the data the user names.
 #  Each suite prints its own ALL PASS / FAILED (exit N), one failing suite does not stop the next; a table at the end,
 #  and the last line of the log is ALL PASS or FAILED (exit N). The estimated minutes of the chosen suites are printed first
-#  and the job stops if they exceed its time limit. The suites' knobs (DATASET, ENCODER, SLIDES, ...) are
+#  and the job stops if they exceed its time limit. The suites' knobs (ENCODER, LEVELS, ...; the data knobs: <SUITE>_<NAME>) are
 #  environment variables, listed in tests/suites.py with the suite that owns them.
 #
 #  The environment is the union of what the suites need: modules, conda env, _env.sh (HF_HOME, WANDB_DIR, PYTHONPATH), and

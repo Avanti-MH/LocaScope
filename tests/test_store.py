@@ -717,9 +717,8 @@ def main() -> int:
                     help='also measure live against cached on real tiles')
     ap.add_argument('--only-model', action='store_true',
                     help='skip the unit tests (implies --with-model)')
-    ap.add_argument('--slides', nargs='+', default=['BRACS_1411', 'S1104233,G7E,110208'],
-                    help='slide NAMES, resolved by AccessDatasets. The defaults '
-                         'have a hest mask in result/cache/Masks')
+    ap.add_argument('--slides', nargs='+', default=None,
+                    help='slide NAMES, resolved by AccessDatasets: needed by --with-model / --only-model')
     ap.add_argument('--seg', default='hest', help='mask recipe (MASK_RECIPES)')
     ap.add_argument('--mask-cache-job', default=None,
                     help='whose mask cache to read and fill: result/cache/<this>_'
@@ -730,6 +729,8 @@ def main() -> int:
     ap.add_argument('--batch-size', type=int, default=64)
     ap.add_argument('--seed', type=int, default=0)
     args = ap.parse_args()
+    if (args.with_model or args.only_model) and not args.slides:
+        ap.error('--slides is needed by --with-model / --only-model')
 
     status = 0
     if not args.only_model:

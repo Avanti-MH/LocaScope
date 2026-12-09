@@ -7,8 +7,10 @@ variables its commands need, and a rough duration. One job runs any list of them
 
     TESTS="retriever,config,stage2" sbatch deploy/slurm/TestSuite.sh
     TESTS="retriever:test_context,test_naming,config" sbatch deploy/slurm/TestSuite.sh
-    TESTS=all,weights,deep sbatch -t 04:00:00 deploy/slurm/TestSuite.sh
-    python tests/suites.py --tests all          # on a PC: base only
+    TESTS=all,weights sbatch -t 04:00:00 deploy/slurm/TestSuite.sh
+    TEST_DATA=<file> TESTS=stages,readpath sbatch deploy/slurm/TestSuite.sh
+    python tests/suites.py --tests all          # the base steps of every suite
+    python tests/suites.py --tests stages --data <file>
     python tests/suites.py --list
 
 `name:sub1,sub2` runs only those subsets of a suite. A token after `name:` is a subset when the suite
@@ -16,19 +18,21 @@ knows it, else it starts the next suite; a subset that is also a suite's name th
 stays a subset, so put such a suite first or write `store:` for it.
 
 Every step says what it needs, its tier (`TIERS`): base (nothing outside the repo), weights (model weights, no slide),
-deep (real slides, photos, dataset roots, result/ lists). `all` = the base steps of every suite; `weights` and `deep` =
-the steps of that tier alone; the three tokens combine into one pass (`all,weights,deep` = everything). A named suite or
-subset runs all its tiers. A heavy step may have a `fallback`, the lighter run of the same file: when the step's own tier
-is chosen it runs and the fallback does not; when only the fallback's tier is chosen the fallback runs. `--plan` prints
-the steps and runs nothing.
+data (slides, photos, dataset roots). Base steps always run. Weights steps run when --tests holds `weights`. A data step runs
+only on the data the user names: its knob in `DATA_KNOBS` (`<SUITE>_<NAME>`, an environment variable or a line of the file
+`--data` / `TEST_DATA` gives; the repo holds no data name). `all` = every suite. A heavy step may have a `fallback`, the lighter
+run of the same file: when the step cannot run, the fallback runs instead. What was left out is listed in the skipped table with
+what to give. `--plan` prints the steps and runs nothing.
 
-Knobs (DATASET, ENCODER, SLIDES, ...) are read from the environment. Two suites that share a knob name
-(ENCODER, SLIDES, LEVELS, SEG, TILES: store, ainn, readpath, tissuemask) are told apart by the suite's prefix:
-`STORE_ENCODER` beats `ENCODER` for the store suite. The knobs of one suite are listed in its plan function.
+The other knobs (ENCODER, LEVELS, ...) are read from the environment. Two suites that share a knob name
+(ENCODER, LEVELS, SEG, TILES: store, ainn, readpath, tissuemask) are told apart by the suite's prefix:
+`STORE_ENCODER` beats `ENCODER` for the store suite. The knobs of one suite are listed in its plan function. A data knob has
+its prefixed form alone.
 
 A suite never stops the next one: each prints its own `ALL PASS` / `FAILED (exit N)`, then a table (suite, result, seconds)
-and the last line of the log, `ALL PASS` or `FAILED (exit N)`. A step that is identical to one already run in this job
-(same command, same environment) is skipped, so `retriever,stage2` does not run the retriever files twice.
+and the last line of the log, `ALL PASS` or `FAILED (exit N)`. A suite none of whose steps ran is SKIPPED in the table. A step
+that is identical to one already run in this job (same command, same environment) is skipped, so `retriever,stage2` does not
+run the retriever files twice.
 """
 
 from __future__ import annotations
@@ -59,29 +63,34 @@ def _load_paths() -> ModuleType:
 
 
 PATHS: ModuleType = _load_paths()
-KI67: str = os.path.join(PATHS.DATASETS_DIR, 'Ki67_with_photo')
 
 
 TIERS: Dict[str, str] = {
     'base': 'needs nothing outside the repo: synthetic images, stand-in slides and encoders, temporary directories',
-    'weights': 'needs model weights (or their first download); no slide',
-    'deep': 'needs real slides, photos, dataset roots or result/ lists and caches (and maybe weights)',
+    'weights': 'needs model_weights/ (the foundation models, the learned matchers, the deployed checkpoints) or their first download; '
+               'no slide. Runs when --tests holds `weights`',
+    'data': 'needs slides, photos or dataset roots (and maybe weights). Runs only on the data the user names (DATA_KNOBS)',
 }
-#: a token of --tests that selects a tier of every non-composite suite; `all` keeps its name and means the base tier
-TIER_TOKENS: Dict[str, str] = {'all': 'base', 'weights': 'weights', 'deep': 'deep'}
-ALL_TIERS: FrozenSet[str] = frozenset(TIERS)
+#: the token of --tests that selects every non-composite suite
+ALL_TOKEN: str = 'all'
+#: the token of --tests that lets the weights tier run, for every suite of the run
+WEIGHTS_TOKEN: str = 'weights'
+#: the tiers that need no word from the user: base; and data, whose steps exist as commands only when their data was named
+ALWAYS_TIERS: FrozenSet[str] = frozenset({'base', 'data'})
 
 
 @dataclass(frozen=True)
 class Step:
     """One command of a suite: `python -u <argv>` with `env` added to the job's environment. `tier` is what it needs (TIERS);
-    `fallback` is the lighter step run instead when `tier` is not chosen but the fallback's tier is (the same file, the parts
-    that need less)."""
+    `fallback` is the lighter step run instead when this one cannot run (its tier is not chosen, or `skip` is set): the same
+    file, the parts that need less. A step with `skip` is never run."""
     label: str
     argv: Tuple[str, ...] = ()
     env: Dict[str, str] = field(default_factory=dict)
     mkdir: str = ''            # a directory to create first (a result directory the command writes into)
     error: str = ''            # not a command: a step that could not be built (counts as a failure, the suite goes on)
+    skip: str = ''             # not a command: what this step needs was not named; the text says what to give. Never a failure:
+                               # it is listed as skipped and its fallback runs
     tier: str = 'base'
     fallback: Optional[Step] = None
 
@@ -109,6 +118,54 @@ def knob(env: Dict[str, str], suite: str, name: str, default: str) -> str:
     if prefixed in env:
         return env[prefixed]
     return env.get(name, default)
+
+
+#: every knob that names data, with what its value is. Read by `data_knob` alone: prefixed, never defaulted.
+DATA_KNOBS: Dict[str, str] = {
+    'STAGES_DATASET': 'an AccessDatasets id (registered or @<name>): the --stages run draws its slide and FoV from it',
+    'READPATH_SLIDES': 'slide names, space separated: the slide reader, camera and FoV supply on each',
+    'STORE_SLIDES': 'slide names, space separated: test_store.py --with-model',
+    'TISSUEMASK_WSI_NAME': 'one slide name: the figure of test_tissue_mask.py',
+    'PATCHING_QUERY': 'the path of a photo: the real-query container check',
+    'PATCHING_ROI': 'the path of an RoI image: the real-RoI container check',
+    'SIMGPU_DATASET': 'an AccessDatasets id: the scan of its first slide gives the real canvases of test_sim_gpu.py',
+    'COAE_REGISTERED_DATA': '1 = the registered datasets CoAE trains and probes on are on this machine (test_coae_slide.py)',
+    'DATASETS_REGISTERED_DATA': '1 = the registered dataset roots are on this machine (test_access_datasets.py, every section)',
+}
+
+
+def data_knob(env: Dict[str, str], suite: str, name: str) -> str:
+    """The data the user named for `suite`: `<SUITE>_<NAME>`, '' when not named. The prefixed name alone and no default:
+    a job's own variable of the same short name (SLIDES, DATASET) is not test data, and the repo names none."""
+    key: str = f'{suite.upper()}_{name}'
+    if key not in DATA_KNOBS:
+        raise KeyError(f'{key} is not a data knob; known: {" ".join(DATA_KNOBS)}')
+    return env.get(key, '')
+
+
+def not_named(suite: str, *names: str) -> str:
+    """The `skip` text of a step whose data was not named: which knobs to give."""
+    return 'no data named; give ' + ' or '.join(f'{suite.upper()}_{n}=<{DATA_KNOBS[f"{suite.upper()}_{n}"]}>' for n in names)
+
+
+def load_data_file(path: str) -> Dict[str, str]:
+    """A file of KEY=VALUE lines (blank lines and lines starting with # left out; the value is the rest of the line as it is, spaces
+    and commas included). SystemExit on a missing file or a line without '='."""
+    out: Dict[str, str] = {}
+    if not os.path.isfile(path):
+        raise SystemExit(f'--data {path}: no such file')
+    with open(path) as handle:
+        for number, line in enumerate(handle, start=1):
+            text: str = line.strip()
+            if not text or text.startswith('#'):
+                continue
+            if '=' not in text:
+                raise SystemExit(f'{path}:{number}: not KEY=VALUE: {text}')
+            key: str
+            value: str
+            key, value = text.split('=', 1)
+            out[key.strip()] = value.strip()
+    return out
 
 
 def job_result_dir(env: Dict[str, str]) -> str:
@@ -144,12 +201,16 @@ CUDNN_QUIET: Dict[str, str] = {'PYTHONWARNINGS': 'ignore:Plan failed with a cudn
 
 
 def simgpu_step(env: Dict[str, str], label: str) -> Step:
-    """test_sim_gpu: real scan canvases (one slide, its uni2_pca mask: deep); without deep, the synthetic canvases alone."""
+    """test_sim_gpu: real scan canvases of the dataset the user names (SIMGPU_DATASET); without it, the synthetic canvases alone."""
     out: str = job_result_dir(env)
     run_env: Dict[str, str] = {**OMP1, **CUDNN_QUIET, 'COAE_SIM_OUT': out}
+    dataset: str = data_knob(env, 'simgpu', 'DATASET')
     lite: Step = Step(label=f'{label}  (synthetic canvases)', argv=('tests/TestCoAE/test_sim_gpu.py',),
-                      env={**run_env, 'COAE_SIM_REAL': '0'}, mkdir=out)
-    return Step(label=label, argv=('tests/TestCoAE/test_sim_gpu.py',), env=run_env, mkdir=out, tier='deep', fallback=lite)
+                      env={**run_env, 'COAE_SIM_DATASET': ''}, mkdir=out)
+    if not dataset:
+        return Step(label=label, skip=not_named('simgpu', 'DATASET'), tier='data', fallback=lite)
+    return Step(label=f'{label}  (real canvases: {dataset})', argv=('tests/TestCoAE/test_sim_gpu.py',),
+                env={**run_env, 'COAE_SIM_DATASET': dataset}, mkdir=out, tier='data', fallback=lite)
 
 
 def plan_coae(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
@@ -161,8 +222,11 @@ def plan_coae(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
         elif s == 'simgpu':
             steps.append(simgpu_step(env, '1b test_sim_gpu'))
         elif s == 'slide':
-            steps.append(Step(label='2 test_coae_slide', argv=('tests/TestCoAE/test_coae_slide.py',), env={**OMP1, **CUDNN_QUIET},
-                              tier='deep'))
+            label: str = '2 test_coae_slide'
+            if data_knob(env, 'coae', 'REGISTERED_DATA') != '1':
+                steps.append(Step(label=label, skip=not_named('coae', 'REGISTERED_DATA'), tier='data'))
+            else:
+                steps.append(Step(label=label, argv=('tests/TestCoAE/test_coae_slide.py',), env={**OMP1, **CUDNN_QUIET}, tier='data'))
     return steps
 
 
@@ -211,14 +275,15 @@ def plan_ainn(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 
 def plan_config(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """tests/<name>.py, flat: the config identity, the config's arguments, phasetiles' edge_px, the weights registry; in the
-    deep tier also the deployed weights files (model_weights/)."""
+    weights tier also the deployed weights files (model_weights/)."""
     return [Step(label=t, argv=(f'tests/{t}.py',)) for t in subs] + [
-        Step(label='test_weights_deployed', argv=('tests/test_weights_deployed.py',), tier='deep')]
+        Step(label='test_weights_deployed', argv=('tests/test_weights_deployed.py',), tier='weights')]
 
 
 def plan_store(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """test_cache.py, then test_store.py. Knobs: WITH_MODEL=1, ONLY_MODEL=1, ENCODER (uni2), TILES (200), MASK_CACHE_JOB (Masks;
-    empty = this job's own cache, segmenting what it does not find), SEG, SLIDES, LEVELS (space separated)."""
+    empty = this job's own cache, segmenting what it does not find), SEG, LEVELS (space separated), STORE_SLIDES (data: needed by
+    WITH_MODEL / ONLY_MODEL)."""
     model: bool = knob(env, 'store', 'WITH_MODEL', '0') == '1' or knob(env, 'store', 'ONLY_MODEL', '0') == '1'
     args: List[str] = []
     if knob(env, 'store', 'WITH_MODEL', '0') == '1':
@@ -232,7 +297,7 @@ def plan_store(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     seg: str = knob(env, 'store', 'SEG', '')
     if seg:
         args += ['--seg', seg]
-    slides: str = knob(env, 'store', 'SLIDES', '')
+    slides: str = data_knob(env, 'store', 'SLIDES')
     if slides:
         args += ['--slides', *slides.split()]
     levels: str = knob(env, 'store', 'LEVELS', '')
@@ -244,10 +309,13 @@ def plan_store(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
             steps.append(Step(label='test_cache.py', argv=('tests/test_cache.py',)))
         elif s == 'store':
             full: Step = Step(label='test_store.py ' + ' '.join(args), argv=('tests/test_store.py', *args))
-            if model:                                                              # the model runs are deep; their light run: the units
+            if model:                                                              # the model runs are data; their light run: the units
                 unit: Optional[Step] = (None if knob(env, 'store', 'ONLY_MODEL', '0') == '1'
                                         else Step(label='test_store.py  (units)', argv=('tests/test_store.py',)))
-                full = replace(full, tier='deep', fallback=unit)
+                if not slides:
+                    full = Step(label='test_store.py  (live against cached)', skip=not_named('store', 'SLIDES'), tier='data', fallback=unit)
+                else:
+                    full = replace(full, tier='data', fallback=unit)
             steps.append(full)
     return steps
 
@@ -255,26 +323,25 @@ def plan_store(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
 def plan_patching(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """test_patching_lib.py, one command with `--only <sections>`; every section gets every argument. Figures: result/<job name>/."""
     size: str = '128'
-    query: str = f'{KI67}/S1104360_G7E_110208_mrxs/S1104360_ki67/2.bmp'
-    roi: str = os.path.join(PATHS.DATASETS_DIR, 'histoimage.na.icar.cnr.it/BRACS_RoI/latest_version/test/0_N/BRACS_264_N_5.png')
+    query: str = data_knob(env, 'patching', 'QUERY')
+    roi: str = data_knob(env, 'patching', 'ROI')
+    label: str = 'test_patching_lib  sections: ' + ' '.join(subs)
     common: Tuple[str, ...] = ('tests/test_patching_lib.py', '--only', *subs, '--size', size, '--tile', size, '--rsize', '256')
-    lite: Step = Step(label='test_patching_lib  sections: ' + ' '.join(subs) + '  (synthetic)',
-                      argv=(*common, '--query', '', '--roi', ''))
-    return [Step(label='test_patching_lib  sections: ' + ' '.join(subs), argv=(*common, '--query', query, '--roi', roi),
-                 tier='deep', fallback=lite)]
+    lite: Step = Step(label=label + '  (synthetic)', argv=(*common, '--query', '', '--roi', ''))
+    if not query and not roi:
+        return [Step(label=label + '  (real query / RoI)', skip=not_named('patching', 'QUERY', 'ROI'), tier='data', fallback=lite)]
+    return [Step(label=label, argv=(*common, '--query', query, '--roi', roi), tier='data', fallback=lite)]
 
 
 def plan_readpath(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """The slide reader, the camera, the FoV supply, on two slides. The subsets are test_camera's sections for the slide run
-    (sensor reach map seed augment fingerprint codec; none = all). Knobs: SLIDES (space separated names), LEVELS (0 1),
-    CAMERA_LEVEL (1), SEED (0), SHOTS (5), NO_SLIDES=1. The slide-free steps are base, every slide's step is deep."""
-    slides: str = knob(env, 'readpath', 'SLIDES', '') or 'BRACS_1003694 S1104233,G7E,110208'
+    """The slide reader, the camera, the FoV supply, on the slides the user names. The subsets are test_camera's sections for the slide run
+    (sensor reach map seed augment fingerprint codec; none = all). Knobs: READPATH_SLIDES (data, space separated names), LEVELS (0 1),
+    CAMERA_LEVEL (1), SEED (0), SHOTS (5). The slide-free steps are base, every slide's step is data."""
+    slides: str = data_knob(env, 'readpath', 'SLIDES')
     levels: str = knob(env, 'readpath', 'LEVELS', '') or '0 1'
     camera_level: str = knob(env, 'readpath', 'CAMERA_LEVEL', '') or '1'
     seed: str = knob(env, 'readpath', 'SEED', '') or '0'
     shots: str = knob(env, 'readpath', 'SHOTS', '') or '5'
-    if knob(env, 'readpath', 'NO_SLIDES', '0') == '1':
-        slides = ''
     camera_args: List[str] = ['--only', *subs] if subs else []
     steps: List[Step] = [
         Step(label='test_read_geometry.py', argv=('tests/test_read_geometry.py',)),
@@ -283,26 +350,29 @@ def plan_readpath(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     ]
     # SafeSlide against a slide with a known hole: not run -- no slide on nano4 has a scanner hole;
     # run tests/test_safe_slide.py --wsi <path> --bad-x .. by hand when one turns up.
+    if not slides:
+        steps.append(Step(label='each slide: test_slide_reader, test_camera, test_fov_supply', skip=not_named('readpath', 'SLIDES'),
+                          tier='data'))
     for name in slides.split():
         try:
             path: str = locate_path(name)
         except KeyError as exc:
-            steps.append(Step(label=name, error=f'could not resolve {name}: {exc}', tier='deep'))
+            steps.append(Step(label=name, error=f'could not resolve {name}: {exc}', tier='data'))
             continue
         for lv in levels.split():
             steps.append(Step(label=f'{name}: test_slide_reader level {lv}',
-                              argv=('tests/test_slide_reader.py', '--wsi', path, '--level', lv), tier='deep'))
+                              argv=('tests/test_slide_reader.py', '--wsi', path, '--level', lv), tier='data'))
         steps.append(Step(label=f'{name}: test_camera level {camera_level}',
                           argv=('tests/test_camera.py', '--wsi', path, '--level', camera_level, '--seed', seed, '--shots', shots, *camera_args),
-                          tier='deep'))
+                          tier='data'))
         steps.append(Step(label=f'{name}: test_fov_supply level {camera_level}',
-                          argv=('tests/test_fov_supply.py', '--wsi', path, '--level', camera_level), tier='deep'))
+                          argv=('tests/test_fov_supply.py', '--wsi', path, '--level', camera_level), tier='data'))
     return steps
 
 
 def plan_tissuemask(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """test_uni2_pca_seg without a slide, then test_tissue_mask on one slide: one figure per --seg recipe.
-    Knobs: WSI_NAME (S1104233,G7E,110208; put it in the shell, not in --export: the commas), SEG (hsv hest uni2_pca),
+    Knobs: TISSUEMASK_WSI_NAME (data; a name with commas: give it in the shell or in the --data file, not in --export), SEG (hsv hest uni2_pca),
     PCA_FIT_TILES (1000 = the production mask), OPS (--ops | --no-ops), OPS_PATCH_TILE, OPS_PATCH_DS, SWEEP (--sweep | --no-sweep),
     SWEEP_DS, TILING (--tiling | --no-tiling), TILING_DS, SEG_CHUNK_PX_SWEEP, TILING_OVERLAP, PER_ROW, DPI, FIGURE_SCALE, BBOX_LW,
     REGION_IDX (--no-region-index | --region-index)."""
@@ -312,11 +382,14 @@ def plan_tissuemask(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
             steps.append(Step(label='test_uni2_pca_seg', argv=('tests/test_uni2_pca_seg.py',)))
         elif s == 'tissue_mask':
             lite: Step = Step(label='test_tissue_mask  (synthetic)', argv=('tests/test_tissue_mask.py',))
-            wsi_name: str = knob(env, 'tissuemask', 'WSI_NAME', '') or 'S1104233,G7E,110208'
+            wsi_name: str = data_knob(env, 'tissuemask', 'WSI_NAME')
+            if not wsi_name:
+                steps.append(Step(label='test_tissue_mask', skip=not_named('tissuemask', 'WSI_NAME'), tier='data', fallback=lite))
+                continue
             try:
                 wsi: str = locate_path(wsi_name)
             except KeyError as exc:
-                steps.append(Step(label='test_tissue_mask', error=f'could not resolve {wsi_name}: {exc}', tier='deep', fallback=lite))
+                steps.append(Step(label='test_tissue_mask', error=f'could not resolve {wsi_name}: {exc}', tier='data', fallback=lite))
                 continue
 
             def k(name: str, default: str) -> str:
@@ -330,7 +403,7 @@ def plan_tissuemask(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
                 k('TILING', '--tiling'), '--tiling-ds', k('TILING_DS', '64'),
                 '--seg-chunk-px-sweep', k('SEG_CHUNK_PX_SWEEP', '16M,4M,1M'), '--tiling-overlap', k('TILING_OVERLAP', '128'),
                 '--per-row', k('PER_ROW', '4'), '--dpi', k('DPI', '600'), '--figure-scale', k('FIGURE_SCALE', '7,5'),
-                k('REGION_IDX', '--no-region-index'), '--bbox-lw', k('BBOX_LW', '0.5')), tier='deep', fallback=lite))
+                k('REGION_IDX', '--no-region-index'), '--bbox-lw', k('BBOX_LW', '0.5')), tier='data', fallback=lite))
     return steps
 
 
@@ -340,11 +413,12 @@ ONLY_TIERS: Dict[str, str] = {'learned': 'weights'}          # test_locascope_st
 def plan_stages(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """tests/test_locascope_stages.py. `run` = the --stages run (knob STAGES_RUN, 1,2,3); with FILTER_SWEEP=1 it is the
     four-way (overlap x filter) sweep at --stages 1,2 instead (that mode is what 200G+ of memory is for). The other subsets
-    are the `--only` checks (matcher stop fit ecc rot learned fullscan clock: stage 3's and the learned matchers'). Knobs: DATASET (@legacy-val),
-    RUNG (1), PICK_SEED (0), SAMPLES (100), K (11), BATCH (4096), PADDING (2), MIN_INLIERS (10), CHECK_SIMS=1, PRECISION (fp16)."""
+    are the `--only` checks (matcher stop fit ecc rot learned fullscan clock: stage 3's and the learned matchers'). Knobs: STAGES_DATASET
+    (data: the run needs it), RUNG (1), PICK_SEED (0), SAMPLES (100), K (11), BATCH (4096), PADDING (2), MIN_INLIERS (10), CHECK_SIMS=1, PRECISION (fp16)."""
     torch_home: Dict[str, str] = {'TORCH_HOME': PATHS.TORCH_HOME_DIR}    # learned matchers load weights from $TORCH_HOME/hub/checkpoints
+    dataset: str = data_knob(env, 'stages', 'DATASET')
     base: List[str] = [
-        '--dataset', knob(env, 'stages', 'DATASET', '') or '@legacy-val',
+        '--dataset', dataset,
         '--rung', knob(env, 'stages', 'RUNG', '') or '1',
         '--pick-seed', knob(env, 'stages', 'PICK_SEED', '') or '0',
         '--sensor', '1440', '1024', '--tile', '256',
@@ -363,15 +437,17 @@ def plan_stages(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     for s in subs:
         if s != 'run':
             steps.append(Step(label=f'--only {s}', argv=(script, '--only', s), env=dict(torch_home), tier=ONLY_TIERS.get(s, 'base')))
+        elif not dataset:
+            steps.append(Step(label='--stages run', skip=not_named('stages', 'DATASET'), tier='data'))
         elif knob(env, 'stages', 'FILTER_SWEEP', '0') == '1':
             for i, flags in enumerate((('--overlap', '--filter'), ('--overlap', '--no-filter'),
                                        ('--no-overlap', '--filter'), ('--no-overlap', '--no-filter')), start=1):
                 steps.append(Step(label=f'[{i}/4] {" + ".join(f[2:] for f in flags)}',
-                                  argv=(script, '--stages', '1,2', *base, *flags), env=dict(torch_home), tier='deep'))
+                                  argv=(script, '--stages', '1,2', *base, *flags), env=dict(torch_home), tier='data'))
         else:
             stages: str = env.get('STAGES_RUN', '') or '1,2,3'
             steps.append(Step(label=f'--stages {stages}', argv=(script, '--stages', stages, *base, '--overlap', '--filter'),
-                              env=dict(torch_home), tier='deep'))
+                              env=dict(torch_home), tier='data'))
     return steps
 
 
@@ -379,14 +455,16 @@ DATASETS_SCRIPT: str = 'tests/test_access_datasets.py'
 
 
 def plan_datasets(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
-    """test_access_datasets.py: every section reads the dataset roots (deep) but `pick` (made-up names), which is what runs without deep."""
+    """test_access_datasets.py: every section reads the dataset roots (data) but `pick` (made-up names), which is what runs without them."""
     lite: Step = Step(label='test_access_datasets --only pick', argv=(DATASETS_SCRIPT, '--only', 'pick'))
-    return [Step(label='test_access_datasets', argv=(DATASETS_SCRIPT,), tier='deep', fallback=lite)]
+    if data_knob(env, 'datasets', 'REGISTERED_DATA') != '1':
+        return [Step(label='test_access_datasets', skip=not_named('datasets', 'REGISTERED_DATA'), tier='data', fallback=lite)]
+    return [Step(label='test_access_datasets', argv=(DATASETS_SCRIPT,), tier='data', fallback=lite)]
 
 
 def plan_stage2(env: Dict[str, str], subs: Tuple[str, ...]) -> List[Step]:
     """Everything that stands on stage 2: all of tests/TestRetriever (the retriever base, naming, arm specs and tables, the rerank
-    heads), phasetiles' edge_px, the config tests, and the real-data stage 1+2 run of test_locascope_stages (--stages 1,2;
+    heads), phasetiles' edge_px, the config tests, and the real-data stage 1+2 run of test_locascope_stages (on STAGES_DATASET; --stages 1,2;
     stage 3's --only checks are not here). Steps already run by another suite of the job are skipped."""
     stage2_env: Dict[str, str] = {**env, 'STAGES_RUN': '1,2'}
     steps: List[Step] = []
@@ -412,7 +490,7 @@ SUITES: Dict[str, Suite] = {s.name: s for s in (
           'the retriever base, arm grammar / naming / tables, retriever arms, the second-phase slot, WinViT, how a training process leaves'),
     Suite('ladder', 1, 1, ('test_ds_ladder',), ('test_ds_ladder',), single_plan(('tests/test_ds_ladder.py',)), 'DsLadder: level resolution, footprints, reach'),
     Suite('datasets', 2, 1, ('test_access_datasets',), ('test_access_datasets',), plan_datasets,
-          'AccessDatasets (pick: base; the rest reads the roots: deep)'),
+          'AccessDatasets (pick: base; the rest reads the roots: data)'),
     Suite('ainn', 15, 1, ('tile_encoder', 'resume', 'encoders'), ('tile_encoder', 'resume', 'encoders'), plan_ainn, 'locascope/core model code'),
     Suite('analyze', 1, 1, ('test_analyze_locascope',), ('test_analyze_locascope',), single_plan(('tests/test_analyze_locascope.py',)), 'AnalyzeLocaScope'),
     Suite('config', 1, 1, CONFIG_TESTS, CONFIG_TESTS, plan_config, 'config identity and arguments, phasetiles edge_px, slidewin window scores'),
@@ -430,43 +508,55 @@ SUITES: Dict[str, Suite] = {s.name: s for s in (
 
 @dataclass(frozen=True)
 class Chosen:
-    """One suite of the run: its subsets (empty = the suite's default) and the tiers whose steps run."""
+    """One suite of the run: its subsets (empty = the suite's default)."""
     name: str
     subs: Tuple[str, ...]
-    tiers: FrozenSet[str]
-    by_tier: bool                           # True: came from a tier token (all / weights / deep), False: named
+    by_all: bool                            # True: came from the `all` token, False: named
+
+
+@dataclass(frozen=True)
+class Planned:
+    """One suite of the run with its steps: what runs, and what was left out."""
+    chosen: Chosen
+    steps: Tuple[Step, ...]                       # what runs, in order
+    left: Tuple[Tuple[str, str], ...]             # (label, what to give) of what was left out
 
 
 def tier_subs(suite: Suite) -> Tuple[str, ...]:
-    """The subsets a tier token runs: every subset the suite knows, so stages' slide-free --only checks are in `all`;
+    """The subsets the `all` token runs: every subset the suite knows, so stages' slide-free --only checks are in `all`;
     a suite whose default is 'no restriction' (readpath) keeps that (its subsets narrow one command, they add none)."""
     return suite.subs if suite.default else ()
 
 
-def parse_tests(spec: str) -> List[Chosen]:
-    """'retriever,config:test_config_args,stage2' -> [Chosen, ...]. A named suite runs every tier; the tier tokens
-    (all = base, weights, deep) are merged into ONE pass over every non-composite suite, placed where the first one stood."""
+def parse_tests(spec: str) -> Tuple[List[Chosen], FrozenSet[str]]:
+    """'retriever,config:test_config_args,stage2' -> ([Chosen, ...], the tiers of the run). `all` is ONE pass over every non-composite
+    suite, placed where it first stood; `weights` lets the weights tier run, for every suite of the run."""
     out: List[Chosen] = []
     current: Optional[str] = None
     subs: List[str] = []
-    tier_at: Optional[int] = None
-    tier_set: Set[str] = set()
+    weights: bool = False
+    all_at: Optional[int] = None
 
     def flush() -> None:
         if current is not None:
             unknown: List[str] = [s for s in subs if s not in SUITES[current].subs]
             if unknown:
                 raise SystemExit(f'suite {current}: unknown subset {unknown}; known: {" ".join(SUITES[current].subs) or "(none)"}')
-            out.append(Chosen(current, tuple(subs), ALL_TIERS, False))
+            out.append(Chosen(current, tuple(subs), False))
 
     for tok in [t.strip() for t in spec.split(',') if t.strip()]:
-        if tok in TIER_TOKENS:
+        if tok == WEIGHTS_TOKEN:
             flush()
             current = None
             subs = []
-            if tier_at is None:
-                tier_at = len(out)
-            tier_set.add(TIER_TOKENS[tok])
+            weights = True
+            continue
+        if tok == ALL_TOKEN:
+            flush()
+            current = None
+            subs = []
+            if all_at is None:
+                all_at = len(out)
             continue
         head: str = tok
         first: str = ''
@@ -476,24 +566,35 @@ def parse_tests(spec: str) -> List[Chosen]:
             subs.append(tok)
             continue
         if head not in SUITES:
-            raise SystemExit(f'unknown suite or subset "{head}"; suites: {" ".join(SUITES)} (or {", ".join(TIER_TOKENS)})')
+            raise SystemExit(f'unknown suite or subset "{head}"; suites: {" ".join(SUITES)} (or {ALL_TOKEN}, {WEIGHTS_TOKEN})')
         flush()
         current = head
         subs = [first] if first else []
     flush()
-    if tier_at is not None:
-        tiers: FrozenSet[str] = frozenset(tier_set)
-        out[tier_at:tier_at] = [Chosen(n, tier_subs(s), tiers, True) for n, s in SUITES.items() if not s.composite]
-    return out
+    if all_at is not None:
+        out[all_at:all_at] = [Chosen(n, tier_subs(s), True) for n, s in SUITES.items() if not s.composite]
+    if not out:
+        if weights:
+            raise SystemExit(f'{WEIGHTS_TOKEN} names no suite: write {ALL_TOKEN},{WEIGHTS_TOKEN} or <suite>,{WEIGHTS_TOKEN}')
+        raise SystemExit(f'no suite named in --tests {spec}')
+    tiers: FrozenSet[str] = ALWAYS_TIERS | (frozenset({'weights'}) if weights else frozenset())
+    return out, tiers
 
 
-def pick_step(step: Step, tiers: FrozenSet[str]) -> Optional[Step]:
-    """The step to run of `step` for the chosen tiers: itself, else its fallback (recursively), else none."""
-    if step.tier in tiers:
-        return step
-    if step.fallback is not None:
-        return pick_step(step.fallback, tiers)
-    return None
+def pick_step(step: Step, tiers: FrozenSet[str]) -> Tuple[Optional[Step], List[Tuple[str, str]]]:
+    """The step to run of `step` for the tiers of the run -- itself, else its fallback (and so on), else none -- and what was
+    left out on the way: (label, what to give)."""
+    left: List[Tuple[str, str]] = []
+    cur: Optional[Step] = step
+    while cur is not None:
+        if cur.skip:
+            left.append((cur.label, cur.skip))
+        elif cur.tier in tiers:
+            return cur, left
+        else:
+            left.append((cur.label, f'tier {cur.tier}: add `{cur.tier}` to --tests'))
+        cur = cur.fallback
+    return None, left
 
 
 def job_limit_minutes() -> Optional[float]:
@@ -527,58 +628,81 @@ def verdict(rc: int) -> str:
 
 def main() -> int:
     ap: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--tests', default='', help='comma separated suites, name:sub1,sub2 for a subset, or the tiers all, weights, deep')
+    ap.add_argument('--tests', default='', help='comma separated suites, name:sub1,sub2 for a subset, all (every suite), '
+                                                'weights (lets the weights tier run)')
+    ap.add_argument('--data', default=os.environ.get('TEST_DATA', ''),
+                    help='a file of KEY=VALUE lines naming the data (DATA_KNOBS) and any other knob; the environment wins over it')
     ap.add_argument('--list', action='store_true', help='print the tiers, and the suites with their subsets and estimates')
     ap.add_argument('--plan', action='store_true', help='print the steps the tests would run (tier, label, command) and run nothing')
     args: argparse.Namespace = ap.parse_args()
     if args.list or not args.tests:
         for t, what in TIERS.items():
             print(f'tier {t:8s} {what}')
-        print('  --tests all = the base tier of every suite; weights, deep: those tiers; all,weights,deep: everything; '
-              'a named suite: all its tiers')
+        for knob_name, what in DATA_KNOBS.items():
+            print(f'data  {knob_name:26s} {what}')
+        print('  --tests <suites> = their base steps; all = every suite; weights: also the weights tier; a data step runs when its '
+              'knob is given (environment or --data FILE)')
         for s in SUITES.values():
             print(f'{s.name:15s} ~{s.base_minutes:4.0f}/{s.minutes:4.0f} min  {" ".join(s.subs) or "-":s}  | {s.doc}')
         return 0
-    chosen: List[Chosen] = parse_tests(args.tests)
-    env: Dict[str, str] = dict(os.environ)
+    chosen: List[Chosen]
+    tiers: FrozenSet[str]
+    chosen, tiers = parse_tests(args.tests)
+    env: Dict[str, str] = {**(load_data_file(args.data) if args.data else {}), **os.environ}
 
-    def estimate(c: Chosen) -> float:
-        s: Suite = SUITES[c.name]
-        return s.base_minutes if c.tiers == frozenset({'base'}) else s.minutes
+    plans: List[Planned] = []
+    for c in chosen:
+        suite: Suite = SUITES[c.name]
+        use: Tuple[str, ...] = c.subs or suite.default
+        steps: List[Step] = []
+        left: List[Tuple[str, str]] = []
+        for planned in suite.plan(env, use):
+            picked: Optional[Step]
+            out_: List[Tuple[str, str]]
+            picked, out_ = pick_step(planned, tiers)
+            if picked is not None:
+                steps.append(picked)
+            left += out_
+        plans.append(Planned(c, tuple(steps), tuple(left)))
+
+    def estimate(p: Planned) -> float:
+        if not p.steps:
+            return 0.0
+        s: Suite = SUITES[p.chosen.name]
+        return s.base_minutes if all(st.tier == 'base' for st in p.steps) else s.minutes
 
     def describe(c: Chosen) -> str:
-        return (c.name + (':' + ','.join(c.subs) if c.subs and not c.by_tier else '')
-                + (f' [{"+".join(sorted(c.tiers))}]' if c.by_tier else ''))
+        return c.name + (':' + ','.join(c.subs) if c.subs and not c.by_all else '')
 
-    total: float = sum(estimate(c) for c in chosen)
+    total: float = sum(estimate(p) for p in plans)
     limit: Optional[float] = job_limit_minutes()
     print('======== TestSuite ========')
     print(f'  suites: {" ".join(describe(c) for c in chosen)}')
+    print(f'  tiers: {" ".join(sorted(tiers))}')
+    print(f'  data file: {args.data or "-"}')
     print(f'  estimated {total:.0f} min; job time limit {"?" if limit is None else f"{limit:.0f} min"}', flush=True)
     if not args.plan and limit is not None and total > limit:
         print(f'  the estimate is above the job time limit: nothing run. Submit with a longer -t (e.g. sbatch -t {int(total * 1.3) + 5}) or fewer suites.')
         print(f'======== FAILED (exit 2) ========')
         return 2
     done: Set[Tuple[Tuple[str, ...], Tuple[Tuple[str, str], ...]]] = set()
-    rows: List[Tuple[str, int, float]] = []
-    empty: List[str] = []
-    for c in chosen:
-        suite: Suite = SUITES[c.name]
-        use: Tuple[str, ...] = c.subs or suite.default
-        steps: List[Step] = [p for p in (pick_step(s, c.tiers) for s in suite.plan(env, use)) if p is not None]
-        if c.by_tier and not steps:                      # nothing of this suite in the chosen tiers: no section, no row
-            empty.append(c.name)
-            continue
+    rows: List[Tuple[str, Optional[int], float]] = []
+    for p in plans:
         if args.plan:
-            print(f'\n{describe(c)}')
-            for st in steps:
+            print(f'\n{describe(p.chosen)}')
+            for st in p.steps:
                 print(f'  {st.tier:7s} {st.label}' + (f'   ERROR {st.error}' if st.error else f'   $ python -u {" ".join(st.argv)}')
                       + (f'   env {st.env}' if st.env else ''))
+            for label, give in p.left:
+                print(f'  SKIPPED {label}   {give}')
             continue
-        print(f'\n======== suite {describe(c)} ========', flush=True)
+        if not p.steps:
+            rows.append((describe(p.chosen), None, 0.0))
+            continue
+        print(f'\n======== suite {describe(p.chosen)} ========', flush=True)
         t0: float = time.time()
         status: int = 0
-        for step in steps:
+        for step in p.steps:
             key: Tuple[Tuple[str, ...], Tuple[Tuple[str, str], ...]] = (step.argv, tuple(sorted(step.env.items())))
             print(f'\n======== {step.label} ========', flush=True)
             if step.argv and key in done:
@@ -589,19 +713,23 @@ def main() -> int:
             print(f'======== {step.label}: exit {rc} ========', flush=True)
             if rc != 0 and status == 0:
                 status = rc
-        print(f'======== {c.name}: {verdict(status)} ========', flush=True)
-        rows.append((describe(c), status, time.time() - t0))
-    if empty:
-        print(f'\n  nothing in the chosen tiers: {" ".join(empty)}')
+        print(f'======== {p.chosen.name}: {verdict(status)} ========', flush=True)
+        rows.append((describe(p.chosen), status, time.time() - t0))
     if args.plan:
         return 0
     print('\n======== summary ========')
     print(f'  {"suite":15s} {"result":18s} {"seconds":>8s}')
     final: int = 0
-    for name, rc, secs in rows:
-        print(f'  {name:15s} {verdict(rc):18s} {secs:8.0f}')
-        if rc != 0 and final == 0:
-            final = rc
+    for name, code, secs in rows:
+        print(f'  {name:15s} {"SKIPPED" if code is None else verdict(code):18s} {secs:8.0f}')
+        if code is not None and code != 0 and final == 0:
+            final = code
+    skipped: List[Tuple[str, str, str]] = [(describe(p.chosen), label, give) for p in plans for label, give in p.left]
+    if skipped:
+        print('\n======== skipped ========')
+        for suite_name, label, give in skipped:
+            print(f'  {suite_name:15s} {label}\n  {"":15s}   {give}')
+    print(f'\n  {sum(len(p.steps) for p in plans)} steps run, {len(skipped)} skipped')
     print(f'\n======== {verdict(final)} ========')
     return final
 

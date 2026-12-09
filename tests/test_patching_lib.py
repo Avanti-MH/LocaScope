@@ -35,7 +35,7 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from PIL import Image as PILImage
 
-from locascope.paths import DATASETS_DIR, job_result_dir
+from locascope.paths import job_result_dir
 
 
 from locascope.core.tiles.PatchingLib import FeaturesMap, PatchGrid, PatchInfo, QueryPatchContainer
@@ -991,11 +991,8 @@ def main() -> int:
     ap.add_argument('--size', type=int, default=128, help='tile size (synthetic + coords)')
     ap.add_argument('--tile', type=int, default=None, help='PatchGrid tile size (default: --size)')
     ap.add_argument('--rsize', type=int, default=256, help='tile size for real-data container tests')
-    ap.add_argument('--query', default=os.path.join(
-        DATASETS_DIR, 'Ki67_with_photo/S1104360_G7E_110208_mrxs/S1104360_ki67/2.bmp'))
-    ap.add_argument('--roi',
-                    default=os.path.join(DATASETS_DIR, 'histoimage.na.icar.cnr.it',
-                            'BRACS_RoI/latest_version/test/0_N/BRACS_264_N_5.png'))
+    ap.add_argument('--query', default='', help='the path of a photo: adds the real-query checks')
+    ap.add_argument('--roi', default='', help='the path of an RoI image: adds the real-RoI checks')
     ap.add_argument('--out-dir', default=None, help='figure output directory')
     args = ap.parse_args()
     tile = args.tile if args.tile is not None else args.size

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The weights files that are in use, as they are on this machine (deep tier of the `config` suite).
+"""The weights files that are in use, as they are on this machine (weights tier of the `config` suite).
 
     python tests/test_weights_deployed.py
 

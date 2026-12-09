@@ -8,7 +8,7 @@ realtest_task() {
   LIMIT="${LIMIT:-0}"
   SLIDES="${SLIDES:-}"
   PHOTO_LIST="${PHOTO_LIST:-}"
-  PHOTO_DATASET="${PHOTO_DATASET:-ki67_with_photo}"   # locate_photo --dataset; not DATASET: tests/suites.py:345 reads that name
+  PHOTO_DATASET="${PHOTO_DATASET:-ki67_with_photo}"   # locate_photo --dataset
 
   # The 8 tasks' slide indices per dataset (index = the dataset's list_names order), ';' between tasks.
   # ki67_with_photo: 16 slides in 8 groups by photo count, the big slides alone (S1151088 = index 15 takes about 3 h), so the whole job

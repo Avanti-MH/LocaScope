@@ -7,7 +7,7 @@ framing (`GpuSims.frames` against `Sims.frame`) and the timings (printed).
     python tests/TestCoAE/test_sim_gpu.py
 
     COAE_SIM_OUT=<dir>   also write every printed number line to <dir>/sim_gpu.txt
-    COAE_SIM_REAL=0      no real scan canvases: the synthetic ones alone (the default reads one slide's scan)
+    COAE_SIM_DATASET=<id>  also run on real scan canvases: the first slide of that AccessDatasets id (unset: the synthetic ones alone)
 
 A GPU is used when there is one; the real canvases are read only then. Only one slide's scan is read: no photo. Every threshold
 is a limit fixed beforehand (the printed numbers are what to read): a failed one goes back, it is not loosened here.
@@ -124,11 +124,11 @@ class Inputs:
 _INPUTS: Optional[Inputs] = None
 
 
-def real_reads() -> List[np.ndarray]:
+def real_reads(dataset: str) -> List[np.ndarray]:
     """The first 8 readable, non-blank places of each rung of one slide (`Supply._read`): reference squares of the scan. A test of the image operations,
-    not a training: any slide does, so it is the first of ki67_with_photo (its scan only)."""
+    not a training: any slide does, so it is the first of `dataset` (its scan only)."""
     from locascope.training.CoAE.Supply import Supply
-    cfg: CoaeConfig = replace(CFG, data=replace(CFG.data, dataset='ki67_with_photo', forbidden=(), places=8, mask='uni2_pca', slides=1))
+    cfg: CoaeConfig = replace(CFG, data=replace(CFG.data, dataset=dataset, forbidden=(), places=8, mask='uni2_pca', slides=1))
     sup: Supply = Supply(cfg, 0, 1, DEV, pool=False)
     try:
         reads: List[np.ndarray] = []
@@ -153,9 +153,10 @@ def inputs() -> Inputs:
     syn: np.ndarray = synthetic_canvases()
     big: int = read_px(CFG.data, PHOTO)
     reads: List[np.ndarray] = []
-    note: str = 'REAL: none (no GPU or COAE_SIM_REAL=0): the synthetic canvases alone'
-    if torch.cuda.is_available() and os.environ.get('COAE_SIM_REAL', '1') != '0':
-        reads = real_reads()
+    dataset: str = os.environ.get('COAE_SIM_DATASET', '')
+    note: str = 'REAL: none (no GPU or no COAE_SIM_DATASET): the synthetic canvases alone'
+    if torch.cuda.is_available() and dataset:
+        reads = real_reads(dataset)
     if reads:
         reals: List[np.ndarray] = []
         for i, ref in enumerate(reads):

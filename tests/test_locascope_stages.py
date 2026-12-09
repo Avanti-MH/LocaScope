@@ -1446,9 +1446,9 @@ def main() -> int:
     # The slide comes from a virtual dataset whose masks are already cached, and
     # the query from a TileSampler draw on it -- the way Stage1MppBench picks
     # both -- so the test segments nothing and its ground truth is a placed FoV.
-    ap.add_argument('--dataset', default='@legacy-val',
-                    help='an AccessDatasets id; every slide of @legacy-val (bracs/test '
-                         'and ki67_with_photo) has a mask in the Masks cache')
+    ap.add_argument('--dataset', default=None,
+                    help='an AccessDatasets id (registered or @<name>): needed by a --stages run. Its slides\' masks are read from '
+                         '--mask-cache-job, segmented when missing')
     ap.add_argument('--slide', default=None,
                     help='a name in --dataset; default: one picked by --pick-seed')
     ap.add_argument('--rung', type=float, default=1.0,
@@ -1493,6 +1493,8 @@ def main() -> int:
         passed: bool = only_checks[args.only]()
         print('PASS' if passed else 'FAIL')
         return 0 if passed else 1
+    if not args.dataset:
+        ap.error('--dataset is needed for a --stages run')
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     timings: dict = {}

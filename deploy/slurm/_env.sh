@@ -101,6 +101,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_logs.sh"
 # name and log; a failure ends the job (exit 1) before any work. One job instead of a TestSuite job + a dependency: no extra job slot, no
 # GPU idling between them, no waiting. Array jobs: every task runs it (keep PRETEST to quick suites, minutes). TestSuite.sh itself
 # ignores it (it runs TESTS).
+# A pretest runs the base steps of its suites; data steps only when TEST_DATA or their knobs are in the job's environment.
 if [ -n "${PRETEST:-}" ] && [ "${SLURM_JOB_NAME:-}" != "TestSuite" ]; then
   echo "======== pretest: $PRETEST (job ${SLURM_JOB_ID:-?} ${SLURM_JOB_NAME:-?}${SLURM_ARRAY_TASK_ID:+ task $SLURM_ARRAY_TASK_ID}) ========"
   _repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"          # the checkout this _env.sh belongs to, whatever the job cd-ed into

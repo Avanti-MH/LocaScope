@@ -41,7 +41,7 @@ source deploy/slurm/_env.sh
 #              with the block cache at each CROP_CACHE_GB; PASS only if every
 #              crop's pixels equal the no-cache read's
 #  Best of REPEATS. Run it before and after a change to the read path and
-#  compare the two speed.csv files. Correctness is the readpath suite's (TESTS=readpath sbatch deploy/slurm/TestSuite.sh).
+#  compare the two speed.csv files. Correctness is the readpath suite's (READPATH_SLIDES="<slides>" TESTS=readpath sbatch deploy/slurm/TestSuite.sh).
 #
 #    sbatch deploy/slurm/DiagReadExp.sh
 #    FLOWS="grid" GRID_LEVELS="1" sbatch --job-name=DiagReadExpGridL1 deploy/slurm/DiagReadExp.sh
