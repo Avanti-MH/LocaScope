@@ -481,7 +481,8 @@ class PointLocalizer:
     def __init__(self, cfg: PointLocalizerConfig,
                  device: Optional[Union[str, torch.device]] = None,
                  finder: Optional[PairFinder] = None,
-                 crop_cache_bytes: int = 0):
+                 crop_cache_bytes: int = 0,
+                 threads: int = 0):
         '''`device` is how the matching runs, not what the stage is (the same
         split as `workers`): a CUDA device matches on the GPU, anything else --
         None, a CPU -- with OpenCV, as before. The matches are the same.
@@ -490,7 +491,9 @@ class PointLocalizer:
         builds it (`check_installed`: pins and weights checked).
         `crop_cache_bytes` is how the crops are read, not what the stage is:
         the slide's decoded blocks kept for the candidates and photos of one
-        slide (`SlideReader` cache_bytes); the crops are the same.'''
+        slide (`SlideReader` cache_bytes); the crops are the same.
+        `threads` is how the run goes, not what the stage is: the candidates
+        verified at once; 0 = the config's `workers`. The result is the same.'''
         if not isinstance(cfg, self.CONFIG):
             raise TypeError(f'{type(self).__name__} takes a {self.CONFIG.__name__} (a recipe of stage3_localization '
                             f'or a replace of one), got {type(cfg).__name__}')
@@ -503,6 +506,7 @@ class PointLocalizer:
             finder = F.from_config(cfg.finder, self.device)              # type: ignore[attr-defined]
         self.finder: PairFinder = finder
         self.crop_cache_bytes: int = int(crop_cache_bytes)
+        self.threads: int = int(threads) if int(threads) > 0 else int(cfg.workers)
         self.reader: Optional[SlideReader] = None
         self.last_timing: Dict[str, float] = {}      # TEMPORARY (stage 3 timing split)
         self._reset(None, None, 0)
@@ -578,13 +582,13 @@ class PointLocalizer:
             kids.append(loc)                         # TEMPORARY (stage 3 timing split)
             return loc.estimate_homography()
 
-        if min(self.cfg.workers, n) > 1 and cv2.getNumThreads() != 1:
+        if min(self.threads, n) > 1 and cv2.getNumThreads() != 1:
             cv2.setNumThreads(1)    # process-wide; see the class docstring (THREADS)
         stops: Optional[Callable[[PointLocalizationResult], bool]] = (
             (lambda r: self.cfg.stops_at(r.success, r.confidence))
             if self.cfg.confirmer.stop else None)         # nan >= x is False: nan is never r*
         results: List[PointLocalizationResult] = verify_in_rank_order(
-            n, self.cfg.workers, one, stops, SCHEDULES[self.cfg.schedule])
+            n, self.threads, one, stops, SCHEDULES[self.cfg.schedule])
         # TEMPORARY (stage 3 timing split): the candidates' steps added up (the
         # ranks above r* still running are not in it; the copies are taken
         # because they go on writing)

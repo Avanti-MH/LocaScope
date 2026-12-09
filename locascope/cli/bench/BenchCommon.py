@@ -1532,7 +1532,7 @@ def stage1_of(method: str, name: str, cfg, cls, mask_cfg, seg: str,
 
 
 def run_from_args(args, device=None, *, batch_size=None, multi_gpu=False,
-                  read_workers=0, crop_cache_bytes: int = 0):
+                  read_workers=0, crop_cache_bytes: int = 0, stage3_threads: int = 0):
     """`(stages, routes, mask_cfg)`. The stages build their models only when
     asked (`Stage.obj`), so a reader can name them for nothing."""
     mask_cfg = mask_cfg_from_args(args)
@@ -1547,8 +1547,9 @@ def run_from_args(args, device=None, *, batch_size=None, multi_gpu=False,
     s2 = Stage(2, m2, stage_name(m2, c2, n2), c2, k2,
                dict(device=device, multi_gpu=multi_gpu, read_workers=read_workers),
                also_id=(mask_cfg.seg_id(), mask_cfg.region_id()))
-    # the matching runs on a CUDA device; the crops are read through a block cache of `crop_cache_bytes`
-    s3 = Stage(3, m3, n3, c3, k3, dict(device=device, crop_cache_bytes=crop_cache_bytes))
+    # the matching runs on a CUDA device; the crops are read through a block cache of `crop_cache_bytes`;
+    # `stage3_threads` candidates are verified at once (0: the config's own)
+    s3 = Stage(3, m3, n3, c3, k3, dict(device=device, crop_cache_bytes=crop_cache_bytes, threads=stage3_threads))
     routes = ['stage1', ORACLE] if args.route == 'both' else [args.route]
     return (s1, s2, s3), routes, mask_cfg
 

@@ -128,7 +128,7 @@ class LocalizerCascadeList:
     CONFIG: ClassVar[type] = LocalizerCascadeListConfig
 
     def __init__(self, cfg: LocalizerCascadeListConfig, device: Optional[Union[str, torch.device]] = None,
-                 crop_cache_bytes: int = 0) -> None:
+                 crop_cache_bytes: int = 0, threads: int = 0) -> None:
         if not isinstance(cfg, self.CONFIG):
             raise TypeError(f'{type(self).__name__} takes a {self.CONFIG.__name__} (a recipe of its method or a '
                             f'replace of one), got {type(cfg).__name__}')
@@ -136,7 +136,7 @@ class LocalizerCascadeList:
         self.cfg: LocalizerCascadeListConfig = cfg
         self.crop_cache_bytes: int = int(crop_cache_bytes)
         self.passes: Tuple[Tuple[CascadePass, Any], ...] = tuple(
-            (p, stage3_localization.localizer_class(p.localizer)(p.localizer, device)) for p in (cfg.first, cfg.second))
+            (p, stage3_localization.localizer_class(p.localizer)(p.localizer, device, threads=threads)) for p in (cfg.first, cfg.second))
         self.last_timing: Dict[str, float] = {}      # TEMPORARY (stage 3 timing split): the passes' last_timing key by key, plus merge_s
 
     def build(self, wsi: Any) -> 'LocalizerCascadeList':

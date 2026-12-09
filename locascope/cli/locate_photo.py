@@ -253,6 +253,8 @@ def main() -> int:
     ap.add_argument('--stage3-cache-gb', type=float, default=4.0,
                     help="stage 3's cache of decoded slide blocks per slide, GiB (speed only, "
                          "not identity; the crops are the same); 0 = off")
+    ap.add_argument('--read-workers', type=int, default=None,
+                    help="stage 2's slide-reading workers (speed only, not identity); default: the CPUs this process may use minus one")
     ap.add_argument('--multi-gpu', action='store_true')
     ap.add_argument('--device', default='auto')
     args: argparse.Namespace = parse_run_args(ap)
@@ -269,12 +271,13 @@ def main() -> int:
         ('cuda' if torch.cuda.is_available() else 'cpu')
         if args.device == 'auto' else args.device)
     require_gpu_if_allocated(device, args.device)
-    budget = CpuBudget.for_job(processes=1).apply()
-    print(f'device     : {device}   {budget.line()}', flush=True)
+    budget: CpuBudget = CpuBudget.for_job(processes=1, workers=args.read_workers).apply()
+    print(f'device     : {device}   {budget.line()}  stage 3 threads {budget.share}', flush=True)
 
     stages, routes, mask_cfg = run_from_args(
         args, device, batch_size=args.batch_size, multi_gpu=args.multi_gpu,
-        read_workers=budget.workers, crop_cache_bytes=int(args.stage3_cache_gb * 2 ** 30))
+        read_workers=budget.workers, crop_cache_bytes=int(args.stage3_cache_gb * 2 ** 30),
+        stage3_threads=budget.share)
     for s in stages:
         print(f'stage {s.n}    : {s.id}', flush=True)
     own: str = Cache.job_name('LocatePhoto')

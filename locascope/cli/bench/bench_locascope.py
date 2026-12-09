@@ -122,11 +122,12 @@ def main():
     require_gpu_if_allocated(device, args.device)
     budget = CpuBudget.for_job(processes=1).apply()
     args.workers = budget.workers
-    print(f'device     : {device}   {budget.line()}', flush=True)
+    print(f'device     : {device}   {budget.line()}  stage 3 threads {budget.share}', flush=True)
 
     stages, routes, mask_cfg = run_from_args(
         args, device, batch_size=args.batch_size, multi_gpu=args.multi_gpu,
-        read_workers=budget.workers, crop_cache_bytes=int(args.stage3_cache_gb * 2 ** 30))
+        read_workers=budget.workers, crop_cache_bytes=int(args.stage3_cache_gb * 2 ** 30),
+        stage3_threads=budget.share)
     for s in stages:
         print(f'stage {s.n}    : {s.id}', flush=True)
     print(f'routes     : {" ".join(routes)}   mask {args.seg} '
