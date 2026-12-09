@@ -22,11 +22,11 @@ Usage:
         --out result/SiftKeypointStudy
 
 Outputs, in --out:
-    kp_spatial.png        keypoints drawn on each query / WSI crop pair
-    kp_distributions.png  response and scale histograms per case
-    kp_vs_level.png       same tissue, every pyramid level
-    kp_vs_contrast.png    contrastThreshold sweep
-    kp_summary.png        counts and density side by side
+    kp_spatial.png|pdf        keypoints drawn on each query / WSI crop pair
+    kp_distributions.png|pdf  response and scale histograms per case
+    kp_vs_level.png|pdf       same tissue, every pyramid level
+    kp_vs_contrast.png|pdf    contrastThreshold sweep
+    kp_summary.png|pdf        counts and density side by side
     kp_stats.csv          every number behind the plots
 """
 
@@ -47,6 +47,7 @@ import matplotlib.pyplot as plt
 from PIL import Image
 
 from locascope import paths as _paths                                                       # noqa: E402
+from locascope.core.FigureFile import save_figure                                         # noqa: E402
 from locascope.paths import job_result_dir   # noqa: E402
 
 from locascope.core.slides.ReadGeometry import ReadSpec                    # noqa: E402
@@ -162,9 +163,9 @@ def plot_spatial(cases: List[Case], out_path: str) -> None:
     fig.suptitle('SIFT keypoints in place  (green dots, capped at 60k drawn)',
                  fontsize=13)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=110, bbox_inches='tight')
+    written: Path = save_figure(fig, out_path)
     plt.close(fig)
-    print(f'  {os.path.basename(out_path)}')
+    print(f'  {written.name}')
 
 
 def plot_distributions(cases: List[Case], out_path: str) -> None:
@@ -194,9 +195,9 @@ def plot_distributions(cases: List[Case], out_path: str) -> None:
         ax.legend(fontsize=7)
     fig.suptitle('What kind of keypoints are these?', fontsize=13)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140, bbox_inches='tight')
+    written: Path = save_figure(fig, out_path)
     plt.close(fig)
-    print(f'  {os.path.basename(out_path)}')
+    print(f'  {written.name}')
 
 
 def plot_vs_contrast(cases: List[Case], out_path: str, rows: List[dict]) -> None:
@@ -226,9 +227,9 @@ def plot_vs_contrast(cases: List[Case], out_path: str, rows: List[dict]) -> None
     ax.set_title('Keypoint count vs contrastThreshold')
     ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140, bbox_inches='tight')
+    written: Path = save_figure(fig, out_path)
     plt.close(fig)
-    print(f'  {os.path.basename(out_path)}')
+    print(f'  {written.name}')
 
 
 def plot_summary(cases: List[Case], out_path: str) -> None:
@@ -261,9 +262,9 @@ def plot_summary(cases: List[Case], out_path: str) -> None:
                  '(a large gap between the pair is a domain gap SIFT cannot bridge)',
                  fontsize=12)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140, bbox_inches='tight')
+    written: Path = save_figure(fig, out_path)
     plt.close(fig)
-    print(f'  {os.path.basename(out_path)}')
+    print(f'  {written.name}')
 
 
 # ── main ──────────────────────────────────────────────────────────────────────
@@ -317,10 +318,10 @@ def main():
                          'per_MP': round(density_per_mp(len(kps), img), 1)})
 
     print('\nPlotting ...')
-    plot_spatial(cases,       os.path.join(args.out, 'kp_spatial.png'))
-    plot_distributions(cases, os.path.join(args.out, 'kp_distributions.png'))
-    plot_summary(cases,       os.path.join(args.out, 'kp_summary.png'))
-    plot_vs_contrast(cases,   os.path.join(args.out, 'kp_vs_contrast.png'), rows)
+    plot_spatial(cases,       os.path.join(args.out, 'kp_spatial'))
+    plot_distributions(cases, os.path.join(args.out, 'kp_distributions'))
+    plot_summary(cases,       os.path.join(args.out, 'kp_summary'))
+    plot_vs_contrast(cases,   os.path.join(args.out, 'kp_vs_contrast'), rows)
 
     csv_path = os.path.join(args.out, 'kp_stats.csv')
     with open(csv_path, 'w', newline='') as f:

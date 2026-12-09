@@ -100,7 +100,7 @@ be scoring on instead of genuine scale. Meaningless pooled across datasets
 with different pyramid steps (BRACS 4x, Ki67 2x) -- always split by dataset
 first.
 
-FIGURES (`make_figures`, `<out>/<csv stem>_fig_<name>.png`), each titled with what it shows:
+FIGURES (`make_figures`, `<out>/<csv stem>_fig_<name>.png|pdf`), each titled with what it shows:
     methods                 which method is best: accuracy and its 95% interval, best on top
     by_rung                 where each method fails: accuracy at each true rung
     levels_off              how wrong when wrong, in the dataset's own pyramid levels (BRACS steps x4 of ds,
@@ -136,6 +136,7 @@ import sys
 from typing import List, Optional, Sequence
 
 from locascope import paths as _paths                                                       # noqa: E402
+from locascope.core.FigureFile import figure_path, save_figure        # noqa: E402
 
 
 
@@ -1204,7 +1205,7 @@ def confusion(rows: list) -> list:
 # ── plotting ─────────────────────────────────────────────────────────────────
 
 def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
-    """One PNG: accuracy vs rung, one subplot per ENCODER (small multiples --
+    """One figure: accuracy vs rung, one subplot per ENCODER (small multiples --
     faceting by encoder keeps each subplot's line count down to that
     encoder's own heads x losses, not every encoder's at once), one line per
     (head recipe, loss) pair -- colour follows the HEAD (`HEAD_RECIPE_
@@ -1219,7 +1220,7 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
     matplotlib is imported HERE, not at module level -- this file's whole
     point (its own module docstring) is running on a bare login node with no
     conda env and no heavy deps, and the login node's system python has no
-    matplotlib. A missing import here costs this one dataset's PNG, not the
+    matplotlib. A missing import here costs this one dataset's figure, not the
     text tables above, which is why `main()` calls this only after they have
     already printed.
     """
@@ -1227,7 +1228,7 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
         from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
         import matplotlib.pyplot as plt
     except ImportError:
-        print(f'  [skip] matplotlib not available in this python -- no PNG '
+        print(f'  [skip] matplotlib not available in this python -- no figure '
              f'for {dataset} (the text tables above are unaffected; run '
              f'this under an env that has it, e.g. `conda activate '
              f'locascope`, for the plot)')
@@ -1292,9 +1293,8 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
               fontsize=9, labelcolor=_INK_SECONDARY)
     fig.suptitle(f'stage1_compare -- {dataset}', color=_INK, fontsize=12)
     fig.tight_layout(rect=(0, 0.14, 1, 0.92))
-    fig.savefig(out_path, dpi=130, facecolor=_SURFACE)
+    print(f'  {save_figure(fig, out_path)}')
     plt.close(fig)
-    print(f'  {out_path}')
 
 
 # ── main ─────────────────────────────────────────────────────────────────────
@@ -1448,7 +1448,7 @@ def fig_methods(picked_by_dataset: dict, out_path: str, plt) -> None:
     fig.text(0.01, 0.01, 'shaded rows: the 95% interval overlaps the best method\'s, so they are not shown to be worse.',
              fontsize=8, color=_INK)
     fig.tight_layout(rect=(0, 0.07, 1, 1))
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1482,7 +1482,7 @@ def fig_by_rung(view2: list, picked_by_dataset: dict, out_path: str, plt) -> Non
         ax.legend(frameon=False, fontsize=6.5, loc='lower left')
         _clean(ax)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1523,7 +1523,7 @@ def fig_levels_off(rows: list, picked_by_dataset: dict, out_path: str, plt) -> N
     handles = [plt.Rectangle((0, 0), 1, 1, color=LEVEL_COLOURS[k]) for k in LEVEL_ORDER]
     fig.legend(handles, [LEVEL_LABELS[k] for k in LEVEL_ORDER], loc='lower center', ncol=5, frameon=False, fontsize=8)
     fig.tight_layout(rect=(0, 0.07, 1, 1))
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1567,7 +1567,7 @@ def fig_votes(acc: list, summary: list, out_path: str, plt) -> None:
                          loc='left', color=_INK)
             _clean(ax)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1619,7 +1619,7 @@ def fig_votes_pairwise(summary: list, pairwise: list, out_path: str, plt) -> Non
                      loc='left', color=_INK)
         _clean(ax)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1735,7 +1735,7 @@ def fig_risk_flags(rows: list, dataset: str, kind: str, taus: dict, out_path: st
     fig.suptitle(f'{dataset}, {kind}: risk flags -- is the flagged side where the wrong FoVs are?', x=0.01,
                  ha='left', fontsize=11, color=_INK)
     fig.tight_layout(rect=(0, 0, 1, 0.96))
-    fig.savefig(out_path, dpi=130)
+    save_figure(fig, out_path)
     plt.close(fig)
     return True
 
@@ -1744,6 +1744,7 @@ def fig_strata(strata: list, dataset: str, kind: str, out_path: str, plt) -> boo
     """Which rule when: accuracy of every rule inside each slice of the FoV's patch distribution (rows:
     rules, columns: the slices of one statistic). The box marks the best rule of each column; where it
     moves along a row of cells, the best rule depends on what the patches look like."""
+    from locascope.core.PlotStyle import picture_axes                       # noqa: PLC0415  (matplotlib stays optional for the module)
     sub = [r for r in strata if r['dataset'] == dataset and r['kind'] == kind and not r['method']]
     if not sub:
         return False
@@ -1777,7 +1778,7 @@ def fig_strata(strata: list, dataset: str, kind: str, out_path: str, plt) -> boo
     fig.suptitle(f'{dataset}, {kind}: accuracy (%) of each vote rule by how the patches look; box = best rule '
                  f'in that slice', x=0.01, ha='left', fontsize=10, color=_INK)
     fig.tight_layout(rect=(0, 0, 1, 0.93))
-    fig.savefig(out_path, dpi=130)
+    save_figure(fig, out_path)
     plt.close(fig)
     return True
 
@@ -1810,7 +1811,7 @@ def fig_distribution(distribution: list, dataset: str, kind: str, out_path: str,
     fig.suptitle(f'{dataset}, {kind}: median of each patch statistic by true rung, right vs wrong FoVs', x=0.01,
                  ha='left', fontsize=10, color=_INK)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
-    fig.savefig(out_path, dpi=130)
+    save_figure(fig, out_path)
     plt.close(fig)
     return True
 
@@ -1850,13 +1851,14 @@ def fig_risk_coverage(rc: list, out_path: str, plt) -> None:
             ax.legend(frameon=False, fontsize=6)
             _clean(ax)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
 def fig_confusion(conf: list, picked_by_dataset: dict, dataset: str, out_path: str, plt, top: int = 6) -> bool:
     """What each method calls each true rung: rows are the true rung, columns the rung it called, each row
     a share of its FoVs; the diagonal is right."""
+    from locascope.core.PlotStyle import picture_axes                       # noqa: PLC0415  (matplotlib stays optional for the module)
     import numpy as np                                                    # noqa: PLC0415
     picked = picked_by_dataset[dataset]
     chosen = [m for m in picked if m['kind'] in ('classifier', 'prototype')][:top - 2] + \
@@ -1895,7 +1897,7 @@ def fig_confusion(conf: list, picked_by_dataset: dict, dataset: str, out_path: s
     fig.suptitle(f'{dataset}: what each method calls each true rung (% of the true rung\'s FoVs)', x=0.01,
                  ha='left', fontsize=10, color=_INK)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
-    fig.savefig(out_path, dpi=130)
+    save_figure(fig, out_path)
     plt.close(fig)
     return True
 
@@ -1903,6 +1905,7 @@ def fig_confusion(conf: list, picked_by_dataset: dict, dataset: str, out_path: s
 def fig_per_slide(view1: list, picked_by_dataset: dict, dataset: str, out_path: str, plt) -> bool:
     """Whether a method fails on one slide or everywhere: accuracy of the best method and of the pipeline's
     current one (knn:gigapath) on every slide at every rung, slides down, rungs across."""
+    from locascope.core.PlotStyle import picture_axes                       # noqa: PLC0415  (matplotlib stays optional for the module)
     import numpy as np                                                    # noqa: PLC0415
     picked = picked_by_dataset[dataset]
     shown = [picked[0]] + [m for m in picked if m['base'] == 'knn:gigapath' and m is not picked[0]]
@@ -1931,7 +1934,7 @@ def fig_per_slide(view1: list, picked_by_dataset: dict, dataset: str, out_path: 
     fig.suptitle(f'{dataset}: % right on each slide and rung -- does a method fail on one slide or everywhere?',
                  x=0.01, ha='left', fontsize=10, color=_INK)
     fig.tight_layout(rect=(0, 0, 1, 0.94))
-    fig.savefig(out_path, dpi=130)
+    save_figure(fig, out_path)
     plt.close(fig)
     return True
 
@@ -1966,7 +1969,7 @@ def fig_native(view2: list, picked_by_dataset: dict, out_path: str, plt) -> None
         ax.set_title(f'{dataset}: native vs resampled', fontsize=10, loc='left', color=_INK)
         _clean(ax)
     fig.tight_layout()
-    fig.savefig(out_path, dpi=140)
+    save_figure(fig, out_path)
     plt.close(fig)
 
 
@@ -1987,8 +1990,8 @@ def make_figures(rows: list, view1: list, view2: list, view3: list, tables: dict
     written: list = []
 
     def path(name: str) -> str:
-        p = os.path.join(out_dir, f'{stem}_fig_{name}.png')
-        written.append(p)
+        p = os.path.join(out_dir, f'{stem}_fig_{name}')
+        written.append(str(figure_path(p)))
         return p
 
     if picked:
@@ -2140,12 +2143,12 @@ def main() -> int:
     write_rows(view3, os.path.join(csv_dir, f'{csv_stem}_overall.csv'))
 
     print('\n' + BAR)
-    print('4. PNG (accuracy vs rung, one file per dataset -- see plot_dataset)')
+    print('4. FIGURE (accuracy vs rung, one file per dataset -- see plot_dataset)')
     print(BAR)
     for dataset in sorted({r['dataset'] for r in view2}):
         stem = dataset.replace('/', '_')
         plot_dataset(view2, dataset,
-                    os.path.join(csv_dir, f'{csv_stem}_{stem}.png'))
+                    os.path.join(csv_dir, f'{csv_stem}_{stem}'))
 
     print('\n' + BAR)
     print('FIGURES   (make_figures: each one is titled with what it shows)')

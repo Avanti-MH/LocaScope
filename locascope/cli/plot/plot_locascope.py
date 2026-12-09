@@ -98,6 +98,7 @@ from matplotlib.lines import Line2D                                 # noqa: E402
 from matplotlib.patches import Patch, Polygon, Rectangle            # noqa: E402
 
 from locascope.core.cache import Cache                                                        # noqa: E402
+from locascope.core.FigureFile import save_figure                                            # noqa: E402
 from locascope.paths import job_result_dir   # noqa: E402
 from locascope.core.slides.AccessDatasets import list_names, locate                       # noqa: E402
 from locascope.cli.bench.BenchCommon import (ORACLE, matching_rotation, add_run_args, parse_run_args,  # noqa: E402
@@ -436,7 +437,7 @@ def _groups(df, by):
     return [(f'{by}={k}', g) for k, g in df.groupby(by)]
 
 
-def plot_stats(df: pd.DataFrame, specs, by, out: Path, dpi: int) -> None:
+def plot_stats(df: pd.DataFrame, specs, by, out: Path) -> None:
     for spec in specs:
         kind, _, arg = spec.partition(':')
         fig, ax = plt.subplots(figsize=(7, 5))
@@ -482,9 +483,8 @@ def plot_stats(df: pd.DataFrame, specs, by, out: Path, dpi: int) -> None:
         if ax.get_legend_handles_labels()[0]:
             ax.legend(fontsize=8)
         name = spec.replace(':', '_').replace(',', '-')
-        p = out / f'{name}{"_by-" + by if by else ""}.png'
         fig.tight_layout()
-        fig.savefig(p, dpi=dpi)
+        p = save_figure(fig, out / f'{name}{"_by-" + by if by else ""}')
         plt.close(fig)
         print(f'  [plot] {p}', flush=True)
 
@@ -692,8 +692,7 @@ def draw_windows(run: SlideRun, row: pd.Series, args, out: Path) -> Optional[Pat
     fig.suptitle(f'{run.name}  #{i}  route {route}  searched L{level}{true_level}  darker tile = lower '
                  f'cosine to the query tile', fontsize=11)
     fig.tight_layout()
-    p = out / f'{run.name}_{route}_{i}_windows.png'
-    fig.savefig(p, dpi=args.dpi)
+    p = save_figure(fig, out / f'{run.name}_{route}_{i}_windows')
     plt.close(fig)
     return p
 
@@ -1028,8 +1027,7 @@ def draw_fov(run: SlideRun, row: pd.Series, panels, args, out: Path) -> Path:
     fig.suptitle(f'{run.name}  {row["photo"]}  #{i}' if real else
                  f'{run.name}  #{i}  route {route}', fontsize=12)
     fig.tight_layout()
-    p = out / f'{run.name}_{route}_{i}.png'
-    fig.savefig(p, dpi=args.dpi, bbox_inches='tight')
+    p = save_figure(fig, out / f'{run.name}_{route}_{i}')
     plt.close(fig)
     return p
 
@@ -1203,9 +1201,6 @@ def main():
                     help='which route the demo page shows')
     ap.add_argument('--demo-scale', type=float, default=0.25,
                     help='demo images, relative to level px')
-    ap.add_argument('--dpi', type=int, default=200,
-                    help='resolution of every figure written (the FoV panels, `windows` and --plot); '
-                         'a FoV panel is 5.5 in square, so 200 gives 1100 px')
     ap.add_argument('--columns', action='store_true', help='list the columns and stop')
     ap.add_argument('--out', default=None)
     args = parse_run_args(ap)
@@ -1251,7 +1246,7 @@ def main():
     elif args.plot:
         fig_dir = out / 'figures' / 'stats'
         fig_dir.mkdir(parents=True, exist_ok=True)
-        plot_stats(sel, args.plot, args.by or None, fig_dir, args.dpi)
+        plot_stats(sel, args.plot, args.by or None, fig_dir)
     by_slide = {r.name: r for r in runs}
     args.tile_size = tile_size_of(stages[1].cfg)
     if panels:

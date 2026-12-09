@@ -47,7 +47,7 @@ Usage:
 panels are the regions the pipeline builds. Match --patch-ds to the level it
 routes to, or the patchable panel describes a scale the pipeline never uses.
 
-Output, per slide: <out>/<wsi_tag>_coverage.png  and  <wsi_tag>_regions.csv
+Output, per slide: <out>/<wsi_tag>_coverage.png|pdf  and  <wsi_tag>_regions.csv
 """
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ from matplotlib.patches import Rectangle
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 from locascope import paths as _paths                                                       # noqa: E402
+from locascope.core.FigureFile import save_figure                                        # noqa: E402
 from locascope.paths import job_result_dir   # noqa: E402
 
 from locascope.core.tiles.TissueMask import TissueMask                      # noqa: E402
@@ -124,7 +125,7 @@ class MaskValidityCheck:
 
     def __init__(self, mask_cfg, device=None, grid: int = 48,
                 region_probes: int = 256, patch_tile: int = 256,
-                patch_ds: float = 1.0, dpi: int = 400, out_dir=None):
+                patch_ds: float = 1.0, out_dir=None):
         from locascope.core.tiles.TissueMaskConfig import MaskMaker                     # noqa: PLC0415
         self.mask_cfg = mask_cfg
         self.masks = MaskMaker(mask_cfg, device=device)
@@ -133,7 +134,6 @@ class MaskValidityCheck:
         self.min_region_ratio = mask_cfg.min_region_ratio
         self.patch_tile = patch_tile
         self.patch_ds = patch_ds
-        self.dpi = dpi
         self.out_dir = out_dir or job_result_dir('DiagMaskValidity')
         os.makedirs(self.out_dir, exist_ok=True)
 
@@ -385,8 +385,7 @@ class MaskValidityCheck:
                 ax.set_aspect('equal')
 
         fig.tight_layout()
-        fig_path = os.path.join(self.out_dir, f'{tag}_coverage.png')
-        fig.savefig(fig_path, dpi=self.dpi, bbox_inches='tight')
+        fig_path: str = str(save_figure(fig, os.path.join(self.out_dir, f'{tag}_coverage')))
         plt.close(fig)
         return fig_path
 
@@ -415,7 +414,6 @@ def main() -> int:
                     help='patchable target ds (1.0 = level 0)')
     ap.add_argument('--out', default='',
                     help='output directory. Empty means result/<SLURM_JOB_NAME or DiagMaskValidity>/, via _paths.job_result_dir -- results live outside the checkout')
-    ap.add_argument('--dpi', type=int, default=400)
     args = ap.parse_args()
 
     wsi_paths = list(args.wsi_paths or [])
@@ -430,7 +428,7 @@ def main() -> int:
     check = MaskValidityCheck(
         mask_cfg_from_args(args), grid=args.grid,
         region_probes=args.region_probes, patch_tile=args.patch_tile,
-        patch_ds=args.patch_ds, dpi=args.dpi, out_dir=args.out or None)
+        patch_ds=args.patch_ds, out_dir=args.out or None)
     try:
         check.run(entries)
     finally:

@@ -45,8 +45,8 @@ Usage:
 Figure: one ROW per slide, one COLUMN per level.
 
 Outputs, in --out:
-    holes_grid.png    the slide x level map grid
-    holes_sweep.png   damage vs block size, one line per (slide, level)
+    holes_grid.png|pdf    the slide x level map grid
+    holes_sweep.png|pdf   damage vs block size, one line per (slide, level)
     holes.csv         one row per broken block: slide, level, level-0 x/y/w/h
 """
 
@@ -60,6 +60,7 @@ import sys
 import time
 
 from locascope.paths import job_result_dir   # noqa: E402
+from locascope.core.FigureFile import FIGURE_DPI, save_figure      # noqa: E402
 
 import numpy as np
 import openslide
@@ -135,13 +136,12 @@ class WsiHolesScan:
     same as always)."""
 
     def __init__(self, levels=(0, 1, 2, 3), block: int = 4096,
-                whole_canvas: bool = False, sweep: int = 4, dpi: int = 200,
+                whole_canvas: bool = False, sweep: int = 4,
                 figure_slides: str = 'holed', out_dir=None):
         self.levels = list(levels)
         self.block = block
         self.whole_canvas = whole_canvas
         self.sweep = sweep
-        self.dpi = dpi
         self.figure_slides = figure_slides
         self.out_dir = out_dir or job_result_dir('WsiHoles')
         os.makedirs(self.out_dir, exist_ok=True)
@@ -243,7 +243,7 @@ class WsiHolesScan:
         # files rather than shrinking rows to fit: a row squeezed to a
         # tenth of an inch is present but unreadable, which is a worse
         # answer than a second file.
-        rows_per_fig = max(1, int(62000 / (7.5 * self.dpi)))
+        rows_per_fig = max(1, int(62000 / (7.5 * FIGURE_DPI)))
         pages = [draw_tags[i:i + rows_per_fig]
                 for i in range(0, len(draw_tags), rows_per_fig)]
 
@@ -252,11 +252,11 @@ class WsiHolesScan:
             grid_paths.append(self._draw_grid(page_tags, used_levels, results,
                                               page_no, len(pages)))
 
-        self._draw_sweep(draw_tags, results)
+        sweep_path = self._draw_sweep(draw_tags, results)
         print(f'\nSaved {csv_path}')
         for gp in grid_paths:
             print(f'Saved {gp}')
-        print(f'Saved {os.path.join(self.out_dir, "holes_sweep.png")}')
+        print(f'Saved {sweep_path}')
         return summary
 
     def _draw_grid(self, tags, used_levels, results, page_no, n_pages):
@@ -292,8 +292,7 @@ class WsiHolesScan:
                      f'(black = read_region fails){page}', fontsize=12)
         fig.tight_layout()
         stem = 'holes_grid' if n_pages == 1 else f'holes_grid_{page_no}'
-        grid_path = os.path.join(self.out_dir, f'{stem}.png')
-        fig.savefig(grid_path, dpi=self.dpi, bbox_inches='tight')
+        grid_path = save_figure(fig, os.path.join(self.out_dir, stem))
         plt.close(fig)
         return grid_path
 
@@ -323,8 +322,7 @@ class WsiHolesScan:
                      'recover area\nthis is where a read chunk size comes from',
                      fontsize=10)
         fig2.tight_layout()
-        sweep_path = os.path.join(self.out_dir, 'holes_sweep.png')
-        fig2.savefig(sweep_path, dpi=self.dpi, bbox_inches='tight')
+        sweep_path = save_figure(fig2, os.path.join(self.out_dir, 'holes_sweep'))
         plt.close(fig2)
         return sweep_path
 
@@ -349,7 +347,6 @@ def main():
                     help='how many doublings of --block to report')
     ap.add_argument('--out', default='',
                     help='output directory. Empty means result/<SLURM_JOB_NAME or WsiHoles>/, via _paths.job_result_dir -- results live outside the checkout')
-    ap.add_argument('--dpi', type=int, default=200)
     ap.add_argument('--figure-slides', choices=('holed', 'all', 'none'),
                     default='holed',
                     help="which slides the PNGs draw. 'holed' (default) draws "
@@ -371,7 +368,7 @@ def main():
 
     scanner = WsiHolesScan(levels=levels, block=args.block,
                            whole_canvas=args.whole_canvas, sweep=args.sweep,
-                           dpi=args.dpi, figure_slides=args.figure_slides,
+                           figure_slides=args.figure_slides,
                            out_dir=args.out or None)
     scanner.run(entries)
 

@@ -49,7 +49,7 @@ WORKERS="${WORKERS:-8}"
 
 DEVICE="${DEVICE:-cuda}"
 
-# Unset -> result/SegTile/seg_<method>__<tile stem>.png
+# Unset -> result/SegTile/seg_<method>__<tile stem>.png|pdf
 OUT="${OUT:-}"
 
 echo "======== SegTile ========"
@@ -72,6 +72,6 @@ status=$?
 
 echo ""
 echo "======== done (exit $status) ========"
-echo "  figures -> result/SegTile/seg_<method1>-<method2>-...__<tile stem>.png (unless OUT was set)"
+echo "  figures -> result/SegTile/seg_<method1>-<method2>-...__<tile stem>.png|pdf (unless OUT was set)"
 
 exit $status

@@ -17,7 +17,7 @@ at one or more tiles.
         --method uni2 hest hsv otsu
 
 Outputs (in result/<SLURM_JOB_NAME or SegTile>/ unless --out):
-    seg_<method1>-<method2>-...__<tile stem>.png      one per --image file,
+    seg_<method1>-<method2>-...__<tile stem>.png|pdf     one per --image file,
                                                        one panel per method
 
 A SWEEP IS ONE JOB, NOT ONE PER METHOD
@@ -80,6 +80,7 @@ import torch                                                      # noqa: E402
 from PIL import Image                                             # noqa: E402
 
 from locascope.paths import job_result_dir   # noqa: E402
+from locascope.core.FigureFile import save_figure      # noqa: E402
 
 
 from locascope.core.slides.AccessDatasets import locate                                 # noqa: E402
@@ -149,7 +150,7 @@ def _overlay(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 
 def _plot_multi(image: np.ndarray, results: "Dict[str, Optional[np.ndarray]]",
-                out_path: str) -> None:
+                out_stem: str) -> str:
     methods = list(results)
     fig, axes = plt.subplots(1, 1 + len(methods), figsize=(4 * (1 + len(methods)), 4))
     axes = np.atleast_1d(axes)
@@ -166,9 +167,10 @@ def _plot_multi(image: np.ndarray, results: "Dict[str, Optional[np.ndarray]]",
     for ax in axes:
         ax.axis('off')
     fig.tight_layout()
-    os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
-    fig.savefig(out_path, dpi=150)
+    os.makedirs(os.path.dirname(out_stem) or '.', exist_ok=True)
+    path = save_figure(fig, out_stem)
     plt.close(fig)
+    return str(path)
 
 
 def main():
@@ -232,8 +234,8 @@ def main():
                 seg = no_fit[method]
             results[method] = seg(image).astype(bool)
 
-        out_path = os.path.join(out_dir, f"seg_{'-'.join(methods)}__{stem}.png")
-        _plot_multi(image, results, out_path)
+        out_stem = os.path.join(out_dir, f"seg_{'-'.join(methods)}__{stem}")
+        out_path = _plot_multi(image, results, out_stem)
         for method, mask in results.items():
             if mask is not None:
                 print(f'  {method:<5} tissue frac {mask.mean():.1%}', flush=True)

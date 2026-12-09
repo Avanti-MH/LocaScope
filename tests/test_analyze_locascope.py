@@ -45,6 +45,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 import numpy as np                                               # noqa: E402
 import pandas as pd                                              # noqa: E402
 
+from locascope.core.FigureFile import figure_files, figure_path                           # noqa: E402
 from locascope.cli.metrics import analyze_locascope as al                                   # noqa: E402
 from locascope.cli.bench.BenchCommon import Answer, Answers                          # noqa: E402
 from locascope.cli.metrics import analyze_stage1_metrics as s1                              # noqa: E402
@@ -186,14 +187,14 @@ def t_d_tree_tables_report_and_figures_run() -> str:
     assert 'soft' not in text.lower() and 'hard' not in text.lower(), 'nothing is called soft or hard any more'
     with tempfile.TemporaryDirectory() as root:
         out: Path = Path(root)
-        al.fig_funnel(funnel, by_rung, 'head', out / 'funnel.png')
-        al.fig_recall(fov, kmax, 'head', out / 'recall.png')
-        al.fig_inliers(cand, inl, extra, 'head', 16.0, out / 'inliers.png')
-        al.fig_slides(slides, kmax, 16.0, 'head', out / 'slides.png')
+        al.fig_funnel(funnel, by_rung, 'head', out / 'funnel')
+        al.fig_recall(fov, kmax, 'head', out / 'recall')
+        al.fig_inliers(cand, inl, extra, 'head', 16.0, out / 'inliers')
+        al.fig_slides(slides, kmax, 16.0, 'head', out / 'slides')
         al.fig_tree(tree, kmax, 16.0, 'head', out)
-        made: List[str] = sorted(p.name for p in out.glob('*.png'))
-        assert made == ['funnel.png', 'inliers.png', 'recall.png', 'slides.png', 'tree_bracs_test.png',
-                        'tree_ki67_with_photo.png'], made
+        made: List[str] = [p.name for p in figure_files(out)]
+        want: List[str] = [figure_path(Path(n)).name for n in ('funnel', 'inliers', 'recall', 'slides', 'tree_bracs_test', 'tree_ki67_with_photo')]
+        assert made == sorted(want), made
         assert all((out / m).stat().st_size > 5000 for m in made)
     return f'{len(tree)} tree rows, report {len(text.splitlines())} lines, 6 figures'
 
@@ -313,13 +314,13 @@ def t_s1_c_every_figure_is_written() -> str:
         names = sorted(os.path.basename(p) for p in written)
         want = ['methods', 'by_rung', 'levels_off', 'native_vs_resampled', 'votes', 'votes_pairwise', 'risk_coverage']
         for stem in want:
-            assert f'stage1_val_fig_{stem}.png' in names, (stem, names)
+            assert figure_path(Path(f'stage1_val_fig_{stem}')).name in names, (stem, names)
         for d in ('bracs_test', 'ki67_with_photo'):
             for stem in ('confusion', 'per_slide'):
-                assert f'stage1_val_fig_{stem}_{d}.png' in names, (stem, d, names)
+                assert figure_path(Path(f'stage1_val_fig_{stem}_{d}')).name in names, (stem, d, names)
             for kind in ('classifier', 'prototype'):
                 for stem in ('risk_flags', 'strata', 'patch_stats'):
-                    assert f'stage1_val_fig_{stem}_{d}_{kind}.png' in names, (stem, d, kind, names)
+                    assert figure_path(Path(f'stage1_val_fig_{stem}_{d}_{kind}')).name in names, (stem, d, kind, names)
         small = [p for p in written if not os.path.isfile(p) or os.path.getsize(p) < 5000]
         assert not small, small
     return f'{len(written)} figures'

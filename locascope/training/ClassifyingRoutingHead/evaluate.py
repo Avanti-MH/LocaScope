@@ -51,6 +51,7 @@ from typing import Dict, List
 import torch                                                        # noqa: E402
 
 from locascope import paths as _paths                                                       # noqa: E402
+from locascope.core.FigureFile import save_figure                                           # noqa: E402
 from locascope.training.ClassifyingRoutingHead.Datasets import (                      # noqa: E402
     RUNGS, add_cache_args, build_manifest, data_record, open_caches,
     read_label_of)
@@ -288,7 +289,7 @@ def write_csvs(out_dir: Path, tag: str, out_rows: List[Dict],
     return 0 if written else 1
 
 
-# ── analysis: per_slide_rung / cross_slide_rung / overall, printed + PNG ────
+# ── analysis: per_slide_rung / cross_slide_rung / overall, printed + figure ────
 #
 # Mirrors locascope/cli/metrics/analyze_stage1_metrics.py's THREE VIEWS on
 # purpose -- same shape of question (does a checkpoint fail on one slide, on
@@ -510,7 +511,7 @@ def read_of(method: str) -> str:
 READ_ALPHA = 0.5
 
 def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
-    """One PNG: accuracy vs rung, one subplot per encoder -- see
+    """One figure: accuracy vs rung, one subplot per encoder -- see
     analyze_stage1_metrics.py's `plot_dataset` for the small-multiples/color-
     follows-the-entity reasoning, identical here. matplotlib is imported
     HERE, not at module level, for the same login-node reason that file
@@ -520,7 +521,7 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
         import locascope.core.PlotStyle  # noqa: F401  (the shared plot style: grid on every axis)
         import matplotlib.pyplot as plt
     except ImportError:
-        print(f'  [skip] matplotlib not available in this python -- no PNG '
+        print(f'  [skip] matplotlib not available in this python -- no figure '
              f'for {dataset} (the text tables above are unaffected)')
         return
 
@@ -606,9 +607,8 @@ def plot_dataset(view2_rows: list, dataset: str, out_path) -> None:
               fontsize=9, labelcolor=_INK_SECONDARY)
     fig.suptitle(f'evaluate.py test scores -- {dataset}', color=_INK, fontsize=12)
     fig.tight_layout(rect=(0, 0.16, 1, 0.92))
-    fig.savefig(out_path, dpi=130, facecolor=_SURFACE)
+    print(f'  {save_figure(fig, out_path)}')
     plt.close(fig)
-    print(f'  {out_path}')
 
 
 def print_and_plot(out_dir: Path, tag: str, tile_rows: List[Dict]) -> None:
@@ -624,12 +624,12 @@ def print_and_plot(out_dir: Path, tag: str, tile_rows: List[Dict]) -> None:
     print_overall(view3)
 
     print('\n' + BAR)
-    print('4. PNG (accuracy vs rung, one file per dataset)')
+    print('4. FIGURE (accuracy vs rung, one file per dataset)')
     print(BAR)
     for dataset in sorted({r['dataset'] for r in view2}):
         stem = dataset.replace('/', '_')
         plot_dataset(view2, dataset,
-                    out_dir / f'test_predictions_{tag}_{stem}.png')
+                    out_dir / f'test_predictions_{tag}_{stem}')
 
 
 if __name__ == '__main__':

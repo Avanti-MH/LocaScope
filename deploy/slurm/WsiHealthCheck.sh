@@ -166,9 +166,8 @@ rc=$?
 echo ""
 echo "======== done ========"
 for f in "$OUT"/metadata/wsi_info.csv "$OUT"/holes/holes.csv \
-         "$OUT"/holes/slides_with_holes.csv "$OUT"/holes/holes_grid*.png \
-         "$OUT"/holes/holes_sweep.png "$OUT"/mask/*_coverage.png \
-         "$OUT"/yield/tile_yield.csv "$OUT"/yield/tile_yield.png \
+         "$OUT"/holes/slides_with_holes.csv \
+         "$OUT"/yield/tile_yield.csv \
          "$OUT"/scale/base_mpp.csv; do
     [ -e "$f" ] && echo "  $f"
 done

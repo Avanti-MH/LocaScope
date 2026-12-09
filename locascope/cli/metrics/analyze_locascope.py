@@ -57,10 +57,10 @@ TABLES (a csv each, and in report.txt), under result/<job>/:
     6 tree           stage 1 right / too coarse / too fine (and by how many levels), and on each
                      node stage 2's recall and stage 3's located share
 
-FIGURES, a png each, the outcomes in the same colour in all of them:
-    funnel.png  recall.png  inliers.png  slides.png  tree_<dataset>.png  oracle.png
-    tree_<dataset>.png is the tree itself: boxes joined left to right (all FoVs, stage 1, the levels it
-    is off by, stage 2 recall, stage 3 located). In slides.png a circle is stage 1, a square stage 2
+FIGURES, a png or a pdf each (LOCASCOPE_FIGURE_FORMAT), the outcomes in the same colour in all of them:
+    funnel  recall  inliers  slides  tree_<dataset>  oracle
+    tree_<dataset> is the tree itself: boxes joined left to right (all FoVs, stage 1, the levels it
+    is off by, stage 2 recall, stage 3 located). In slides a circle is stage 1, a square stage 2
     (colour = K),
     a diamond stage 3.
 
@@ -80,6 +80,7 @@ import pandas as pd
 from locascope import paths as _paths                                                       # noqa: E402
 
 import locascope.core.PlotStyle                                       # noqa: E402,F401  (the shared plot style: grid on every axis)
+from locascope.core.FigureFile import save_figure                    # noqa: E402
 import matplotlib.pyplot as plt                                     # noqa: E402
 from matplotlib.patches import FancyBboxPatch                       # noqa: E402
 
@@ -655,7 +656,7 @@ def fig_funnel(funnel: pd.DataFrame, by_rung: pd.DataFrame, head: str, out: Path
     fig.legend(handles, names, loc='lower center', ncol=5, frameon=False, fontsize=9)
     fig.suptitle(head, x=0.01, ha='left', fontsize=11, color=INK)
     fig.tight_layout(rect=(0, 0.07, 1, 0.95))
-    fig.savefig(out, dpi=140)
+    save_figure(fig, out)
     plt.close(fig)
 
 
@@ -686,7 +687,7 @@ def fig_recall(fov: pd.DataFrame, kmax: int, head: str, out: Path) -> None:
     ax.legend(frameon=False, fontsize=8, loc='lower right')
     _style(ax)
     fig.tight_layout()
-    fig.savefig(out, dpi=140)
+    save_figure(fig, out)
     plt.close(fig)
 
 
@@ -751,7 +752,7 @@ def fig_inliers(cand: pd.DataFrame, inl: pd.DataFrame, extra: Dict[str, float], 
              'and the windows around the truth all localize to the same place.', fontsize=8, color=INK)
     fig.suptitle(head, x=0.01, ha='left', fontsize=11, color=INK)
     fig.tight_layout(rect=(0, 0.02, 1, 0.95))
-    fig.savefig(out, dpi=140)
+    save_figure(fig, out)
     plt.close(fig)
 
 
@@ -786,7 +787,7 @@ def fig_slides(slides: pd.DataFrame, kmax: int, tol_px: float, head: str, out: P
     ax.set_title(head, fontsize=10, loc='left', color=INK)
     _style(ax)
     fig.tight_layout()
-    fig.savefig(out, dpi=140)
+    save_figure(fig, out)
     plt.close(fig)
 
 
@@ -914,7 +915,7 @@ def fig_tree(tree: pd.DataFrame, kmax: int, tol_px: float, head: str, out_dir: P
                  f'a tile (of the placed level) of it, at the upright rotation; K = {kmax}.  stage 2 failed also holds '
                  f'the FoVs whose placed level cannot be searched.', fontsize=7.5, color=INK)
         fig.tight_layout(rect=(0, 0.03, 1, 0.95))
-        fig.savefig(out_dir / f'tree_{dataset.replace("/", "_")}.png', dpi=140)
+        save_figure(fig, out_dir / f'tree_{dataset.replace("/", "_")}')
         plt.close(fig)
 
 
@@ -939,7 +940,7 @@ def fig_oracle(oracle: pd.DataFrame, kmax: int, head: str, out: Path) -> None:
     ax.legend(frameon=False, fontsize=9, loc='upper left', bbox_to_anchor=(0, -0.14), ncol=3)
     _style(ax)
     fig.tight_layout()
-    fig.savefig(out, dpi=140)
+    save_figure(fig, out)
     plt.close(fig)
 
 
@@ -1047,14 +1048,14 @@ def main() -> int:
 
     head: str = (f'{job}, {" ".join(args.datasets)}, located = within {args.tol_px:g} px of the truth, '
                  f'{len(fov)} FoVs on {fov["slide"].nunique()} slides')
-    fig_funnel(funnel, by_rung, head, out / 'funnel.png')
-    fig_recall(fov, kmax, head, out / 'recall.png')
+    fig_funnel(funnel, by_rung, head, out / 'funnel')
+    fig_recall(fov, kmax, head, out / 'recall')
     if len(cand):
-        fig_inliers(cand, inl, extra, head, args.tol_px, out / 'inliers.png')
-    fig_slides(slides_df, kmax, args.tol_px, head, out / 'slides.png')
+        fig_inliers(cand, inl, extra, head, args.tol_px, out / 'inliers')
+    fig_slides(slides_df, kmax, args.tol_px, head, out / 'slides')
     fig_tree(tree_df, kmax, args.tol_px, head, out)
     if oracle_df is not None:
-        fig_oracle(oracle_df, kmax, head, out / 'oracle.png')
+        fig_oracle(oracle_df, kmax, head, out / 'oracle')
     print(f'\n-> {out}', flush=True)
     return 0
 

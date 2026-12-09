@@ -4,7 +4,7 @@
     python -m locascope.cli.diagnostics.inspect_pca_seg <wsi>... [--fit-tiles 200] [--workers 8]
 
 Outputs (in result/<SLURM_JOB_NAME or InspectPcaSeg>/):
-    pca_seg_polarity__<slide>_L0.png
+    pca_seg_polarity__<slide>_L0.png|pdf
     pca_seg_polarity__<slide>_L0_definitions.csv
     pca_seg_polarity.csv          one row per (slide, polarity)
 
@@ -75,6 +75,7 @@ import locascope.core.PlotStyle                                     # noqa: E402
 import matplotlib.pyplot as plt                                 # noqa: E402
 
 from locascope.paths import job_result_dir   # noqa: E402
+from locascope.core.FigureFile import save_figure      # noqa: E402
 
 
 import cv2                                                      # noqa: E402
@@ -266,12 +267,12 @@ def analyse(wsi_path, args, out_dir):
     fig.tight_layout(rect=(0, 0.02, 1, 0.93))
 
     tag = f"L{report['level']}"
-    path = os.path.join(out_dir, f'pca_seg_polarity__{stem}_{tag}.png')
-    fig.savefig(path, dpi=150, bbox_inches='tight')
+    fig_stem = os.path.join(out_dir, f'pca_seg_polarity__{stem}_{tag}')
+    path = save_figure(fig, fig_stem)
     plt.close(fig)
     print(f'    saved {path}', flush=True)
 
-    with open(path.replace('.png', '_definitions.csv'), 'w', newline='') as handle:
+    with open(fig_stem + '_definitions.csv', 'w', newline='') as handle:
         writer = csv.writer(handle)
         writer.writerow(['term', 'means'])
         writer.writerows(DEFINITIONS)

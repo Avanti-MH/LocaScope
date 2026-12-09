@@ -82,7 +82,7 @@ status=$?
 
 echo ""
 echo "======== done  (exit $status) ========"
-echo "  figures -> result/\${SLURM_JOB_NAME}/pca_seg_polarity__<slide>_L0.png"
+echo "  figures -> result/\${SLURM_JOB_NAME}/pca_seg_polarity__<slide>_L0.png|pdf"
 echo "  table   -> result/\${SLURM_JOB_NAME}/pca_seg_polarity.csv"
 echo "  names   -> the _definitions.csv beside each figure"
 echo ""

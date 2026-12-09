@@ -4,7 +4,7 @@
     python -m locascope.cli.diagnostics.probe_tile_yield --dataset @legacy-val [--seg uni2_pca] [--n 500]
 
 Outputs (in result/<SLURM_JOB_NAME or ProbeTileYield>/):
-    tile_yield.png
+    tile_yield.png|pdf
     tile_yield_definitions.csv
     tile_yield.csv            one row per cell of the grid
     feature_map_size.csv      --feature-map on|only: one row per (slide, tile, level)
@@ -110,6 +110,7 @@ import locascope.core.PlotStyle                                     # noqa: E402
 import matplotlib.pyplot as plt                                 # noqa: E402
 
 from locascope.paths import job_result_dir   # noqa: E402
+from locascope.core.FigureFile import save_figure      # noqa: E402
 
 
 from locascope.core.cache.Cache import wsi_stem_of                                    # noqa: E402
@@ -636,8 +637,7 @@ class TileYieldProbe:
                  ha='center', fontsize=8, color='0.35')
         fig.tight_layout(rect=(0, 0.03, 1, 0.9))
 
-        path = os.path.join(self.out_dir, 'tile_yield.png')
-        fig.savefig(path, dpi=150, bbox_inches='tight')
+        path = save_figure(fig, os.path.join(self.out_dir, 'tile_yield'))
         plt.close(fig)
 
         with open(os.path.join(self.out_dir, 'tile_yield_definitions.csv'), 'w',
