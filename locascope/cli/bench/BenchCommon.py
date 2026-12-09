@@ -532,7 +532,7 @@ def run_stage2(pl: LocaScopePipeline, img: np.ndarray, route: EstMppResult,
         if i not in stored:
             return None
         rows: List[Dict[str, str]] = stored[i].get(index, [])
-        return frame_from_rows(chain, rows) if rows and not rows[0].get('error') else None
+        return frame_from_rows(chain, rows, img) if rows and not rows[0].get('error') else None
 
     t0: float = time.perf_counter()
     try:
@@ -573,7 +573,9 @@ def write_phase(tab: Tables, index: int, out: RetrievalOutput, retriever: Any, i
             tab.add(role, index, rows)
     if truth is not None and 'truth' in tab.rows:
         try:
-            row, tiles = truth_rows(out, img, qc, truth, tile, overlap, getattr(retriever, 'frame', None))
+            frame_fn: Optional[Callable[[int, Any], CandidateSet]] = getattr(retriever, 'frame', None)
+            frame_of: Optional[Callable[[int], CandidateSet]] = (lambda level: frame_fn(level, img)) if frame_fn is not None else None
+            row, tiles = truth_rows(out, img, qc, truth, tile, overlap, frame_of)
             if 'truth_sim' in tab.rows:
                 tab.add('truth_sim', index, tiles)
             tab.add('truth', index, [dict(row, truth_level=truth.level)])
@@ -920,15 +922,15 @@ def stored_candidates(rows: Sequence[Dict[str, str]]) -> List[Candidate]:
 
 
 def frame_from_rows(retriever: Retriever,
-                    rows: Sequence[Dict[str, str]]) -> Optional[CandidateSet]:
+                    rows: Sequence[Dict[str, str]], img: np.ndarray) -> Optional[CandidateSet]:
     """The CandidateSet stage 2's stored `output` rows of one FoV were written
     from: the candidates read back, in the frame of the level they were found
-    at (the retriever's optional `frame(level)`). None when the retriever has no
-    `frame`, or the rows hold no level."""
-    frame: Optional[Callable[[int], CandidateSet]] = getattr(retriever, 'frame', None)
+    at, as the photo `img` frames it (the retriever's optional `frame(level, query)`).
+    None when the retriever has no `frame`, or the rows hold no level."""
+    frame: Optional[Callable[[int, Any], CandidateSet]] = getattr(retriever, 'frame', None)
     if frame is None or rows[0].get('level', '') == '':
         return None
-    return replace(frame(int(float(rows[0]['level']))),
+    return replace(frame(int(float(rows[0]['level'])), img),
                    candidates=tuple(stored_candidates(rows)),
                    irretrievable_lvl=_levels(rows[0].get('irretrievable_lvl', '')),
                    alter_lvl=_levels(rows[0].get('alter_lvl', '')))
@@ -943,7 +945,7 @@ def stage2_for_stage3(pl: LocaScopePipeline, img: np.ndarray,
     to run stage 3 on (an error row, no estimate to route by)."""
     if not rows or rows[0].get('error'):
         return None
-    cs: Optional[CandidateSet] = frame_from_rows(pl.retriever, rows)
+    cs: Optional[CandidateSet] = frame_from_rows(pl.retriever, rows, img)
     if cs is not None:
         return cs
     if est is None:

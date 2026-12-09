@@ -448,7 +448,7 @@ def window_score_maps(sim_maps: Dict[int, List[Tuple[torch.Tensor, torch.Tensor]
 
 def check_edge(edge_px: int, move_px: int, h: int, w: int) -> None:
     """Raise when a query of h x w px is longer than `edge_px` supports (a window centred in a region box would leave the map).
-    `edge_px = 0` (the boxes as they are) is not checked."""
+    `edge_px` is the growth of this photo's boxes (`SlideLevels.edge_px`); 0 (the boxes as they are) is not checked."""
     need: int = max(h, w) // 2 + move_px
     if 0 < edge_px < need:
         raise ValueError(f'query {w}x{h}: edge_px {edge_px} < {need} (half its long side + move_px); '
@@ -517,7 +517,7 @@ def _sibling(slide: SafeSlide) -> SafeSlide:
 class SearchLayout:
     """How the search lays the query and the regions on the cells: the search's own settings, not the encoder's."""
     query_stride: int       # px between the query's tiles, the grid centred on the photo; 0: the query's own tile grid (the tile itself a step)
-    edge_px: int            # level px each region box is grown by (a multiple of the lattice tile)
+    expand_edge: bool       # each region box grown by the photo's short side, rounded up to the lattice tile (Context.photo_edge); False: the box as it is
     read_px: int            # px of the block a region is read and made a map in (memory only)
     block_px: int           # px of the block a region's map is searched in; 0: the whole map at once, in blocks only when its memory would not fit the device
     cache_gb: float         # GPU memory the searched blocks may be kept in (memory only)
@@ -551,7 +551,7 @@ class CellSource(Protocol):
         """Per region, per sheet (the geometry's `sheets` order)."""
 
     def begin(self, query: Any) -> None:
-        """A new query."""
+        """A new query: the slide's frame fitted to it (`SlideLevels.fit_photo`); what was kept for a frame of another growth is dropped."""
 
     def encode_ahead(self, queries: Sequence[Any]) -> None:
         """Make the cells of `queries` together, before their searches ask for them one by one (a source that has nothing to share does nothing)."""
@@ -591,11 +591,10 @@ class TileCells:
     memory_bytes: int = 0                                         # a sheet is one block
 
     def __init__(self, encoder_cfg: TileEncoderConfig, tile_size: int, overlap: bool, device: torch.device, encoders: EncoderPool,
-                 read_workers: int, feature_store: Optional[Any], edge_px: int = 0) -> None:
+                 read_workers: int, feature_store: Optional[Any], expand_edge: bool = False) -> None:
         self.encoder_cfg: TileEncoderConfig = encoder_cfg
         self.tile_size: int = int(tile_size)
         self.overlap: bool = bool(overlap)
-        self.edge_px: int = int(edge_px)
         self.device: torch.device = device
         self.encoders: EncoderPool = encoders
         self.geometry: CellGeometry = encoder_cfg.cell_geometry(tile_size, overlap)
@@ -603,7 +602,7 @@ class TileCells:
         self._encoder: Optional[TileEncoder] = None
         #: the slide, its levels, their features (`Context.WindowSearch`)
         self.search: WindowSearch = WindowSearch(lambda: self.encoder, tile_size, overlap, device, read_workers, feature_store,
-                                                 edge_px=self.edge_px)
+                                                 expand_edge=expand_edge)
         self._level: Optional[LevelFeatures] = None
         self._qf: Optional[QueryFeatures] = None
         #: queries encoded ahead (`encode_ahead`), by `id` of the query object, with the query itself so the id stays its own
@@ -663,6 +662,9 @@ class TileCells:
         return [[main, offset][:len(self.geometry.sheets)] for main, offset in self._level.tensors]
 
     def begin(self, query: Any) -> None:
+        if self.search.fit_photo(query):
+            self._held = {}
+            self._level = None
         self._qf = None                                           # `_ahead` stays: it is for the queries that come
 
     def encode_ahead(self, queries: Sequence[Any]) -> None:
@@ -698,8 +700,8 @@ class TileCells:
         return grid_tile_weights(qc.kernels.q.reshape(rows, cols, -1), sheet)
 
     def offers(self) -> Dict[str, Extra]:
-        assert self._level is not None and self._qf is not None
-        key: Tuple[Any, ...] = feature_key(self.encoder.cfg, self.tile_size, self.overlap, self.edge_px)
+        assert self._level is not None and self._qf is not None and self.search.levels is not None
+        key: Tuple[Any, ...] = feature_key(self.encoder.cfg, self.tile_size, self.overlap, int(self.search.levels.edge_px))
         return {'level_features': Extra('level_features', key, GridSource(self._level, self._qf, self.encoder.feature_pooling))}
 
 
@@ -730,7 +732,7 @@ class BlockMapProvider(Protocol):
 
 
 class BlockMapCells:
-    """A map made from the level's pixels in blocks: each tissue region's box (grown by `layout.edge_px`) read in blocks of `layout.read_px` and
+    """A map made from the level's pixels in blocks: each tissue region's box (grown by the photo's short side when `layout.expand_edge`) read in blocks of `layout.read_px` and
     made a map by the provider (made once a level and kept on the host), the query's tiles every `layout.query_stride` px, the grid centred on the
     photo. One sheet a region. `block` keeps what the provider makes of a region block on the device while `layout.cache_gb` lasts."""
 
@@ -768,7 +770,7 @@ class BlockMapCells:
         return self.provider.model
 
     def build(self, wsi: Any, mask: Any) -> None:
-        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.layout.edge_px)
+        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.layout.expand_edge)
         self.reader = SlideReader(wsi)
         self.maps = {}
         self.spectra = {}
@@ -873,7 +875,13 @@ class BlockMapCells:
         return total
 
     def begin(self, query: Any) -> None:
-        """Nothing is kept of a query: its tiles are made for every rotation as asked."""
+        """The slide's frame fitted to the photo (`SlideLevels.fit_photo`): a frame of another growth drops the maps and the kept blocks. Nothing
+        is kept of the query itself: its tiles are made for every rotation as asked."""
+        assert self.levels is not None
+        if self.levels.fit_photo(query):
+            self.maps = {}
+            self.spectra = {}
+            self.spectra_bytes = 0
 
     def encode_ahead(self, queries: Sequence[Any]) -> None:
         """Nothing to share between queries."""
@@ -995,7 +1003,7 @@ MAP_CACHE_GB: float = 64.0
 
 def _tile_cells(cfg: 'RetrieverSlidingWinSimRotConfig', device: torch.device, encoders: EncoderPool, read_workers: int,
                 feature_store: Optional[Any]) -> CellSource:
-    return TileCells(cfg.encoder, cfg.tile_size, cfg.overlap, device, encoders, read_workers, feature_store, cfg.edge_px)
+    return TileCells(cfg.encoder, cfg.tile_size, cfg.overlap, device, encoders, read_workers, feature_store, cfg.expand_edge)
 
 
 def _latent_cells(cfg: 'RetrieverSlidingWinSimRotConfig', device: torch.device, encoders: EncoderPool, read_workers: int,
@@ -1216,11 +1224,11 @@ class SlideSearch:
         (`{rotation: [(main, offset) per region]}`, {} for a pooled one); the window scores are `{(rotation, region, lattice): [rows, cols]}`."""
         levels: Optional[SlideLevels] = self.cells.levels
         assert levels is not None
+        self.cells.begin(query)                                                          # the frame first: the growth is the photo's
         q_shape: Tuple[int, ...] = tuple(query_array(query).shape)                       # the query is searched unscaled: one size at every level
         if self.layout.query_stride:                                                     # a map's windows are placed by their centres; a tile grid's are whole tiles
-            check_edge(self.layout.edge_px, self.move_px, int(q_shape[0]), int(q_shape[1]))
+            check_edge(int(levels.edge_px), self.move_px, int(q_shape[0]), int(q_shape[1]))
         dims: Dict[int, Tuple[int, int]] = levels.query_dims(query)
-        self.cells.begin(query)
         self.last_level_seconds = 0.0
         parts: Dict[str, float] = {'query_cells': 0.0, 'scores': 0.0, 'read': 0.0, 'rank': 0.0}
         self.last_parts = parts
@@ -1298,8 +1306,9 @@ class RetrieverSlidingWinSimRotConfig(RetrieverConfig):
 
     The search's own settings: how far a tile may move (`move_px`, a multiple of the cell), for an encoder whose cells are a map
     (`block-map`) the query's tile stride (`query_stride`, px: the tiles every that far, the grid centred on the photo; 0 for one vector a tile,
-    which is the query's own tile grid) and how far each region's box is grown (`edge_px`, level px, a multiple of `tile_size`; for every window
-    centred in the box to be scored it must be at least half the query's long side plus `move_px`; 0 for one vector a tile).
+    which is the query's own tile grid) and whether each region's box is grown (`expand_edge`: on every side by the photo's short side, rounded up
+    to whole tiles, `Context.photo_edge`; for every window centred in the box to be scored the growth must be at least half the query's long
+    side plus `move_px`, checked per photo by `check_edge`).
 
     Every field is identity: `raw_topk` and `min_sep_tiles` change no score, but they change which windows
     the list holds, and the list is the output. The consumer's `topk` (a prefix) is not a field. The
@@ -1312,10 +1321,10 @@ class RetrieverSlidingWinSimRotConfig(RetrieverConfig):
     score:         str   = 'mean'
     move_px:       int   = 0
     query_stride:  int   = 0
-    edge_px:       int   = 0
+    expand_edge:   bool  = False
 
     BASELINE = {'tile_size': 256, 'overlap': True, 'raw_topk': 1000, 'min_sep_tiles': 1.0, 'score': 'mean',
-                'move_px': 0, 'query_stride': 0, 'edge_px': 0}
+                'move_px': 0, 'query_stride': 0, 'expand_edge': False}
     VERSION = 1
 
     def __post_init__(self) -> None:
@@ -1336,18 +1345,16 @@ class RetrieverSlidingWinSimRotConfig(RetrieverConfig):
             raise ValueError(f'move_px must be a non-negative multiple of the cell ({geo.cell_px} px), got {self.move_px}')
         if lattice_read(geo, self.tile_size) == 'pooled' and self.tile_size % (2 * geo.cell_px):
             raise ValueError(f'the cell ({geo.cell_px} px) must divide half of tile_size ({self.tile_size})')
-        if self.edge_px < 0 or self.edge_px % self.tile_size:
-            raise ValueError('edge_px must be a non-negative multiple of tile_size')
         if geo.kind == 'tiles':
             # a window is whole tiles of the (grown) grid: no `check_edge` (that is a map's, whose windows are placed by their centres)
             if self.query_stride:
-                raise ValueError('an encoder with one vector a tile has the query\'s own tile grid: query_stride is 0 (edge_px may grow the boxes)')
+                raise ValueError('an encoder with one vector a tile has the query\'s own tile grid: query_stride is 0 (expand_edge may grow the boxes)')
         elif self.query_stride < 1 or self.query_stride % geo.cell_px:
             raise ValueError(f'an encoder whose cells are a map needs query_stride, a multiple of the cell ({geo.cell_px} px), got {self.query_stride}')
 
     def layout(self) -> SearchLayout:
         """The search's layout of this config: the settings above, and the memory-only ones (`MAP_READ_PX`, `MAP_CACHE_GB`)."""
-        return SearchLayout(query_stride=self.query_stride, edge_px=self.edge_px, read_px=MAP_READ_PX, block_px=0, cache_gb=MAP_CACHE_GB)
+        return SearchLayout(query_stride=self.query_stride, expand_edge=self.expand_edge, read_px=MAP_READ_PX, block_px=0, cache_gb=MAP_CACHE_GB)
 
 
 #: How many listed windows the `tile_sims` table holds the per-tile cosines of: the top of a list is what is
@@ -1360,15 +1367,15 @@ TILE_SIM_ROWS: int = 10
 SLIDEWIN_RECIPES: Dict[str, RetrieverSlidingWinSimRotConfig] = {
     'gigapath': RetrieverSlidingWinSimRotConfig(
         encoder=encoder_config('gigapath').with_model(dtype='fp16'),
-        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean', move_px=0, query_stride=0, edge_px=0),
+        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean', move_px=0, query_stride=0, expand_edge=False),
     'uni2': RetrieverSlidingWinSimRotConfig(
         encoder=encoder_config('uni2').with_model(dtype='fp16'),
-        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean', move_px=0, query_stride=0, edge_px=0),
+        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean', move_px=0, query_stride=0, expand_edge=False),
     # cls_avg: the CLS and the patch mean as two slots. The window bench's best pooling for uni2, and what
     # the rerankers read their features in.
     'uni2-avg': RetrieverSlidingWinSimRotConfig(
         encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
-        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean', move_px=0, query_stride=0, edge_px=0),
+        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, score='mean', move_px=0, query_stride=0, expand_edge=False),
 }
 
 
@@ -1457,8 +1464,9 @@ class RetrieverSlidingWinSimRot(Retriever):
         self.cells.build(wsi, mask)
         return self
 
-    def frame(self, level: int) -> CandidateSet:
-        """An empty CandidateSet in `level`'s frame (geometry only)."""
+    def frame(self, level: int, query: Any) -> CandidateSet:
+        """An empty CandidateSet in `level`'s frame for this photo (geometry only)."""
+        self.cells.begin(query)
         assert self.cells.levels is not None
         return self.cells.levels.frame(level)
 
@@ -1470,7 +1478,8 @@ class RetrieverSlidingWinSimRot(Retriever):
         cs, sims, scores = self.slide.run(upstream, query)
         if not len(cs):
             return RetrievalOutput(candidates=cs)
-        key: Tuple[Any, ...] = feature_key(self.cfg.encoder, self.cfg.tile_size, self.cfg.overlap, self.cfg.edge_px)
+        assert self.cells.levels is not None
+        key: Tuple[Any, ...] = feature_key(self.cfg.encoder, self.cfg.tile_size, self.cfg.overlap, int(self.cells.levels.edge_px))
         extras: Dict[str, Extra] = {**self.cells.offers(), 'window_scores': Extra('window_scores', key, scores)}
         if sims:
             extras['tile_sims'] = Extra('tile_sims', key, sims)

@@ -10,7 +10,7 @@ The search itself (the level the stage routes to, the tiles' moves, the window s
 number of it a field of the config:
 
   1. the level stage 1 routes to (`SlideLevels.route`: or the nearest finer one that holds the query);
-  2. each tissue region of it, its box grown by `edge_px` level px (so a window whose centre is in the box is whole inside the map),
+  2. each tissue region of it, its box grown by the photo's short side, rounded up to whole tiles (`expand_edge`; so a window whose centre is in the box is whole inside the map),
      read and made a map by the `rep`'s provider. `phase_map` (the signals themselves: `monogenic_signals`, batched, also what the
      CoAE's Co-figure reads): grey, mean off, a Tukey taper, FFT, log-Gabor bands at `freqs`
      (cycles per 256 px) with their Riesz pair, back to space, each pixel's vector made unit (the contrast dropped, the phase kept:
@@ -66,9 +66,9 @@ def register_map(name: str) -> Callable[[type], type]:
 @dataclass(frozen=True)
 class RetrieverPhaseTilesConfig(RetrieverConfig):
     """The map (`rep`, a key of `MAPS`; its bands `freqs` or `pc_scales`, `lg_sigma`, the taper `taper_px`; `cell`), the query's tiles
-    (`query_tile` every `tile_stride`), how far a tile may move (`pool_px`), how far each region's box is grown on every side before the map and the
-    search (`edge_px`, level px, a multiple of `tile_size`; for every window centred in the box to be scored it must be at least half
-    the query's long side plus `pool_px`), the region blocks the maps are made and searched in (`block_px`, memory
+    (`query_tile` every `tile_stride`), how far a tile may move (`pool_px`), whether each region's box is grown on every side by the photo's short side,
+    rounded up to whole tiles, before the map and the search (`expand_edge`; for every window centred in the box to be scored that must be at
+    least half the query's long side plus `pool_px`, checked per photo), the region blocks the maps are made and searched in (`block_px`, memory
     only: not identity), the GPU memory the blocks' spectra may be kept in (`spec_cache_gb`, memory only: not identity), the slide's lattices (`tile_size`, `overlap`) and the list (`raw_topk`, `min_sep_tiles`). Lists of values are
     tuples: `freqs=(8.0, 24.0)`."""
     rep:           str                 = 'localphase'
@@ -80,7 +80,7 @@ class RetrieverPhaseTilesConfig(RetrieverConfig):
     query_tile:    int                 = 256
     tile_stride:   int                 = 384
     pool_px:       int                 = 96
-    edge_px:       int                 = 0
+    expand_edge:   bool                = False
     tile_size:     int                 = 256
     overlap:       bool                = True
     raw_topk:      int                 = 1000
@@ -89,7 +89,7 @@ class RetrieverPhaseTilesConfig(RetrieverConfig):
     spec_cache_gb: float               = 64.0
 
     BASELINE = {'rep': 'localphase', 'freqs': (8.0, 24.0), 'pc_scales': (4.0, 8.0, 16.0, 32.0), 'lg_sigma': 0.55, 'cell': 8,
-                'taper_px': 32, 'query_tile': 256, 'tile_stride': 384, 'pool_px': 96, 'edge_px': 0, 'tile_size': 256, 'overlap': True,
+                'taper_px': 32, 'query_tile': 256, 'tile_stride': 384, 'pool_px': 96, 'expand_edge': False, 'tile_size': 256, 'overlap': True,
                 'raw_topk': 1000, 'min_sep_tiles': 1.0}
     NOT_IDENTITY = ('block_px', 'spec_cache_gb')
     VERSION = 1
@@ -104,8 +104,6 @@ class RetrieverPhaseTilesConfig(RetrieverConfig):
             raise ValueError(f'rep must be one of {tuple(MAPS)}, got {self.rep!r}')
         if self.cell < 1 or self.query_tile % self.cell or self.pool_px % self.cell or self.tile_size % (2 * self.cell):
             raise ValueError('cell must divide query_tile, pool_px and half of tile_size')
-        if self.edge_px < 0 or self.edge_px % self.tile_size:
-            raise ValueError('edge_px must be a non-negative multiple of tile_size')
         if self.raw_topk < 1 or self.block_px < 4 * self.query_tile:
             raise ValueError('raw_topk >= 1 and block_px >= 4 query tiles')
         if self.spec_cache_gb < 0:
@@ -117,7 +115,7 @@ class RetrieverPhaseTilesConfig(RetrieverConfig):
 
     def layout(self) -> SearchLayout:
         """How the search lays the query and the regions on the map: the config's own fields."""
-        return SearchLayout(query_stride=self.tile_stride, edge_px=self.edge_px, read_px=self.block_px, block_px=self.block_px,
+        return SearchLayout(query_stride=self.tile_stride, expand_edge=self.expand_edge, read_px=self.block_px, block_px=self.block_px,
                             cache_gb=self.spec_cache_gb)
 
 
@@ -340,13 +338,13 @@ class PixelMap:
 #: Named retrievers, every field written out; `--stage2 phasetiles:<name>`. After the providers: a config checks its `rep` against `MAPS`.
 PHASETILES_RECIPES: Dict[str, RetrieverPhaseTilesConfig] = {
     'localphase': RetrieverPhaseTilesConfig(rep='localphase', freqs=(8.0, 24.0), pc_scales=(4.0, 8.0, 16.0, 32.0), lg_sigma=0.55, cell=8,
-                                            taper_px=32, query_tile=256, tile_stride=384, pool_px=96, edge_px=1024, tile_size=256, overlap=True,
+                                            taper_px=32, query_tile=256, tile_stride=384, pool_px=96, expand_edge=True, tile_size=256, overlap=True,
                                             raw_topk=1000, min_sep_tiles=1.0, block_px=4096, spec_cache_gb=64.0),
     'congruency': RetrieverPhaseTilesConfig(rep='congruency', freqs=(8.0, 24.0), pc_scales=(4.0, 8.0, 16.0, 32.0), lg_sigma=0.55, cell=8,
-                                            taper_px=32, query_tile=256, tile_stride=384, pool_px=96, edge_px=1024, tile_size=256, overlap=True,
+                                            taper_px=32, query_tile=256, tile_stride=384, pool_px=96, expand_edge=True, tile_size=256, overlap=True,
                                             raw_topk=1000, min_sep_tiles=1.0, block_px=4096, spec_cache_gb=64.0),
     'grey': RetrieverPhaseTilesConfig(rep='grey', freqs=(8.0, 24.0), pc_scales=(4.0, 8.0, 16.0, 32.0), lg_sigma=0.55, cell=8,
-                                      taper_px=32, query_tile=256, tile_stride=384, pool_px=96, edge_px=1024, tile_size=256, overlap=True,
+                                      taper_px=32, query_tile=256, tile_stride=384, pool_px=96, expand_edge=True, tile_size=256, overlap=True,
                                       raw_topk=1000, min_sep_tiles=1.0, block_px=4096, spec_cache_gb=64.0),
 }
 
@@ -416,7 +414,9 @@ class RetrieverPhaseTiles(Retriever):
     def map_formula_bytes(self) -> int:
         return self.search.cells.map_formula_bytes()
 
-    def frame(self, level: int) -> CandidateSet:
+    def frame(self, level: int, query: Any) -> CandidateSet:
+        """An empty CandidateSet in `level`'s frame for this photo (geometry only)."""
+        self.search.cells.begin(query)
         assert self.search.cells.levels is not None
         return self.search.cells.levels.frame(level)
 

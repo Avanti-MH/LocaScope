@@ -102,17 +102,17 @@ def arm_texts(specs: Sequence[ArmSpec]) -> List[str]:
 
 class LevelStore:
     """The levels the run's retrievers have encoded, by what they are (`Context.feature_key`: trunk, pooling,
-    tile, lattices, growth of the regions' boxes) and level: a level is encoded once for every arm that reads it. Only the level being run
+    tile, lattices), the growth of the photo's region boxes and level: a level is encoded once for every arm that reads it. Only the level being run
     is kept (`keep`); the bench's alone -- a pipeline run keeps its levels in its retriever."""
 
     def __init__(self) -> None:
-        self._levels: Dict[Tuple[Tuple[Any, ...], int], LevelFeatures] = {}
+        self._levels: Dict[Tuple[Tuple[Any, ...], int, int], LevelFeatures] = {}
         self._level: Optional[int] = None
 
     def keep(self, level: Optional[int]) -> None:
         """Drop every level but `level` (None: all)."""
         self._level = level
-        self._levels = {k: v for k, v in self._levels.items() if level is not None and k[1] == level}
+        self._levels = {k: v for k, v in self._levels.items() if level is not None and k[2] == level}
 
     def view(self, key: Tuple[Any, ...]) -> '_StoreView':
         return _StoreView(self, key)
@@ -125,8 +125,8 @@ class _StoreView:
         self.store: LevelStore = store
         self.key: Tuple[Any, ...] = key
 
-    def shared_level(self, level: int, make: Callable[[], LevelFeatures]) -> LevelFeatures:
-        slot: Tuple[Tuple[Any, ...], int] = (self.key, int(level))
+    def shared_level(self, level: int, edge_px: int, make: Callable[[], LevelFeatures]) -> LevelFeatures:
+        slot: Tuple[Tuple[Any, ...], int, int] = (self.key, int(edge_px), int(level))
         if slot not in self.store._levels:
             self.store._levels[slot] = make()
         return self.store._levels[slot]
@@ -238,8 +238,7 @@ class ArmEngine:
             cfg: Any = node.cfg
             store: Optional[Any] = None
             if getattr(cfg, 'encoder', None) is not None and hasattr(cfg, 'tile_size'):
-                store = self.store.view(feature_key(cfg.encoder, int(cfg.tile_size), bool(getattr(cfg, 'overlap', True)),
-                                                    int(getattr(cfg, 'edge_px', 0))))
+                store = self.store.view(feature_key(cfg.encoder, int(cfg.tile_size), bool(getattr(cfg, 'overlap', True))))
             obj: Retriever = stage2_retrieval.retriever_class(cfg)(
                 cfg, self.device, encoders=self.encoders, read_workers=self.read_workers, feature_store=store)
             if self._slide is not None:

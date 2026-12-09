@@ -1,6 +1,6 @@
 """Full Scan: the brute-force baseline. Every real photo is matched against EVERY part of the slide's tissue, and stage 3's matcher decides.
 
-The method. The regions stage 2 searches in RealTest (the same seg and region recipe: `TissueMask.patchable(tile_size)` of the run's mask, no `edge_px`
+The method. The regions stage 2 searches in RealTest (the same seg and region recipe: `TissueMask.patchable(tile_size)` of the run's mask, no `expand_edge`
 growth; layout `regions`, `WINDOW_LAYOUTS`) are each cut into windows of `window_px` level-0 px side by side (no overlap unless the recipe's `overlap` says so), row-major from the region's
 top-left corner; a window with no tissue cell is left out. A region shorter than a window is one window, the region itself; in a longer one the last
 window of a row / column is moved in to end at the region's right / bottom edge (size kept), so every point of a region is in some window. (The older
@@ -258,7 +258,7 @@ def boxes_tissue_bbox(slide_mask: SlideMask, mask: TissueMask, tile_size: int) -
 
 def boxes_regions(slide_mask: SlideMask, mask: TissueMask, tile_size: int) -> List[TissueRegion]:
     """The regions stage 2 searches at level 0 (`mask.patchable(tile_size)`, the set `stage2_retrieval/Context.py` takes for FixedLevel's level), each box as
-    it is: no `edge_px` growth (that is a retriever's own setting), nothing added to it."""
+    it is: no `expand_edge` growth (that is a retriever's own setting), nothing added to it."""
     return [TissueRegion(x=int(r.x), y=int(r.y), w=r.w, h=r.h, index=r.index) for r in mask.patchable(tile_size * 1.0).tissue_regions]
 
 

@@ -43,8 +43,8 @@ switched on (`training/WinViT/Mechanisms.py`, `vit1024-RankInfoNCE+SubJitter`);
 `latent-map`: the latent cells of the checkpoint stitched into a map of 32 px cells, each query tile moving +-96 px; the window embedder reads the
 vector usages: its weights are a `winembed` checkpoint trained on them). A pooling is `<usage>[-move<px>][-M]`: `-move<px>` is how far each tile of
 the query may move (a method with `MethodInfo.moves`: the sliding window; the px a multiple of the encoder's cell), `-M` searches the main lattice
-only (`split_pooling`); `-edge<px>` (after `-move`, before `-M`) grows each tissue region's box by that many level px (a multiple of the tile;
-`SlidingWindow` and `WinEmbed` on one vector a tile: `uni2:WinEmbed::cls_avg-edge1024+vit1024-<code>@300`). Which usages a method reads from a CoAE encoder is `COAE_READS`'s.
+only (`split_pooling`); `-expedge` (after `-move`, before `-M`) grows each tissue region's box by the photo's short side, rounded up to whole tiles
+(`Context.photo_edge`; `SlidingWindow` and `WinEmbed` on one vector a tile: `uni2:WinEmbed::cls_avg-expedge+vit1024-<code>@300`). Which usages a method reads from a CoAE encoder is `COAE_READS`'s.
 `<Fm>CoAE+<arm>` (`<Fm>`: `Giga` | `Uni2` | `Uni`, `COAE_FMS`) names the checkpoint `CoAE/<dir>/epoch<k>.pt` (`coae_weights`; the run's last epoch, `CoaeConfig.last_checkpoint`), `<arm>` being the training arm's code
 (`CoaeConfig.arm`: `RP3`, `RN3`, `RP3.pool512.epochs12`, ...; it does not say the FM, the prefix does) and `<dir>` the directory of that run (`CoaeConfig.dir_name`:
 `large-mix-vref`, `large-mix-vref-nce`, `large-mix-vref-uni2-nce`, ...; it does say the FM), got by building the config the code and the FM name and asking it. It is the first part of an arm only: a part after it names its own
@@ -84,9 +84,9 @@ MAIN_ONLY: str = '-M'
 #: A pooling written with this suffix (and a whole number of px after it) lets each tile of the query move that far (`latent-map-move96`).
 MOVE_TAG: str = '-move'
 
-#: A pooling written with this suffix (and a whole number of px after it) grows each tissue region's box by that many level px before the windows are
-#: laid (`cls_avg-edge1024`), for a method that reads one vector a tile (`MethodInfo.grows`). A map read (`MAP_SEARCH`) has its own growth and refuses it.
-EDGE_TAG: str = '-edge'
+#: A pooling written with this suffix grows each tissue region's box by the photo's short side, rounded up to whole tiles, before the windows are
+#: laid (`cls_avg-expedge`), for a method that reads one vector a tile (`MethodInfo.grows`). A map read (`MAP_SEARCH`) grows its boxes itself and refuses it.
+EXPEDGE_TAG: str = '-expedge'
 
 #: An encoder written with this suffix (and a whole number of px after it) reads tiles of that size, at their own size (`uni2@t1024`).
 #: Without it the tile is the encoder's own (`core/backbones/EncoderTiles`, no torch, so an arm's name needs none) and the text of the arm has
@@ -125,43 +125,46 @@ class MethodInfo:
     #: shape, ValueError (the message says what is wrong) when it is of the shape and wrong. `op_form` is how it is written, for the refusal's text.
     op_check: Optional[Callable[[str], bool]] = None
     op_form: str = ''
-    #: its windows are whole tiles of a grid its config can grow (`-edge<px>` after the pooling)
+    #: its windows are whole tiles of a grid its config can grow (`-expedge` after the pooling)
     grows: bool = False
     #: its config reads a checkpoint named by the arm (`{<weights>}` after the operation)
     weighted: bool = False
 
 
-def split_pooling(text: str) -> Tuple[str, int, bool, int]:
-    """`(pooling, move_px, main_only, edge_px)` of a written pooling `<pooling>[-move<px>][-edge<px>][-M]`: the `-M` is taken off first, then
-    `-edge<digits>`, then `-move<digits>` (0 when absent). ArmSyntaxError when `-move` or `-edge` is not followed by a whole number."""
+def split_pooling(text: str) -> Tuple[str, int, bool, bool]:
+    """`(pooling, move_px, main_only, expand_edge)` of a written pooling `<pooling>[-move<px>][-expedge][-M]`: the `-M` is taken off first, then
+    `-expedge`, then `-move<digits>` (0 when absent). ArmSyntaxError when `-move` is not followed by a whole number, when `-expedge` is not
+    where the grammar puts it, and for a growth written in px."""
     rest: str = text
     main_only: bool = rest.endswith(MAIN_ONLY)
     if main_only:
         rest = rest[:-len(MAIN_ONLY)]
-    edge: int = 0
-    at: int = rest.rfind(EDGE_TAG)
+    grows: bool = False
+    at: int = rest.rfind(EXPEDGE_TAG)
     if at >= 0:
-        edge_digits: str = rest[at + len(EDGE_TAG):]
-        if not edge_digits.isdigit():
-            raise ArmSyntaxError(f'{text!r}: {EDGE_TAG} needs a whole number of px (e.g. cls{EDGE_TAG}1024), got {edge_digits!r}')
-        edge = int(edge_digits)
+        if rest[at + len(EXPEDGE_TAG):]:
+            raise ArmSyntaxError(f'{text!r}: {EXPEDGE_TAG} comes after {MOVE_TAG}<px> and before {MAIN_ONLY}')
+        grows = True
         rest = rest[:at]
+    if '-edge' in rest:
+        raise ArmSyntaxError(f'{text!r}: a pooling takes no -edge<px>; the boxes grow by the photo\'s short side with {EXPEDGE_TAG}')
     at = rest.rfind(MOVE_TAG)
     if at < 0:
-        return rest, 0, main_only, edge
+        return rest, 0, main_only, grows
     digits: str = rest[at + len(MOVE_TAG):]
     if not digits.isdigit():
         raise ArmSyntaxError(f'{text!r}: {MOVE_TAG} needs a whole number of px (e.g. latent-map{MOVE_TAG}96), got {digits!r}')
-    return rest[:at], int(digits), main_only, edge
+    return rest[:at], int(digits), main_only, grows
 
 
 #: What a CoAE encoder is read by, per method: the usages (poolings) it can read. The method takes what `METHODS` says it takes.
 COAE_READS: Dict[str, Tuple[str, ...]] = {'SlidingWindow': tuple(COAE_PARTS) + tuple(COAE_CELL_MAPS), 'WinEmbed': tuple(COAE_PARTS)}
 
-#: The search settings an arm's usage brings when its encoder's cells are a map (`latent-map`): the query's tile stride and the growth of each
-#: region's box (`RetrieverSlidingWinSimRotConfig.query_stride`, `edge_px`), both px. What the encoder's cells ARE is `COAE_CELL_MAPS`'s; how
-#: the search lays the query and the regions on them is the sliding window's, and the usage's name fixes it (the move is the arm's, `-move<px>`).
-MAP_SEARCH: Dict[str, Tuple[int, int]] = {'latent-map': (384, 1024)}
+#: The search settings an arm's usage brings when its encoder's cells are a map (`latent-map`): the query's tile stride (px) and whether each
+#: region's box grows by the photo's short side (`RetrieverSlidingWinSimRotConfig.query_stride`, `expand_edge`). What the encoder's cells ARE is
+#: `COAE_CELL_MAPS`'s; how the search lays the query and the regions on them is the sliding window's, and the usage's name fixes it (the move is
+#: the arm's, `-move<px>`).
+MAP_SEARCH: Dict[str, Tuple[int, bool]] = {'latent-map': (384, True)}
 
 
 # ── encoder families: a learned encoder is read by its own rules ──────────────
@@ -394,13 +397,11 @@ def _segment(method_token: str, spec_token: str, default_encoder: str, first: bo
     move: int = split_pooling(pooling)[1]
     if move and not info.moves:
         raise ArmSyntaxError(f'{method} has no tiles to move: write `{method}{SEP}{split_pooling(pooling)[0]}`, not {pooling!r}')
-    edge: int = split_pooling(pooling)[3]
-    if edge and not info.grows:
+    grows: bool = split_pooling(pooling)[3]
+    if grows and not info.grows:
         raise ArmSyntaxError(f'{method} has no boxes to grow: write `{method}{SEP}{split_pooling(pooling)[0]}`, not {pooling!r}')
-    if edge and split_pooling(pooling)[0] in MAP_SEARCH:
-        raise ArmSyntaxError(f'{pooling!r}: a map read ({", ".join(MAP_SEARCH)}) has its own growth (`MAP_SEARCH`), it takes no {EDGE_TAG}<px>')
-    if edge and edge % tile:
-        raise ArmSyntaxError(f'{pooling!r}: {EDGE_TAG}<px> must be a multiple of the tile ({tile} px)')
+    if grows and split_pooling(pooling)[0] in MAP_SEARCH:
+        raise ArmSyntaxError(f'{pooling!r}: a map read ({", ".join(MAP_SEARCH)}) grows its boxes itself (`MAP_SEARCH`), it takes no {EXPEDGE_TAG}')
     if info.raw and pooling != RAW:
         raise ArmSyntaxError(f'{method} takes no pooling: write `{method}{SEP}{RAW}`, not {pooling!r}')
     if plus and not info.ops:
@@ -489,12 +490,13 @@ def _encoder(seg: Segment, pooling: str) -> Any:
 
 
 def _offered(cfg: Any) -> Optional[Tuple[Any, ...]]:
-    """The key of the level features a phase of this config offers downstream, None for one that reads none."""
+    """The key of the level features a phase of this config offers downstream, None for one that reads none. The growth of the boxes is the photo's
+    (known when a query is searched, `SlideLevels.fit_photo`), so it is not in this static key."""
     from locascope.core.stage2_retrieval.Context import feature_key               # noqa: PLC0415
     enc: Optional[Any] = getattr(cfg, 'encoder', None)
     if enc is None or not hasattr(cfg, 'overlap'):
         return None
-    return feature_key(enc, int(cfg.tile_size), bool(cfg.overlap), int(getattr(cfg, 'edge_px', 0)))
+    return feature_key(enc, int(cfg.tile_size), bool(cfg.overlap))
 
 
 def _merge_config(seg: Segment, topk_in: int) -> Any:
@@ -518,7 +520,7 @@ def segment_config(seg: Segment, *, first: bool, topk_in: int, raw_topk: int, mi
     A method in `RERANKER_CONFIGS` is made there."""
     if not first and seg.method in RERANKER_CONFIGS:
         return RERANKER_CONFIGS[seg.method](seg, topk_in)
-    pooling, move, main_only, written_edge = split_pooling(seg.pooling)
+    pooling, move, main_only, written_expand = split_pooling(seg.pooling)
     overlap: bool = not main_only
     if pooling == RAW:
         raise NotImplementedError(f'{seg.text()}: the stage has no `raw` reading for {seg.method} yet')
@@ -531,12 +533,12 @@ def segment_config(seg: Segment, *, first: bool, topk_in: int, raw_topk: int, mi
                                       min_sep_tiles=min_sep_tiles)
         if seg.method == 'SlidingWindow':
             from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig   # noqa: PLC0415
-            stride, edge = MAP_SEARCH.get(pooling, (0, written_edge))
-            return RetrieverSlidingWinSimRotConfig(**common, score=seg.op, move_px=move, query_stride=stride, edge_px=edge)
+            stride, grows = MAP_SEARCH.get(pooling, (0, written_expand))
+            return RetrieverSlidingWinSimRotConfig(**common, score=seg.op, move_px=move, query_stride=stride, expand_edge=grows)
         if seg.method == 'WinEmbed':
             from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig   # noqa: PLC0415
             return RetrieverWinEmbedConfig(**common, weights=seg.weights or weights_name(seg.encoder, pooling, winembed_arch(seg.op)),
-                                           embedder=seg.op, band=256, edge_px=written_edge)
+                                           embedder=seg.op, band=256, expand_edge=written_expand)
         raise ValueError(f'{seg.method} is not a first-phase retriever')
     raise ValueError(f'{seg.method} is not a reranker')
 

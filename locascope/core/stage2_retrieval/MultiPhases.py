@@ -120,9 +120,9 @@ class MultiPhases(Retriever):
             p.build(wsi, mask)
         return self
 
-    def frame(self, level: int) -> CandidateSet:
-        """The first phase's frame at `level` (the frame every later phase's list is in)."""
-        return self.phases[0].frame(level)
+    def frame(self, level: int, query: Any) -> CandidateSet:
+        """The first phase's frame at `level` in the frame of this photo (the frame every later phase's list is in)."""
+        return self.phases[0].frame(level, query)
 
     def run(self, upstream: EstMppResult, query: np.ndarray,
             cached: Optional[Callable[[int, Any], Optional[CandidateSet]]] = None) -> RetrievalOutput:

@@ -149,31 +149,29 @@ def t_h_the_latent_map_is_named_by_the_checkpoint_the_usage_and_the_move_and_a_p
     return arm_label(parse_arm(arm))
 
 
-def t_i_a_grown_search_says_its_edge_in_the_label_and_in_the_level_file_and_edge_zero_names_are_what_they_were() -> str:
+def t_i_a_grown_search_says_expedge_in_the_label_and_plain_names_are_what_they_were() -> str:
     from locascope.training.WinEmbed.Visits import LevelDiskCache                                       # noqa: PLC0415
     op: str = 'vit1024-RankInfoNCE+SubJitter'
     plain: str = f'Uni2CoAE+xP2:WinEmbed::cls+{op}@300'
-    grown: str = f'Uni2CoAE+xP2:WinEmbed::cls-edge1024+{op}@300'
+    grown: str = f'Uni2CoAE+xP2:WinEmbed::cls-expedge+{op}@300'
     assert arm_label(parse_arm(plain)) == 'winembed-Uni2CoAE-xP2-cls-vit1024-RankInfoNCE-SubJitter', arm_label(parse_arm(plain))
-    assert arm_label(parse_arm(grown)) == 'winembed-Uni2CoAE-xP2-cls-edge1024-vit1024-RankInfoNCE-SubJitter', arm_label(parse_arm(grown))
-    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-edge1024+mean')) == 'slidewin-uni2-cls-avg-edge1024-mean'
-    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-edge1024-M+mean')) == 'slidewin-uni2-cls-avg-edge1024-M-mean'
+    assert arm_label(parse_arm(grown)) == 'winembed-Uni2CoAE-xP2-cls-expedge-vit1024-RankInfoNCE-SubJitter', arm_label(parse_arm(grown))
+    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-expedge+mean')) == 'slidewin-uni2-cls-avg-expedge-mean'
+    assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg-expedge-M+mean')) == 'slidewin-uni2-cls-avg-expedge-M-mean'
     assert arm_label(parse_arm('uni2:SlidingWindow::cls_avg+mean')) == 'slidewin-uni2-cls-avg-mean'
     # UNI reads its own 224 px tile: no `@t` in the text, no `-t` in the label
-    assert arm_label(parse_arm('uni:SlidingWindow::cls_avg-edge1120+mean@300')) == 'slidewin-uni-cls-avg-edge1120-mean'
-    assert arm_label(parse_arm('UniCoAE+xP2:WinEmbed::cls-edge1120+vit1024-RankInfoNCE+SubJitter@300')) \
-        == 'winembed-UniCoAE-xP2-cls-edge1120-vit1024-RankInfoNCE-SubJitter'
-    assert arm_label(parse_arm('uni@t256:SlidingWindow::cls_avg-edge1024+mean')) == 'slidewin-uni-t256-cls-avg-edge1024-mean', 'a tile that is not its own is named'
+    assert arm_label(parse_arm('uni:SlidingWindow::cls_avg-expedge+mean@300')) == 'slidewin-uni-cls-avg-expedge-mean'
+    assert arm_label(parse_arm('UniCoAE+xP2:WinEmbed::cls-expedge+vit1024-RankInfoNCE+SubJitter@300')) \
+        == 'winembed-UniCoAE-xP2-cls-expedge-vit1024-RankInfoNCE-SubJitter'
+    assert arm_label(parse_arm('uni@t256:SlidingWindow::cls_avg-expedge+mean')) == 'slidewin-uni-t256-cls-avg-expedge-mean', 'a tile that is not its own is named'
     assert arm_label(parse_arm('GigaCoAE+RPV2:SlidingWindow::latent-map-move96+mean')) == 'slidewin-GigaCoAE-RPV2-latent-map-move96-mean', 'a map read keeps its label'
     from locascope.core.stage2_retrieval.RetrieverPhaseTiles import PHASETILES_RECIPES                  # noqa: PLC0415
-    assert PHASETILES_RECIPES['localphase'].edge_px == 1024
+    assert PHASETILES_RECIPES['localphase'].expand_edge is True
     assert config_label(PHASETILES_RECIPES['localphase']) == 'phasetiles-raw-localphase', 'PhaseTiles\' own growth is not in its name'
-    # the level file: edge 0 is the name it always had, a grown level is another name
+    # the level file name carries no growth: a grown level is never written to disk
     cache: Any = LevelDiskCache.__new__(LevelDiskCache)
-    cache._tag, cache._stage, cache._edge = 'Uni2CoAE_xP2', 'abc123', 0
+    cache._tag, cache._stage = 'Uni2CoAE_xP2', 'abc123'
     assert cache.fid(1.0, 'cls') == 'ds1-cls-Uni2CoAE_xP2-abc123', cache.fid(1.0, 'cls')
-    cache._edge = 1024
-    assert cache.fid(1.0, 'cls') == 'ds1-cls-Uni2CoAE_xP2-edge1024-abc123', cache.fid(1.0, 'cls')
     return arm_label(parse_arm(grown))
 
 

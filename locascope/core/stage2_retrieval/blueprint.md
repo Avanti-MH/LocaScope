@@ -77,7 +77,7 @@ stage 1  EstMppResult
 - **reranker 的共用做法** `RerankerScorers.ColumnRanker`：讀前 `topk_in`、建 incoming table、取特徵、寫欄位、依欄位排序、欄位當 `columns`
   副產物往下傳。它是 `Retriever` 子類，不是另一種介面；`RerankerEncode`、`RerankerNeural` 的方法也繼承它。
 - **sibling 共用一次打分**（bench）：只差排序欄位的 reranker（例如 Corr 的四個欄位）打分一次，其他欄位用 `Context.reordered` 重排；結果與各自打分相同。
-- **bench 的 level store**：`RetrieverArms.LevelStore`，key 是 `Context.feature_key`，只留目前的 level；同一份特徵的所有 arm 共用一份。
+- **bench 的 level store**：`RetrieverArms.LevelStore`，key 是 `Context.feature_key` 加上照片的框的外擴量與 level，只留目前的 level；同一份特徵的所有 arm 共用一份。
 - **entry 的寫入只有一處**：`BenchCommon.write_phase`，pipeline 與 bench 都用它；記錄由 `BenchCommon.phase_record` 產生，名稱與 hash 由
   `BenchCommon.phase_ids` 產生。
 - **`tile_sims` 只寫前 10 個**（`RetrieverSlidingWinSimRot.TILE_SIM_ROWS`）：名單 1000 個時全寫是每個 FoV 兩萬列。

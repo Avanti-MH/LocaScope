@@ -326,9 +326,9 @@ def t_the_latent_map_is_a_usage_of_the_sliding_window_and_the_move_is_the_arms()
     from locascope.core.stage2_retrieval.ArmSpec import MAP_SEARCH, coae_weights, phase_configs, split_pooling   # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverPhaseTiles import PHASETILES_RECIPES, RetrieverPhaseTilesConfig   # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig   # noqa: PLC0415
-    assert split_pooling('latent-map-move96-M') == ('latent-map', 96, True, 0)
-    assert split_pooling('cls_avg') == ('cls_avg', 0, False, 0)
-    assert split_pooling('cls_avg-move96-edge1024-M') == ('cls_avg', 96, True, 1024)
+    assert split_pooling('latent-map-move96-M') == ('latent-map', 96, True, False)
+    assert split_pooling('cls_avg') == ('cls_avg', 0, False, False)
+    assert split_pooling('cls_avg-move96-expedge-M') == ('cls_avg', 96, True, True)
     refused('uni2:SlidingWindow::cls_avg-moveX+mean')                            # -move needs a whole number
     for arm in ('RPV2', 'xP2', 'RP2'):
         text: str = f'GigaCoAE+{arm}:SlidingWindow::latent-map-move96+mean'
@@ -346,7 +346,7 @@ def t_the_latent_map_is_a_usage_of_the_sliding_window_and_the_move_is_the_arms()
     cfg: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm(text))[0]
     assert isinstance(cfg, RetrieverSlidingWinSimRotConfig), type(cfg).__name__
     assert cfg.encoder.pooling == 'latent-map' and cfg.move_px == 96
-    assert (cfg.query_stride, cfg.edge_px) == MAP_SEARCH['latent-map'] == (384, 1024)
+    assert (cfg.query_stride, cfg.expand_edge) == MAP_SEARCH['latent-map'] == (384, True)
     geo = cfg.encoder.cell_geometry(cfg.tile_size, cfg.overlap)
     assert (geo.kind, geo.cell_px, geo.norm) == ('block-map', 32, 'block-cosine'), geo
     assert cfg.encoder.weights == coae_weights('RPV2', 'gigapath') == 'CoAE/large-mix-vref-sims-bench+bench-real-vnce/epoch2.pt'
@@ -371,11 +371,11 @@ def t_the_latent_map_is_a_usage_of_the_sliding_window_and_the_move_is_the_arms()
             else:
                 os.environ[OVERLAY_ENV] = overlay
     fm: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('uni2:SlidingWindow::cls_avg+mean'))[0]
-    assert (fm.move_px, fm.query_stride, fm.edge_px) == (0, 0, 0), 'an FM keeps today\'s search settings and id'
+    assert (fm.move_px, fm.query_stride, fm.expand_edge) == (0, 0, False), 'an FM keeps today\'s search settings and id'
     for name, recipe in PHASETILES_RECIPES.items():
         assert not any(p.startswith('source') for p in recipe.identity_parts()), f'{name}: a pixel map keeps its id'
-    assert PHASETILES_RECIPES['localphase'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'edge_px=1024'], \
-        'phasetiles:localphase keeps the parts of its stage id cf65f987a76f50ec'
+    assert PHASETILES_RECIPES['localphase'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'expand_edge=true'], \
+        'phasetiles:localphase has these parts'
     refused_config(lambda: RetrieverPhaseTilesConfig(rep='nosuch'))
     return text
 
@@ -403,11 +403,11 @@ def t_the_tile_is_written_after_the_encoder_and_the_encoder_reads_it_at_its_own_
     uni: ArmSpec = parse_arm('uni:SlidingWindow::cls_avg+mean')
     assert uni.retriever.tile == 224 and phase_configs(uni)[0].tile_size == 224 and '@t' not in uni.text()
     assert parse_arm('uni@t224:SlidingWindow::cls_avg+mean').text() == 'uni:SlidingWindow::cls_avg+mean'
-    refused('uni:SlidingWindow::cls_avg-edge1024+mean')                                  # 1024 is not a multiple of 224
-    assert parse_arm('uni:SlidingWindow::cls_avg-edge1120+mean').retriever.tile == 224
-    assert parse_arm('UniCoAE+xP2:SlidingWindow::cls-edge1120+mean').retriever.tile == 224
+    refused('uni:SlidingWindow::cls_avg-edge1024+mean')                                  # a growth written in px is no syntax
+    assert parse_arm('uni:SlidingWindow::cls_avg-expedge+mean').retriever.tile == 224
+    assert parse_arm('UniCoAE+xP2:SlidingWindow::cls-expedge+mean').retriever.tile == 224
     refused('UniCoAE+xP2@t256:SlidingWindow::cls+mean')                                  # a learned encoder reads its own tile only
-    assert phase_configs(parse_arm('UniCoAE+xP2:WinEmbed::cls-edge1120+anc1024'))[0].tile_size == 224
+    assert phase_configs(parse_arm('UniCoAE+xP2:WinEmbed::cls-expedge+anc1024'))[0].tile_size == 224
     for name, patch in (('uni2', 14), ('gigapath', 16), ('uni', 16)):
         cfg = encoder_config(name)
         assert cfg.transform_for_tile(cfg.own_tile) is cfg.transform and cfg.for_tile(cfg.own_tile) is cfg, 'the own tile is bit for bit today\'s'
@@ -442,41 +442,44 @@ def t_merge_follows_a_list_takes_a_recipe_and_reads_no_tile() -> str:
     return 'Uni2CoAE+RPV2:SlidingWindow::fm_cls+mean@300::Merge::raw+<seed|nms|g1c4>@30'
 
 
-def t_region_growth_is_the_arms_edge_and_edge_zero_keeps_every_id() -> str:
+def t_expedge_grows_each_box_by_the_photos_short_side_rounded_up_to_the_tile() -> str:
+    import numpy as np                                                                                            # noqa: PLC0415
     from locascope.core.stage2_retrieval.ArmSpec import MAP_SEARCH, arm_topk, phase_configs, split_pooling      # noqa: PLC0415
-    from locascope.core.stage2_retrieval.Context import SlideLevels, feature_key                                  # noqa: PLC0415
+    from locascope.core.stage2_retrieval.Context import SlideLevels, feature_key, photo_edge                      # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import RetrieverSlidingWinSimRotConfig         # noqa: PLC0415
     from locascope.core.stage2_retrieval.RetrieverWinEmbed import RetrieverWinEmbedConfig                         # noqa: PLC0415
     from locascope.core.tiles.TissueMask import TissueRegion                                                      # noqa: PLC0415
+    # (a) the one rule: the photo's short side, rounded up to whole tiles
+    assert photo_edge((1024, 1440), 256) == 1024 and photo_edge((512, 512), 256) == 512 and photo_edge((1024, 1440), 224) == 1120
+    assert photo_edge((1000, 1500), 256) == 1024 and photo_edge((1025, 2000), 256) == 1280 and photo_edge((1440, 1024), 256) == 1024
     op: str = 'vit1024-RankInfoNCE+SubJitter'
     plain_text: str = f'uni2:WinEmbed::cls_avg+{op}@300'
-    grown_text: str = f'uni2:WinEmbed::cls_avg-edge1024+{op}@300'
-    # (a) edge 0 is the old config: the field is at its baseline, so it is no identity part and every old id stays
+    grown_text: str = f'uni2:WinEmbed::cls_avg-expedge+{op}@300'
+    # (b) not grown is the baseline: the field is no identity part, so every id of a run that is not grown stays
     plain: RetrieverWinEmbedConfig = phase_configs(parse_arm(plain_text))[0]
     grown: RetrieverWinEmbedConfig = phase_configs(parse_arm(grown_text))[0]
-    assert plain.edge_px == 0 and grown.edge_px == 1024
-    assert not any(p.startswith('edge_px') for p in plain.identity_parts()), 'edge 0 is not identity'
-    assert any(p.startswith('edge_px') for p in grown.identity_parts()) and grown.identity_id() != plain.identity_id()
+    assert plain.expand_edge is False and grown.expand_edge is True
+    assert not any(p.startswith('expand_edge') for p in plain.identity_parts()), 'not grown is not identity'
+    assert any(p.startswith('expand_edge') for p in grown.identity_parts()) and grown.identity_id() != plain.identity_id()
     tiles0: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('uni2:SlidingWindow::cls_avg+mean'))[0]
-    tiles1: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('uni2:SlidingWindow::cls_avg-edge1024+mean'))[0]
-    assert (tiles0.edge_px, tiles1.edge_px) == (0, 1024) and tiles0.identity_id() != tiles1.identity_id()
-    assert not any(p.startswith('edge_px') for p in tiles0.identity_parts())
-    # (c) the text round-trips (edge after -move, before -M), and a cut after it is the arm's
-    for text in (grown_text, 'uni2:SlidingWindow::cls_avg-edge1024+mean', 'uni2:SlidingWindow::cls_avg-move96-edge1024-M+mean@100'):
+    tiles1: RetrieverSlidingWinSimRotConfig = phase_configs(parse_arm('uni2:SlidingWindow::cls_avg-expedge+mean'))[0]
+    assert (tiles0.expand_edge, tiles1.expand_edge) == (False, True) and tiles0.identity_id() != tiles1.identity_id()
+    assert not any(p.startswith('expand_edge') for p in tiles0.identity_parts())
+    # (c) the text round-trips (-expedge after -move, before -M), and a cut after it is the arm's
+    for text in (grown_text, 'uni2:SlidingWindow::cls_avg-expedge+mean', 'uni2:SlidingWindow::cls_avg-move96-expedge-M+mean@100'):
         assert parse_arm(text).text() == text, text
-    assert arm_topk(parse_arm(grown_text)) == 300 and split_pooling(parse_arm(grown_text).retriever.pooling)[3] == 1024
-    # a map read has its own growth; the grammar refuses a written one rather than mix the two
-    assert 'own growth' in refused('GigaCoAE+RPV2:SlidingWindow::latent-map-edge1024+mean')
-    assert MAP_SEARCH['latent-map'][1] == 1024
-    assert 'multiple of the tile' in refused('uni2:WinEmbed::cls_avg-edge1000')
-    assert 'whole number' in refused('uni2:WinEmbed::cls_avg-edgeX')
-    assert 'no boxes to grow' in refused('uni2:SlidingWindow::cls+mean@300::Merge::raw-edge1024+seed')
-    refused_config(lambda: RetrieverWinEmbedConfig(encoder=plain.encoder, weights=plain.weights, edge_px=100))
+    assert arm_topk(parse_arm(grown_text)) == 300 and split_pooling(parse_arm(grown_text).retriever.pooling)[3] is True
+    # a map read grows its boxes itself; the grammar refuses a written -expedge rather than mix the two
+    assert 'grows its boxes itself' in refused('GigaCoAE+RPV2:SlidingWindow::latent-map-expedge+mean')
+    assert MAP_SEARCH['latent-map'][1] is True
+    assert 'no boxes to grow' in refused('uni2:SlidingWindow::cls+mean@300::Merge::raw-expedge+seed')
+    assert '-expedge' in refused('uni2:WinEmbed::cls_avg-edge1024')
+    refused('uni2:SlidingWindow::cls_avg-expedge-move96+mean')                          # -expedge comes after -move
     # the level features of a grown run are never those of a run that is not grown
-    assert feature_key(plain.encoder, 256, True) != feature_key(grown.encoder, 256, True, 1024)
+    assert feature_key(plain.encoder, 256, True, 1024) != feature_key(plain.encoder, 256, True)
     assert feature_key(plain.encoder, 256, True) == feature_key(plain.encoder, 256, True, 0)
 
-    # (b) the grown config's boxes hold 4 more tiles on each side where the canvas allows
+    # (d) the boxes follow the photo: 4 more tiles on each side for a 1024 px short side, 2 for 512, none when not grown
     class _Wsi:
         level_downsamples: Tuple[float, ...] = (1.0,)
         level_dimensions: Tuple[Tuple[int, int], ...] = ((20000, 20000),)
@@ -488,10 +491,22 @@ def t_region_growth_is_the_arms_edge_and_edge_zero_keeps_every_id() -> str:
         def patchable(self, side: float) -> _View:
             return _View()
 
-    base: SlideLevels = SlideLevels(_Wsi(), _Mask(), grown.tile_size, grown.overlap, plain.edge_px)
-    wide: SlideLevels = SlideLevels(_Wsi(), _Mask(), grown.tile_size, grown.overlap, grown.edge_px)
+    base: SlideLevels = SlideLevels(_Wsi(), _Mask(), grown.tile_size, grown.overlap, plain.expand_edge)
+    wide: SlideLevels = SlideLevels(_Wsi(), _Mask(), grown.tile_size, grown.overlap, grown.expand_edge)
+    try:
+        wide.geometry(0)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('a box that grows with the photo has no geometry before a photo')
+    assert wide.fit_photo(np.zeros((1024, 1440, 3), np.uint8)) is True and wide.edge_px == 1024
     g0, g1 = base.geometry(0)[1][0], wide.geometry(0)[1][0]
     assert (g1.grid_rows - g0.grid_rows, g1.grid_cols - g0.grid_cols) == (8, 8), (g0.grid_rows, g1.grid_rows, g0.grid_cols, g1.grid_cols)
+    assert wide.fit_photo(np.zeros((1024, 1440, 3), np.uint8)) is False, 'the same size is the same frame'
+    assert wide.fit_photo(np.zeros((512, 512, 3), np.uint8)) is True and wide.edge_px == 512
+    g2 = wide.geometry(0)[1][0]
+    assert (g2.grid_rows - g0.grid_rows, g2.grid_cols - g0.grid_cols) == (4, 4), (g0.grid_rows, g2.grid_rows, g0.grid_cols, g2.grid_cols)
+    assert base.fit_photo(np.zeros((1024, 1440, 3), np.uint8)) is False and base.edge_px == 0
     return grown_text
 
 

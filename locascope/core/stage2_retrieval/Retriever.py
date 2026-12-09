@@ -394,8 +394,9 @@ class Retriever(IdentifiedBuild):
         overlap: bool = bool(getattr(self.cfg, 'overlap', True))
         if self.wsi is None:
             raise RuntimeError(f'{type(self).__name__}: call build(wsi, mask) first')
-        edge: int = int(getattr(self.cfg, 'edge_px', 0))
-        levels: SlideLevels = SlideLevels(self.wsi, self.mask, tile, overlap, edge)
+        expand: bool = bool(getattr(self.cfg, 'expand_edge', False))
+        levels: SlideLevels = SlideLevels(self.wsi, self.mask, tile, overlap, expand)
+        levels.fit_photo(query)
         dims: Dict[int, Tuple[int, int]] = levels.query_dims(query)
 
         def search(level: int) -> CandidateSet:

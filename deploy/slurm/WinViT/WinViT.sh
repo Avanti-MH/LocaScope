@@ -65,7 +65,7 @@ winvit_defaults() {
   : "${SMOKE:=0}"
   : "${SCREEN:=1}"
   : "${SCREEN_SIZES:=512 1024}"          # the vit sizes the screening covers, in this order
-  : "${SCREEN_EDGE=1024}"                # the screening arm's region edge (level px, `-edge<px>`); '' = none
+  : "${SCREEN_EXPEDGE=1}"               # the screening arm grows each region box by the photo's short side (`-expedge`); '' = none
   : "${DIAG_SIZE:=1024}"                 # the vit size whose best file the topology diagnostics read
   : "${DIAG:=1}"
   : "${DRY_RUN:=0}"
@@ -156,7 +156,7 @@ winvit_train_screen() {
         continue
       fi
       code="${embedder#vit${size}-}"
-      arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EDGE:+-edge${SCREEN_EDGE}}+vit${size}-${code}{${best}}@300"   # SCREEN_EDGE level px (default 1024: the arm of the LocalizationReport's WinViT row); '' = no edge
+      arm="arm:${ENCODER}:WinEmbed::${POOLING}${SCREEN_EXPEDGE:+-expedge}+vit${size}-${code}{${best}}@300"   # SCREEN_EXPEDGE (default 1: the arm of the LocalizationReport's WinViT row); '' = no growth
       echo ""; echo "======== screening vit${size}: $arm  weights $best ========"
       cd "${LOCASCOPE_ROOT:?}" || return 2
       source deploy/slurm/_realtest.sh

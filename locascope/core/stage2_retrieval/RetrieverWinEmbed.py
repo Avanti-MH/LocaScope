@@ -55,8 +55,9 @@ class RetrieverWinEmbedConfig(RetrieverConfig):
     """The encoder (pooling included: an FM's, or a CoAE checkpoint's usage) and tile cut, a `winembed` checkpoint (`weights`: by name,
     which is not identity; its content is, through the stage's id), the offset lattice, the list's length (`raw_topk`) and
     separation (`min_sep_tiles`). `band` is how many window rows are embedded at a time (memory). `embedder`: '' = the
-    trained `winembed`; else the untrained embedder the weights hold (`ArmSpec.WINEMBED_EMBEDDERS`'s key: `pca512`, ...). `edge_px` is how far
-    each tissue region's box is grown (level px, a multiple of `tile_size`; the windows are whole tiles of the grown grid): 0 is the boxes as they are."""
+    trained `winembed`; else the untrained embedder the weights hold (`ArmSpec.WINEMBED_EMBEDDERS`'s key: `pca512`, ...). `expand_edge`: each
+    tissue region's box grown by the photo's short side rounded up to whole tiles (`Context.photo_edge`; the windows are whole tiles of the grown
+    grid); False is the boxes as they are."""
     encoder:       TileEncoderConfig
     weights:       str
     tile_size:     int   = 256
@@ -65,17 +66,15 @@ class RetrieverWinEmbedConfig(RetrieverConfig):
     min_sep_tiles: float = 1.0
     band:          int   = 256
     embedder:      str   = ''
-    edge_px:       int   = 0
+    expand_edge:   bool  = False
 
-    BASELINE = {'tile_size': 256, 'overlap': True, 'raw_topk': 1000, 'min_sep_tiles': 1.0, 'embedder': '', 'edge_px': 0}
+    BASELINE = {'tile_size': 256, 'overlap': True, 'raw_topk': 1000, 'min_sep_tiles': 1.0, 'embedder': '', 'expand_edge': False}
     NOT_IDENTITY = ('weights', 'band')
     VERSION = 1
 
     def __post_init__(self) -> None:
         if self.band < 1 or self.raw_topk < 1:
             raise ValueError('band and raw_topk must be >= 1')
-        if self.edge_px < 0 or self.edge_px % self.tile_size:
-            raise ValueError('edge_px must be a non-negative multiple of tile_size')
 
 
 #: Named retrievers, every field written out; `--stage2 winembed:<name>`. The weights are what
@@ -84,12 +83,12 @@ WINEMBED_RECIPES: Dict[str, RetrieverWinEmbedConfig] = {
     'uni2-avg': RetrieverWinEmbedConfig(
         encoder=encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'),
         weights='WinConv/pure-train--uni2--cls_avg--winembed--best.pt',               # trained with the gigapath-avg weights' arguments
-        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, band=256, embedder='', edge_px=0),
+        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, band=256, embedder='', expand_edge=False),
     # gigapath `cls_avg`, `--stage2 winembed:gigapath-avg`. The weights' content is identity (through the stage's id).
     'gigapath-avg': RetrieverWinEmbedConfig(
         encoder=encoder_config('gigapath', pooling='cls_avg').with_model(dtype='fp16'),
         weights='WinConv/pure-train--gigapath--cls_avg--winembed--best.pt',
-        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, band=256, embedder='', edge_px=0),
+        tile_size=256, overlap=True, raw_topk=1000, min_sep_tiles=1.0, band=256, embedder='', expand_edge=False),
 }
 
 
@@ -207,9 +206,10 @@ class PoolTiles:
         return self.encoder().feature_pooling
 
     def output(self, cs: CandidateSet, level: Optional[LevelFeatures], qf: Optional[QueryFeatures],
-               scores: Dict[Tuple[int, int, str], torch.Tensor]) -> RetrievalOutput:
-        """The list and, as extras, the features it was made from (`level_features`) and the score of every window."""
-        return first_phase_output(cs, level, qf, self.encoder(), self.cfg.tile_size, self.cfg.overlap, scores, self.cfg.edge_px)
+               scores: Dict[Tuple[int, int, str], torch.Tensor], edge_px: int) -> RetrievalOutput:
+        """The list and, as extras, the features it was made from (`level_features`) and the score of every window. `edge_px` is the growth
+        of this photo's region boxes (`SlideLevels.edge_px`)."""
+        return first_phase_output(cs, level, qf, self.encoder(), self.cfg.tile_size, self.cfg.overlap, scores, edge_px)
 
 
 class RetrieverWinEmbed(Retriever):
@@ -224,7 +224,7 @@ class RetrieverWinEmbed(Retriever):
         self.cfg: RetrieverWinEmbedConfig = cfg
         self.tiles: PoolTiles = PoolTiles(cfg, self.encoders, feature_store)
         self.search: WindowSearch = WindowSearch(self.tiles.encoder, cfg.tile_size, cfg.overlap, self.device,
-                                                 read_workers, self.tiles.store, edge_px=cfg.edge_px)
+                                                 read_workers, self.tiles.store, expand_edge=cfg.expand_edge)
         self.embeddings: WindowEmbeddings = WindowEmbeddings(cfg.weights, cfg.band, cfg.embedder)
 
     @property
@@ -266,13 +266,21 @@ class RetrieverWinEmbed(Retriever):
             return 0
         return self.embeddings.map_formula_bytes(self.search.levels.geometry(self.embeddings.level)[1])
 
-    def frame(self, level: int) -> CandidateSet:
+    def _fit_photo(self, query: Any) -> None:
+        """The slide's frame fitted to the photo; window vectors embedded in another frame are dropped."""
+        if self.search.fit_photo(query):
+            self.embeddings.level, self.embeddings.vectors = None, {}
+
+    def frame(self, level: int, query: Any) -> CandidateSet:
+        """An empty CandidateSet in `level`'s frame for this photo (geometry only)."""
+        self._fit_photo(query)
         assert self.search.levels is not None
         return self.search.levels.frame(level)
 
     def run(self, upstream: EstMppResult, query: np.ndarray) -> RetrievalOutput:
         made: Dict[str, Any] = {}
         self.embeddings.last_embed_seconds = 0.0
+        self._fit_photo(query)
 
         def scorer(level: LevelFeatures, qf: QueryFeatures, frame: CandidateSet) -> CandidateSet:
             source: GridSource = GridSource(level, qf, self.tiles.pooling())
@@ -280,7 +288,8 @@ class RetrieverWinEmbed(Retriever):
             return top_candidates(made['scores'], frame, self.cfg.raw_topk, self.cfg.min_sep_tiles, Candidate)
 
         cs, level, qf = self.search.run(int(upstream.chosen_level), query, scorer)
-        return self.tiles.output(cs, level, qf, made.get('scores', {}))
+        assert self.search.levels is not None
+        return self.tiles.output(cs, level, qf, made.get('scores', {}), int(self.search.levels.edge_px))
 
 
 __all__ = ['PoolTiles', 'RetrieverWinEmbed', 'RetrieverWinEmbedConfig', 'WINEMBED_RECIPES', 'WindowEmbeddings']

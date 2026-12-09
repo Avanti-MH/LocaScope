@@ -1230,7 +1230,7 @@ def t_stage2_arm() -> str:
     assert len(cfgs) == 1 and type(cfgs[0]).__name__ == 'RetrieverSlidingWinSimRotConfig', cfgs
     assert cfgs[0].encoder.weights == coae_weights('RP3', 'gigapath') == 'CoAE/large-mix-vref/epoch2.pt', cfgs[0].encoder.weights
     assert cfgs[0].encoder.pooling == 'cls_latent_avg' and cfgs[0].score == 'mean' and cfgs[0].raw_topk == 1000 and cfgs[0].overlap is True
-    assert cfgs[0].encoder.fm == 'gigapath' and (cfgs[0].move_px, cfgs[0].query_stride, cfgs[0].edge_px) == (0, 0, 0)
+    assert cfgs[0].encoder.fm == 'gigapath' and (cfgs[0].move_px, cfgs[0].query_stride, cfgs[0].expand_edge) == (0, 0, False)
     assert not hasattr(cfgs[0], 'centre'), 'no centre file: every cosine is the plain one'
     variants: Dict[str, str] = {'GigaCoAE+RN3:SlidingWindow::fm_head+mean': 'CoAE/large-mix-vref-nce/epoch2.pt',
                                 'GigaCoAE+RP3.pool512.epochs12:SlidingWindow::fm_head+mean': 'CoAE/large-mix-vref-cap512-epochs12/epoch11.pt',

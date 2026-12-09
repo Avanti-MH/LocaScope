@@ -64,6 +64,13 @@ def query_array(query: Any) -> np.ndarray:
     return np.asarray(query)
 
 
+def photo_edge(hw: Tuple[int, int], tile_size: int) -> int:
+    """Level px each region box grows by for a photo of hw = (h, w) px: its short side, rounded up to a whole number of tiles."""
+    short: int = min(int(hw[0]), int(hw[1]))
+    tile: int = int(tile_size)
+    return -(-short // tile) * tile
+
+
 def rotate_query(img: np.ndarray, rotation: int) -> np.ndarray:
     """Lossless 90-degree-step turn of an RGB image (H, W, C), counter-clockwise (`np.rot90`)."""
     if rotation not in ROTATIONS:
@@ -125,17 +132,30 @@ class SlideLevels:
     a later, finer level unable to see what the coarse pass dropped.
 
     Each region's box is grown on all four sides by `edge_px` px of the level (never past the slide's canvas);
-    0 is the box itself."""
+    0 is the box itself. With `expand_edge`, `edge_px` is the `photo_edge` of the last photo given to `fit_photo`
+    (None before the first one); otherwise it is 0."""
 
-    def __init__(self, wsi: Any, mask: Any, tile_size: int, overlap: bool, edge_px: int = 0) -> None:
-        if edge_px < 0:
-            raise ValueError(f'edge_px must be >= 0, got {edge_px}')
+    def __init__(self, wsi: Any, mask: Any, tile_size: int, overlap: bool, expand_edge: bool = False) -> None:
         self.wsi: Any = wsi
         self.mask: Any = mask
         self.tile_size: int = int(tile_size)
         self.overlap: bool = bool(overlap)
-        self.edge_px: int = int(edge_px)
+        self.expand_edge: bool = bool(expand_edge)
+        self.edge_px: Optional[int] = None if self.expand_edge else 0
         self._geometry: Dict[int, Tuple[List[TissueRegion], List[PatchGrid]]] = {}
+
+    def fit_photo(self, query: Any) -> bool:
+        """Grow the boxes for this photo (`photo_edge` of its h x w when `expand_edge`; the boxes as they are otherwise). True when the
+        frame changed: the geometry kept for another growth is dropped, and so must be what the caller made on it."""
+        if not self.expand_edge:
+            return False
+        hw: Tuple[int, ...] = tuple(query_array(query).shape[:2])
+        edge: int = photo_edge((int(hw[0]), int(hw[1])), self.tile_size)
+        if edge == self.edge_px:
+            return False
+        self.edge_px = edge
+        self._geometry = {}
+        return True
 
     def ds(self, level: int) -> float:
         return float(self.wsi.level_downsamples[int(level)])
@@ -143,7 +163,8 @@ class SlideLevels:
     def _grown(self, r: TissueRegion, ds: float) -> TissueRegion:
         """`r` grown by `edge_px` level px on every side, each side stopping at the slide's canvas (the box itself is never cut)."""
         w0, h0 = self.wsi.level_dimensions[0]
-        m0: int = int(round(self.edge_px * ds))                                         # level-0 px
+        assert self.edge_px is not None
+        m0: int = int(round(self.edge_px * ds))                                      # level-0 px
         left: int = max(0, min(m0, int(r.x)))
         top: int = max(0, min(m0, int(r.y)))
         right: int = max(0, min(m0, int(w0) - int(math.ceil(r.x + r.w))))
@@ -152,6 +173,8 @@ class SlideLevels:
 
     def geometry(self, level: int) -> Tuple[List[TissueRegion], List[PatchGrid]]:
         """The regions at `level` that can host a tile (each box grown by `edge_px`), and their grids."""
+        if self.edge_px is None:
+            raise RuntimeError("the boxes grow by the photo's short side (expand_edge): fit_photo(query) first")
         cached: Optional[Tuple[List[TissueRegion], List[PatchGrid]]] = self._geometry.get(int(level))
         if cached is not None:
             return cached
@@ -272,8 +295,8 @@ def nearest_window(frame: CandidateSet, dims: Tuple[int, int], x_l0: float, y_l0
 
 def feature_key(encoder_cfg: Any, tile_size: int, overlap: bool, edge_px: int = 0) -> Tuple[Any, ...]:
     """What a level's features are, for the bridge lock and the bench's level store: the encoder's trunk, the pooling, the tile size,
-    whether the offset lattice is there, and how far each region's box is grown (`SlideLevels.edge_px`: a grown level has more tiles, so
-    it is never the level of a run that is not grown). The level is the one the candidates are in (their frame)."""
+    whether the offset lattice is there, and how far each region's box is grown (`edge_px`, the amount `SlideLevels.edge_px` holds for the
+    photo: a grown level has more tiles, so it is never the level of a run that is not grown). The level is the one the candidates are in (their frame)."""
     return (trunk_id(encoder_cfg), str(encoder_cfg.pooling), int(tile_size), bool(overlap), int(edge_px))
 
 
@@ -283,7 +306,7 @@ def first_phase_output(cs: CandidateSet, level: Optional['LevelFeatures'], query
     """The output of a first-phase retriever that scored every window of a level: the list, and as extras the
     features it was made from (`level_features`, a `GridSource`) and the score of every window
     (`window_scores`, the whole ranking). No extras when no level could be searched. `edge_px` is the growth of the
-    level's region boxes (`SlideLevels.edge_px`), part of the features' key."""
+    level's region boxes as the caller read it off `SlideLevels.edge_px`, part of the features' key."""
     if not len(cs) or level is None or query is None:
         return RetrievalOutput(candidates=cs)
     key: Tuple[Any, ...] = feature_key(encoder.cfg, tile_size, overlap, edge_px)
@@ -309,11 +332,12 @@ def encode_level(reader: Any, levels: SlideLevels, level: int, encoder: Any, dev
     """`level` of the slide `levels` describes, encoded by `encoder`. `feature_store` is anything with
     load(regions, ds=, level=, tile_size=, overlap=) -> WsiFeaturesMap | None and save(WsiFeaturesMap); it is
     asked first, and the level is read and encoded only when the answer is None. A store that holds the
-    encoded levels themselves (`shared_level(level, make)`, the bench's `LevelStore`) hands back the one it
-    holds, so every retriever of the same features reads one copy."""
+    encoded levels themselves (`shared_level(level, edge_px, make)`, the bench's `LevelStore`) hands back the one it
+    holds, so every retriever of the same features and frame reads one copy."""
     shared: Optional[Callable[..., LevelFeatures]] = getattr(feature_store, 'shared_level', None)
     if callable(shared):
-        return shared(int(level), lambda: encode_level(reader, levels, level, encoder, device, None))
+        assert levels.edge_px is not None
+        return shared(int(level), int(levels.edge_px), lambda: encode_level(reader, levels, level, encoder, device, None))
     regions, grids = levels.geometry(level)
     ds: float = levels.ds(level)
     geo: Dict[str, Any] = dict(ds=ds, level=int(level), tile_size=levels.tile_size, overlap=levels.overlap)
@@ -417,9 +441,9 @@ class WindowSearch:
 
     def __init__(self, encoder: Callable[[], Any], tile_size: int, overlap: bool, device: Any,
                  read_workers: int = 0, feature_store: Optional[Any] = None,
-                 query_encoder: Optional[Callable[[], Any]] = None, edge_px: int = 0) -> None:
+                 query_encoder: Optional[Callable[[], Any]] = None, expand_edge: bool = False) -> None:
         self._encoder: Callable[[], Any] = encoder
-        self.edge_px: int = int(edge_px)
+        self.expand_edge: bool = bool(expand_edge)
         self._query_encoder: Callable[[], Any] = query_encoder if query_encoder is not None else encoder
         self.tile_size: int = int(tile_size)
         self.overlap: bool = bool(overlap)
@@ -437,9 +461,18 @@ class WindowSearch:
     def build(self, wsi: Any, mask: Any) -> None:
         from locascope.core.slides.SlideReader import SlideReader                           # noqa: PLC0415
         self.reader = SlideReader(wsi, workers=self.read_workers)
-        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.edge_px)
+        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.expand_edge)
         self._by_level = {}
         self.level_encodes = {}
+
+    def fit_photo(self, query: Any) -> bool:
+        """The slide's frame fitted to the photo (`SlideLevels.fit_photo`); a new frame drops the levels encoded for the old one."""
+        if self.levels is None:
+            raise RuntimeError('call build(wsi, mask) first')
+        changed: bool = self.levels.fit_photo(query)
+        if changed:
+            self._by_level = {}
+        return changed
 
     def level_features(self, level: int) -> LevelFeatures:
         """`level`'s features, encoded on first use and kept for the slide."""
@@ -456,7 +489,8 @@ class WindowSearch:
 
     def precompute(self, level: int) -> Tuple[float, int]:
         """`(seconds, tiles)` of `level` read or encoded into `feature_store` (which must be given) and nothing kept here:
-        the store holds it, `level_features` finds it there when a query is searched."""
+        the store holds it, `level_features` finds it there when a query is searched. Boxes that grow with the photo (`expand_edge`)
+        cannot be made ahead: without a photo `SlideLevels.geometry` raises."""
         import time                                                   # noqa: PLC0415
         if self.levels is None or self.reader is None:
             raise RuntimeError('call build(wsi, mask) first')
@@ -475,6 +509,7 @@ class WindowSearch:
         import time                                                   # noqa: PLC0415
         if self.levels is None:
             raise RuntimeError('call build(wsi, mask) first')
+        self.fit_photo(query)
         dims: Dict[int, Tuple[int, int]] = self.levels.query_dims(query)
         state: Dict[str, Any] = {}
         seconds: List[float] = [0.0]
@@ -1205,10 +1240,9 @@ class RerankFeatures:
     window or reads raw tokens."""
 
     def __init__(self, encoder: Callable[[], Any], encoder_cfg: Any, tile_size: int, overlap: bool,
-                 device: Any, reuse: bool, feature_store: Optional[Any] = None, edge_px: int = 0) -> None:
+                 device: Any, reuse: bool, feature_store: Optional[Any] = None) -> None:
         self._encoder: Callable[[], Any] = encoder
-        self.edge_px: int = int(edge_px)                        # the growth of the first phase's regions: the frame this reranker's levels must be in
-        self.key: Tuple[Any, ...] = feature_key(encoder_cfg, tile_size, overlap, self.edge_px)
+        self.key: Tuple[Any, ...] = feature_key(encoder_cfg, tile_size, overlap)
         self.tile_size: int = int(tile_size)
         self.overlap: bool = bool(overlap)
         self.device: Any = device
@@ -1222,7 +1256,7 @@ class RerankFeatures:
     def build(self, wsi: Any, mask: Any) -> None:
         from locascope.core.slides.SlideReader import SlideReader                           # noqa: PLC0415
         self.reader = SlideReader(wsi)
-        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap, self.edge_px)
+        self.levels = SlideLevels(wsi, mask, self.tile_size, self.overlap)
         self._by_level, self._tiles = {}, {}
 
     def uses(self) -> Tuple[Any, ...]:
@@ -1245,7 +1279,7 @@ class RerankFeatures:
         feats: LevelFeatures = self._by_level[level]
         why: Optional[str] = frame_mismatch(feats.grids, upstream.candidates.grids)
         if why is not None:
-            raise ValueError(f'the list and this reranker cut different frames ({why}): another mask, tile or edge_px')
+            raise ValueError(f'the list and this reranker cut different frames ({why}): another mask, tile or growth')
         qf: QueryFeatures = encode_query(query, self._encoder(), self.tile_size, self.overlap)
         return GridSource(feats, qf, self._encoder().feature_pooling), True
 

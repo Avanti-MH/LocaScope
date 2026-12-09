@@ -27,7 +27,7 @@
 #
 #    PRETEST="retriever:test_winvit" .claude/tools/submit.sh ... -- deploy/slurm/WinViT/WinViTMulti.sh          # from LocaScope/
 #    VARIANTS="Uni2CoAE+RPV2 Uni2CoAE+RP2" CLEAN_CACHE=0 sbatch deploy/slurm/WinViT/WinViTMulti.sh
-#  Knobs: VARIANTS (default "Uni2CoAE+RPV2 Uni2CoAE+RP2 Uni2CoAE+RV2 Uni2CoAE+xV2.weightV1"), POOLING (cls), CLEAN_CACHE (1), and WinViT.sh's own (EPOCHS, N_TRAIN_WSI, SCREEN, SCREEN_EDGE,
+#  Knobs: VARIANTS (default "Uni2CoAE+RPV2 Uni2CoAE+RP2 Uni2CoAE+RV2 Uni2CoAE+xV2.weightV1"), POOLING (cls), CLEAN_CACHE (1), and WinViT.sh's own (EPOCHS, N_TRAIN_WSI, SCREEN, SCREEN_EXPEDGE,
 #  SCREEN_LIST, ...; EXTRA is added after `--place subtile`).
 #  The script cds to the repo itself.
 # =============================================================================

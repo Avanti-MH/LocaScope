@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit test for the region boxes' `edge_px` (SlideLevels.geometry) and what rides on it (phasetiles).
+"""Unit test for the region boxes' growth by the photo (`SlideLevels.fit_photo`, `expand_edge`) and what rides on it (phasetiles).
 
     python tests/test_phasetiles_edge.py
 
@@ -73,8 +73,12 @@ class FakeMask:
         return FakeView([TissueRegion(x=x, y=y, w=w, h=h, index=i) for i, (x, y, w, h) in enumerate(self.boxes)])
 
 
-def levels(boxes: List[Tuple[int, int, int, int]], edge_px: int) -> SlideLevels:
-    return SlideLevels(FakeWsi(), FakeMask(boxes), TILE, True, edge_px)
+def levels(boxes: List[Tuple[int, int, int, int]], photo: Optional[Tuple[int, int]]) -> SlideLevels:
+    """The slide's levels: the boxes as they are for photo None, else grown by the short side of a photo of that (h, w)."""
+    lv: SlideLevels = SlideLevels(FakeWsi(), FakeMask(boxes), TILE, True, photo is not None)
+    if photo is not None:
+        lv.fit_photo(np.zeros((photo[0], photo[1], 3), np.uint8))
+    return lv
 
 
 def box_of(r: TissueRegion) -> Tuple[int, int, int, int]:
@@ -90,7 +94,7 @@ def grid_key(g: PatchGrid) -> Tuple[Any, ...]:
 def t_edge_zero_is_the_box() -> None:
     boxes: List[Tuple[int, int, int, int]] = [(5000, 6000, 3000, 2000), (100, 50, 3000, 2000), (17000, 18500, 2900, 1400)]
     for level, ds in ((0, 1.0), (1, 4.0)):
-        regions, grids = levels(boxes, 0).geometry(level)
+        regions, grids = levels(boxes, None).geometry(level)
         raw: List[TissueRegion] = FakeMask(boxes).patchable(TILE * ds).tissue_regions
         want: List[PatchGrid] = region_grids(raw, ds=ds, level=level, tile_size=TILE, overlap=True)
         assert len(regions) == len(raw)
@@ -101,13 +105,13 @@ def t_edge_zero_is_the_box() -> None:
 
 
 def t_edge_grows_every_side() -> None:
-    regions, _ = levels([(5000, 6000, 3000, 2000)], 1024).geometry(0)
+    regions, _ = levels([(5000, 6000, 3000, 2000)], (1024, 1440)).geometry(0)
     assert box_of(regions[0]) == (3976, 4976, 5048, 4048), box_of(regions[0])
     assert (5000 - 3976) % 256 == 0
 
 
 def t_edge_stops_at_the_canvas() -> None:
-    regions, _ = levels([(100, 50, 3000, 2000), (17000, 18500, 2900, 1400)], 1024).geometry(0)
+    regions, _ = levels([(100, 50, 3000, 2000), (17000, 18500, 2900, 1400)], (1024, 1440)).geometry(0)
     assert box_of(regions[0]) == (0, 0, 3000 + 100 + 1024, 2000 + 50 + 1024), box_of(regions[0])
     x, y, w, h = box_of(regions[1])
     assert (x, y) == (17000 - 1024, 18500 - 1024), (x, y)
@@ -116,35 +120,33 @@ def t_edge_stops_at_the_canvas() -> None:
 
 
 def t_edge_is_level_px() -> None:
-    regions, _ = levels([(8000, 8000, 3000, 2000)], 1024).geometry(1)
+    regions, _ = levels([(8000, 8000, 3000, 2000)], (1024, 1440)).geometry(1)
     assert box_of(regions[0]) == (8000 - 4096, 8000 - 4096, 3000 + 2 * 4096, 2000 + 2 * 4096), box_of(regions[0])
 
 
 def t_small_region_holds_a_window() -> None:
     query: np.ndarray = np.zeros((1024, 1440, 3), dtype=np.uint8)
-    for edge, want in ((0, ()), (1024, (0, 90, 180, 270))):
-        lv: SlideLevels = levels([(8000, 8000, 900, 900)], edge)
+    for photo, want in ((None, ()), ((1024, 1440), (0, 90, 180, 270))):
+        lv: SlideLevels = levels([(8000, 8000, 900, 900)], photo)
         got: Tuple[int, ...] = tuple(lv.fitting_rotations(0, lv.query_dims(query)))
-        assert got == want, (edge, got, want)
+        assert got == want, (photo, got, want)
 
 
 def t_frame_mismatch() -> None:
     boxes: List[Tuple[int, int, int, int]] = [(5000, 6000, 3000, 2000), (100, 50, 3000, 2000)]
-    a: List[PatchGrid] = levels(boxes, 0).geometry(0)[1]
-    b: List[PatchGrid] = levels(boxes, 0).geometry(0)[1]
-    c: List[PatchGrid] = levels(boxes, 1024).geometry(0)[1]
-    d: List[PatchGrid] = levels(boxes[:1], 0).geometry(0)[1]
+    a: List[PatchGrid] = levels(boxes, None).geometry(0)[1]
+    b: List[PatchGrid] = levels(boxes, None).geometry(0)[1]
+    c: List[PatchGrid] = levels(boxes, (1024, 1440)).geometry(0)[1]
+    d: List[PatchGrid] = levels(boxes[:1], None).geometry(0)[1]
     assert frame_mismatch(a, b) is None
     assert isinstance(frame_mismatch(a, c), str)
     assert isinstance(frame_mismatch(a, d), str)
 
 
-def t_config_edge() -> None:
-    rejects(lambda: RetrieverPhaseTilesConfig(edge_px=100), 'edge_px')
-    rejects(lambda: RetrieverPhaseTilesConfig(edge_px=-256), 'edge_px')
-    old: str = dataclasses.replace(PHASETILES_RECIPES['localphase'], edge_px=0).identity_id()
-    assert old == RetrieverPhaseTilesConfig().identity_id(), 'edge_px = 0 must be the old id'
-    assert PHASETILES_RECIPES['localphase'].identity_id() != old, 'edge_px = 1024 must be a new id'
+def t_config_expand() -> None:
+    old: str = dataclasses.replace(PHASETILES_RECIPES['localphase'], expand_edge=False).identity_id()
+    assert old == RetrieverPhaseTilesConfig().identity_id(), 'expand_edge = False must be the baseline id'
+    assert PHASETILES_RECIPES['localphase'].identity_id() != old, 'expand_edge = True must be another id'
 
 
 def t_query_too_long() -> None:
@@ -166,7 +168,7 @@ def t_lattice_cell_is_the_query_centre() -> None:
 
 
 def t_shift_puts_the_origin_on_the_top_left() -> None:
-    frame = levels([(5000, 6000, 6144, 5120)], 0).frame(0)
+    frame = levels([(5000, 6000, 6144, 5120)], None).frame(0)
     grid: PatchGrid = frame.grids[0]
     half: int = TILE // 2 // 8
     for h, w in ((1024, 1440), (1440, 1024), (1100, 1300)):                            # the turned query's size
@@ -235,11 +237,11 @@ def t_spec_cache_gb_is_not_identity() -> None:
 
 
 def t_localphase_keeps_its_identity_parts() -> None:
-    """The parts of `phasetiles:localphase` are what its stage id cf65f987a76f50ec was made of: a field at its baseline writes none
-    (`source` is None), the class and `edge_px` are all there is. Naming a map (`MAPS`) and a source must not move them."""
-    assert PHASETILES_RECIPES['localphase'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'edge_px=1024'], \
+    """The parts of `phasetiles:localphase`: a field at its baseline writes none (`source` is None), the class and `expand_edge` are all there
+    is. Naming a map (`MAPS`) and a source must not move them."""
+    assert PHASETILES_RECIPES['localphase'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'expand_edge=true'], \
         PHASETILES_RECIPES['localphase'].identity_parts()
-    assert PHASETILES_RECIPES['congruency'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'edge_px=1024', 'rep="congruency"']
+    assert PHASETILES_RECIPES['congruency'].identity_parts() == ['retriever="RetrieverPhaseTilesConfig"', 'expand_edge=true', 'rep="congruency"']
 
 
 def t_grey_map_is_the_pooled_grey_image() -> None:
@@ -369,7 +371,7 @@ class StubLatentMap:
 def latent_search(provider: StubLatentMap) -> Tuple[BlockMapCells, SlideSearch]:
     """The slidewin latent-map search (`BlockMapCells` + `SlideSearch`, move 64 px) on the CPU, with `provider` for the network."""
     geo: CellGeometry = CellGeometry(kind='block-map', cell_px=LAT_CELL, tile_cells=LAT_TILE_CELLS, sheets=(0,), norm='block-cosine')
-    layout: SearchLayout = SearchLayout(query_stride=LAT_STRIDE_PX, edge_px=0, read_px=MAP_READ_PX, block_px=0, cache_gb=MAP_CACHE_GB)
+    layout: SearchLayout = SearchLayout(query_stride=LAT_STRIDE_PX, expand_edge=False, read_px=MAP_READ_PX, block_px=0, cache_gb=MAP_CACHE_GB)
     cells: BlockMapCells = BlockMapCells(geo, layout, lambda: provider, torch.device('cpu'), 0, TILE, True)
     search: SlideSearch = SlideSearch(cells, layout, move_px=LAT_PR * LAT_CELL, score='mean', tile_size=TILE, overlap=True, raw_topk=1000,
                                       min_sep_tiles=1.0)
@@ -438,14 +440,14 @@ def t_a_planted_window_is_found_by_the_latent_map_search() -> str:
 
 
 def main() -> int:
-    print('phasetiles edge_px')
-    check('edge_px = 0 is the box',            t_edge_zero_is_the_box)
+    print('phasetiles region growth')
+    check('growth 0 is the box',               t_edge_zero_is_the_box)
     check('every side grows',                  t_edge_grows_every_side)
     check('growing stops at the canvas',       t_edge_stops_at_the_canvas)
-    check('edge_px is level px',               t_edge_is_level_px)
+    check('growth is level px',                t_edge_is_level_px)
     check('a small region holds a window',     t_small_region_holds_a_window)
     check('frame mismatch',                    t_frame_mismatch)
-    check('config: edge_px and identity',      t_config_edge)
+    check('config: expand_edge and identity',  t_config_expand)
     check('a query too long raises',           t_query_too_long)
     check('lattice cell is the query centre',  t_lattice_cell_is_the_query_centre)
     check('shift puts origin on the top-left', t_shift_puts_the_origin_on_the_top_left)

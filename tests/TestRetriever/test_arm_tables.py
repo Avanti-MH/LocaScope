@@ -124,7 +124,7 @@ class _Writer:
 class _Framed(_Writer):
     """A sliding window that can say where a level's windows are (`frame`), as the real one does."""
 
-    def frame(self, level: int) -> CandidateSet:
+    def frame(self, level: int, query: Any) -> CandidateSet:
         return LEVELS.frame(level)
 
 

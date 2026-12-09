@@ -72,8 +72,12 @@ class FakeMask:
 BOXES: List[Tuple[int, int, int, int]] = [(5000, 6000, 3000, 2000), (100, 50, 2500, 1800)]
 
 
-def slide_levels(edge_px: int) -> SlideLevels:
-    return SlideLevels(FakeWsi(), FakeMask(BOXES), TILE, True, edge_px)
+def slide_levels(photo: Optional[Tuple[int, int]]) -> SlideLevels:
+    """The slide's levels: the boxes as they are for photo None, else grown by the short side of a photo of that (h, w)."""
+    lv: SlideLevels = SlideLevels(FakeWsi(), FakeMask(BOXES), TILE, True, photo is not None)
+    if photo is not None:
+        lv.fit_photo(np.zeros((photo[0], photo[1], 3), np.uint8))
+    return lv
 
 
 def check_report(holder: MapHolder) -> Dict[str, Any]:
@@ -93,7 +97,7 @@ def check_report(holder: MapHolder) -> Dict[str, Any]:
 def t_slidewin_feature_grids() -> str:
     cells: TileCells = TileCells(encoder_config('uni2', pooling='cls_avg').with_model(dtype='fp16'), TILE, True, torch.device('cpu'),
                                  EncoderPool(torch.device('cpu')), 0, None)
-    lv: SlideLevels = slide_levels(0)
+    lv: SlideLevels = slide_levels(None)
     regions, grids = lv.geometry(1)
     maps: List[FeaturesMap] = [FeaturesMap(g, torch.randn(len(g), 24)) for g in grids]
     feats: WsiFeaturesMap = WsiFeaturesMap(regions, maps, ds=4.0, level=1, tile_size=TILE, overlap=True)
@@ -107,7 +111,7 @@ def t_phasetiles_maps() -> str:
     cfg: RetrieverPhaseTilesConfig = PHASETILES_RECIPES['localphase']
     cells: BlockMapCells = BlockMapCells(cfg.geometry(), cfg.layout(), lambda: PixelMap(cfg, torch.device('cpu')), torch.device('cpu'), 0,
                                          cfg.tile_size, cfg.overlap)
-    cells.levels = slide_levels(cfg.edge_px)
+    cells.levels = slide_levels((1024, 1440) if cfg.expand_edge else None)
     channels: int = 3 * len(cfg.freqs)
     made: List[Optional[torch.Tensor]] = [torch.zeros(channels, int(g.height) // cfg.cell, int(g.width) // cfg.cell, dtype=torch.float16)
                                           for g in cells.levels.geometry(1)[1]]
@@ -118,7 +122,7 @@ def t_phasetiles_maps() -> str:
 
 
 def t_winembed_vectors() -> str:
-    lv: SlideLevels = slide_levels(0)
+    lv: SlideLevels = slide_levels(None)
     grids: List[PatchGrid] = lv.geometry(1)[1]
     emb: WindowEmbeddings = WindowEmbeddings('none', 256)
     shape: Tuple[int, int] = (1, 1)   # the fixture's lattices are smaller than 2 x 3: a 1 x 1 window holds a vector on every cell

@@ -94,8 +94,8 @@ class LevelDiskCache(FeatureMapCache):
         named: str = str(cfg.encoder.arm_name or 'enc')
         self._tag: str = re.sub(r'[^A-Za-z0-9._,-]', '_', named)
         self._stage: str = stage_hexid(cfg)
-        #: level px the config grows each region's box by (`SlideLevels.edge_px`); a grown level is another file, and says so in its name
-        self._edge: int = int(getattr(cfg, 'edge_px', 0))
+        if cfg.expand_edge:
+            raise ValueError('a level file holds one frame of the slide; a frame grown by the photo (expand_edge) depends on the photo and is never written to disk')
 
     @property
     def pooling(self) -> str:
@@ -108,8 +108,7 @@ class LevelDiskCache(FeatureMapCache):
         return self._record
 
     def fid(self, ds: float, pooling: Optional[str] = None) -> str:
-        grown: List[str] = [f'edge{self._edge}'] if self._edge else []                  # edge 0: the name is what it always was
-        return '-'.join([_ds_name(ds), pooling or self.pooling, self._tag, *grown, self._stage])
+        return '-'.join([_ds_name(ds), pooling or self.pooling, self._tag, self._stage])
 
     def _storage_dtype(self) -> torch.dtype:
         return torch.float16

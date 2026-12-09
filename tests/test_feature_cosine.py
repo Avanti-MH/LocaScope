@@ -265,7 +265,7 @@ def t_dmean_does_not_depend_on_the_blocks_of_the_search() -> str:
     got: Dict[Tuple[str, int], torch.Tensor] = {}
     for score in ('mean', 'dmean'):
         for side in (6, 8, 11, 1000):                                                    # cells a block side; 1000: the whole sheet
-            layout: SearchLayout = SearchLayout(query_stride=0, edge_px=0, read_px=1, block_px=side * 256, cache_gb=0.0)
+            layout: SearchLayout = SearchLayout(query_stride=0, expand_edge=False, read_px=1, block_px=side * 256, cache_gb=0.0)
             search: SlideSearch = SlideSearch(cells, layout, move_px=0, score=score, tile_size=256, overlap=True, raw_topk=10, min_sep_tiles=1.0)
             got[(score, side)] = search.scores(sheet, qc, None, False)[0]
     for score in ('mean', 'dmean'):
