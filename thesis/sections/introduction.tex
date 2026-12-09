@@ -1,93 +1,107 @@
 % ---------------------------------------------------------------------------------------------------------------
 % INTRODUCTION
-% Four paragraphs, in the order of the argument (not of the research):
-%   1. microscope and WSI are not interchangeable -> locating the photo in the WSI is needed;
-%   2. why existing methods fall short: keypoint matchers over a whole slide are slow (sec:problem, ExpStage3Scope);
-%      foundation-model retrieval is fast but the domain gap uses up much of its margin;
-%   3. why the natural remedy falls short: no labels -> simulation only -> simulated photos, calibrated or not, are not
-%      like real ones -> contrastive training on them gains on simulations and loses on real photos -> look for
-%      invariant signals instead;
-%   4. contributions (three) and roadmap. Cascaded Verification and NCC Early Stopping are not contributions.
-% PLISM is held until the HE50 run (answer_paper.md, third round): not mentioned here.
-% Depends on: ExpStage3Scope/report/search_time_pre.tsv, summary.txt:410 (via problem.tex);
-%   domaingap_analysis/D/1_zplane/table.md:36 (UNI2 consumed); domaingap_analysis/A/1_gain_by_domain/table.md;
-%   story01_fm_training/table.md:9-11 (found rates, converted to /2009 in answer_paper.md third round); answer_paper.md (Ki67 by scope).
+% Four paragraphs, in the order of the argument:
+%   1. the microscope and the WSI: what each image has and lacks;
+%   2. the task (locate the photo in the WSI) and what it gives;
+%   3. why it is hard: time, memory, no position labels, unknown scale and rotation, the photo--WSI domain gap;
+%   4. contributions and roadmap. Cascaded Lists and NCC Early Stopping are not contributions.
 % ---------------------------------------------------------------------------------------------------------------
 \section{Introduction}
 \label{sec:intro}
 
 \paragraph{Microscope and whole-slide image.}
-Whole-slide imaging digitizes a glass slide at a fixed magnification into a pyramid of images (a WSI), and guidelines exist for validating it for diagnostic
-use~\cite{pantanowitz2013validating}. A WSI can be
-annotated, measured, shared and analysed by algorithms, and every position on it has coordinates; but it is made at one
-focal plane and one optical setting, its colour depends on the scanner, and a scanner is an expensive device that not every
-laboratory owns or uses for every case; the cost of digitization is itself a barrier to bringing algorithms to the
-slide~\cite{ghaznavi2013digital,farahani2015whole,chen2019augmented}. The light microscope remains the instrument at
-which most slides are read \todo{cite: share of slides read at the microscope}: it changes magnification and focus continuously, it is
-available everywhere, and a pathologist records what was seen by photographing the field, often with a phone held to the
-eyepiece~\cite{roy2014smartphone}. Such a photo carries the observer's selection and the
-microscope's optics, but no coordinates: it cannot be placed on the slide, compared with an annotation, or linked to a
-region analysed on the WSI. If the photo can be located in the WSI of the same slide, each modality supplies what the
-other lacks: the photo inherits the WSI's annotations and measurements, and the WSI the observer's choice of fields and,
-for datasets, real microscope images registered to scans. We call this \emph{localization}: given a photo and the WSI of
-its slide, return the region of the WSI that the photo shows, verified by a homography.
-\todo{cite: microscope photography in teaching and consultation (beyond the adapter study cited)}
+Whole-slide imaging digitizes a glass slide into a pyramid of images (a WSI), and guidelines exist for validating it for
+diagnostic use~\cite{pantanowitz2013validating}; it has been approved for primary diagnosis~\cite{evans2018us} and found
+non-inferior to light microscopy in a multicentre study~\cite{mukhopadhyay2018whole}. A WSI can be archived without fading
+or breaking, shared for remote consultation and teaching, and analysed by
+algorithms~\cite{farahani2015whole,mukhopadhyay2018whole}, and every position on it has coordinates. Its image, however, is
+not the image a pathologist sees at the microscope. A scanner records one focal plane of a section that has a thickness, so
+the observer cannot focus through it and loses the texture visible at the microscope~\cite{azam2021diagnostic}; scanning
+several focal planes simulates the fine focus but multiplies scan time and file
+size~\cite{farahani2015whole,kohlberger2019whole}. Scanners still produce out-of-focus regions, which lower the accuracy of
+cancer detectors~\cite{kohlberger2019whole}, as well as stitching errors and skipped tissue~\cite{patel2022types}, and
+different imaging systems reproduce the colours of the same slide differently~\cite{yagi2011color,bautista2014color}. Where
+digital and glass diagnoses disagree, the causes are mostly the assessment of nuclear atypia and dysplasia and the
+recognition of small objects such as micro-organisms and mitotic
+figures~\cite{williams2017systematic,azam2021diagnostic}, and such details are reported as hard to identify on WSIs
+because of the image resolution~\cite{pantanowitz2013validating}. The light microscope, in turn, focuses continuously
+through the section.
 
-\paragraph{Why existing methods fall short.}
-Keypoint matchers with robust fitting~\cite{lowe2004distinctive,fischler1981random,barath2020magsacpp} verify a candidate
-region reliably, but the region is not known, and the photo's scale and rotation are not known either. Scanned over the
-tissue of a whole slide, even with the scale and rotation given, the eleven matchers we timed need from 47\,s to 369\,s per
-photo on one worker, and SIFT still 18.7\,s with 12 workers (Section~\ref{sec:problem}).
-% src: /work/u26130998/result/ExpStage3Scope/report/search_time_pre.tsv (T_mean_s, workers 1) ; summary.txt:410
-Retrieval with a pathology foundation model (FM)~\cite{chen2024uni,xu2024whole} is fast: tile features of the slide are
-computed once, and windows of the slide are ranked by their similarity to the photo's tiles, as content-based WSI search
-ranks archive images~\cite{kalra2020yottixel,chen2022fast,wang2023retccl}. But the photo is a different imaging domain
-(optics, illumination, white balance, focus, compression, sensor), and deep features move with such a shift, as they do
-between scanners~\cite{stacke2021measuring}: on real photo tiles, the change of domain uses up about half of the FM's
-margin between the true place and other places (0.514).
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/D/1_zplane/table.md:36 (UNI2 consumed 0.514 [0.468, 0.560], real hard tiles)
-A retriever that is fast and stays discriminative across that gap is what is missing.
+The WSI and the light microscope are therefore used side by side, and each lacks what the other has
+(Figure~\ref{fig:intro-pair}). Telepathology guidelines list static images, dynamic microscopy and WSI as modes used
+together, and captured images are retained with the case~\cite{pantanowitz2014american}; the cost of digitization keeps
+the microscope in routine work, to the point that AI is brought to its eyepiece~\cite{chen2019augmented}.
+or flattened; a reader at the microscope may need the WSI to annotate, measure, analyse or share a field. Either way the
+field seen at the microscope must be found on the WSI; comparing one region on the glass slide and on its WSI needs
+the two registered~\cite{gallas2014evaluation}. That field is kept only as a photomicrograph, taken with a camera
+mounted on the microscope or a smartphone on an eyepiece adapter~\cite{roy2014smartphone,pantanowitz2012experience}; its
+quality depends on the camera and its settings~\cite{roy2014smartphone}, and it carries no slide coordinates.
+Localizing the photomicrograph on its WSI is the bridge between the two.
 
-\paragraph{Why the natural remedy falls short.}
-The natural remedy is to train the retriever for the gap. Photo--WSI pairs, however, cannot be collected: at the
-microscope there is no calibrated stage position to align with the scan, so no labels exist, and training must use photos
-simulated from WSIs, in the spirit of colour augmentation in computational pathology~\cite{tellez2019quantifying} and of
-domain randomization~\cite{tobin2017domain}. Simulated photos are not like real ones even when calibrated to them. A window
-ranker trained with a contrastive (InfoNCE~\cite{oord2018representation}) loss on simulated photos (\WinViT, on the FM)
-beats the untrained sliding-window baseline on every simulator we tried, including three it never saw and one set so that
-the FM's photo--scan similarity matches that of real photos, and falls behind it on real photos of the same places
-(Section~\ref{sec:motivation}). In the full pipeline, with the scale unknown and the same verification stage
-(\cascade), the trained ranker finds an estimated 82.8\% of the 2009 test photos, \WinConv{} at least 85.0\% and the
-untrained baseline at least 88.0\%.\footnote{Estimated from the stratified screening sample
-(Section~\ref{sec:protocol}); photos outside the search mask counted as not found, except that 82.8\% assumes, as for our
-pipeline, 22 photos found outside the mask (81.7\% with none).}
-% src: ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/table.md:219-281 (paired d R@100_lattice by domain)
-% src: ExpAndVisualization/results/story/story01_fm_training/table.md:9,10,11 (97.2 / 93.9 / 90.2 % of 1819 in+edge);
-%   /2009 conversion in answer_paper.md third round (1768, 1708, 1663 of 2009)
-% CHECK rerun story01_fm_training
-% CHECK 32px
+\begin{figure}[H]
+  \centering
+  \newcommand{\introA}{figures/intro}
+  \newcommand{\pairfig}[2]{\begin{subfigure}{0.27\textwidth}\resultfig{\linewidth}{\introA/#1}\caption{#2}\end{subfigure}}
+  \pairfig{s1140701_131_photo}{photo, place 1}\hfill
+  \pairfig{s1128218_2_photo}{photo, place 2}\hfill
+  \pairfig{s1104360_88_photo}{photo, place 3}\\[4pt]
+  \pairfig{s1140701_131_wsi}{WSI, place 1}\hfill
+  \pairfig{s1128218_2_wsi}{WSI, place 2}\hfill
+  \pairfig{s1104360_88_wsi}{WSI, place 3}
+  \caption{Three places of Ki67 slides: top, photographed at the microscope (turned to the WSI's orientation); bottom, the
+  same place cut from the WSI (warped into the photo's frame). (a, d) The WSI is blurred and shows a stitching seam; the
+  photo keeps the outlines of cells and fibres. (b, e) The WSI loses the faint stroma texture the photo shows; the photo has
+  a grey cast and the WSI a white background. (c, f) The photo is out of focus towards its border, the WSI is not.}
+  \label{fig:intro-pair}
+\end{figure}
+
+\paragraph{Localization.}
+If the photo can be located in the WSI of the same slide, each image supplies what the other lacks: the photo inherits the
+WSI's coordinates, context, annotations and measurements, and the WSI gains the observer's choice of fields and the
+microscope's view of them, which for datasets means real microscope images registered to scans. We call this
+\emph{localization}: given a photo and the WSI of its slide, return the region of the WSI that the photo shows and the homography that maps
+the photo onto it.
+
+\paragraph{Why it is hard.}
+Four things make localization hard. \emph{Time and memory.} Keypoint matchers with robust
+fitting~\cite{lowe2004distinctive,fischler1981random,barath2020magsacpp} localize a photo reliably inside a given region,
+but the region is not known. Matching every box of a whole slide at the photo's scale, with the photo's turn given, the nine matchers
+we timed need from 63\,s to 674\,s per photo on one worker and 5.3\,s to 56.5\,s on twelve; larger boxes run into memory
+and tensor-size limits, and shrinking the boxes by four keeps 90\% of the photos findable only for SIFT and
+LightGlue-SIFT (\Cref{sec:problem}).
+\emph{No position labels.} At the microscope there is no calibrated stage position to align with the scan, so photos come
+without their place in the WSI and cannot supervise a model; training must use photos simulated from WSIs, in the spirit
+of colour augmentation~\cite{tellez2019quantifying} and domain randomization~\cite{tobin2017domain}. \emph{Unknown scale and
+rotation.} The photo's magnification and orientation are not recorded. \emph{The domain gap.} Photo and WSI differ in
+optics, focus, depth, colour and camera~\cite{rivenson2018deep,roy2014smartphone}, and deep features move with such a
+shift, as they do between scanners~\cite{stacke2021measuring}: retrieval with a pathology foundation model
+(FM)~\cite{chen2024uni,xu2024whole}, fast as content-based WSI search~\cite{kalra2020yottixel,chen2022fast,wang2023retccl},
+loses about half of its margin between the true place and other places on real photo tiles (0.514). Training on simulated
+photos does not close the gap: a window ranker trained with a contrastive (InfoNCE~\cite{oord2018representation}) loss on
+simulated photos (\WinViT, on the FM) beats the untrained sliding-window baseline on every simulator we tried and falls
+behind it on real photos of the same places (\Cref{sec:motivation}).
+\todo{A2 motivation table, all 2009 photos on hest\_ft: found rates of slidewin, WinConv and WinViT vit512 (UNI2)}
 We hypothesize that contrastive training picks up cues of the simulator rather than what survives the change of
-domain~\cite{geirhos2020shortcut}. Rather than a simulator that reproduces the gap, we therefore look for signals that the
-gap leaves unchanged at the same place and use them, computed on the scan, as the training target. Local phase and phase
-congruency are insensitive to contrast and illumination~\cite{oppenheim1981importance,kovesi1999image}, and an
-amplitude-weighted band-pass image covers the low-amplitude regions where phase is dominated by
+domain~\cite{geirhos2020shortcut}, and look instead for signals that the gap leaves unchanged at the same place. Local
+phase and phase congruency are insensitive to contrast and illumination~\cite{oppenheim1981importance,kovesi1999image},
+and an amplitude-weighted band-pass image covers the low-amplitude regions where phase is dominated by
 noise~\cite{kovesi1999image}; together they form a multi-channel image of the place, the \emph{co-figure}.
 
 \paragraph{Contributions.}
 \begin{enumerate}
-  \item \textbf{No labels.} The retrieval models are trained on WSIs only; neither real photos nor photo--WSI
-        correspondences are needed. Real photos are used only for evaluation.
-  \item \textbf{Invariance from analysed signals.} We show that contrastive training on simulated photos alone does not
-        cross the photo--WSI domain gap, analyse which signals are invariant to the gap and discriminative between places
-        (the co-figure), and propose the Co-figure Autoencoder (\CoAE), which learns from a simulated photo, on the
-        always-kept FM, a descriptor of the scan's co-figure (Sections~\ref{sec:motivation}--\ref{sec:signals-coae}).
-  \item \textbf{A complete, fast localization pipeline.} Level estimation, window-embedding retrieval (\CoAE{} with
-        \WinViT) and keypoint verification. On 2009 Ki67 photos, inside the same search region, it finds about as many
-        photos as an exhaustive SIFT scan at downsample 4 (1605 and 1612 of 1618), in \todo{deploy table: speed-up}
-        less time (Section~\ref{sec:experiments}).
-        % src: answer_paper.md "Ki67 全部 2009 張"
-        % CHECK 32px
+  \item \textbf{A localization pipeline that avoids the cost of matching the whole slide.} Level estimation, window-embedding
+        retrieval and keypoint localization: the matcher runs only on a few retrieved windows, and the slide is
+        searched through a precomputed map of window embeddings. \todo{main table, hest\_ft: found rate and s/photo against
+        Exhaustive Scan; map size per slide} (\Cref{sec:experiments}).
+  \item \textbf{Invariant cues as the supervision signal, without position labels.} We show that contrastive training on
+        simulated photos alone does not cross the photo--WSI gap, analyse which signals are invariant to it and
+        discriminative between places (the co-figure), and propose the Co-figure Autoencoder (\CoAE), which learns from a
+        simulated photo, on the FM, a descriptor of the scan's co-figure; the models are trained on WSIs only, and real
+        photos are used only for evaluation (\Crefrange{sec:motivation}{sec:signals-coae}).
+        \todo{stage 2 ladder, hest\_ft: the same \WinViT{} on UNI2 and on \CoAE{} xP2}
+  \item \textbf{An evaluation on real microscope photos.} 2009 Ki67 photos with their places in the WSI, and PLISM for
+        H\&E (\Cref{sec:protocol}).
 \end{enumerate}
-Section~\ref{sec:related} reviews related work and Section~\ref{sec:problem} states the problem. Section~\ref{sec:method}
-describes the pipeline, the motivating experiment (Section~\ref{sec:motivation}) and \CoAE; Section~\ref{sec:experiments}
-compares the pipeline with exhaustive scans and FM retrieval, and Section~\ref{sec:ablation} isolates each component.
+\Cref{sec:related} reviews related work and \Cref{sec:problem} states the problem. \Cref{sec:method}
+describes the pipeline, the motivating experiment (\Cref{sec:motivation}) and \CoAE; \Cref{sec:experiments}
+compares the pipeline with exhaustive scans and FM retrieval, and \Cref{sec:ablation} isolates each component.

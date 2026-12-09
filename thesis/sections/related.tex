@@ -5,9 +5,6 @@
 %   to contrast and illumination, needs amplitude weighting where the amplitude is low, and has been used across imaging
 %   modalities; (3) retrieval-style training depends on negatives; (4) overlapping windows need graded targets;
 %   (5) attention and spatial topology.
-% Depends on: refs.bib (every entry verified, see its header); /work/u26130998/result/RelatedWork.md (topics of paragraphs 2, 4-6);
-%   /work/u26130998/.claude/changespec/trashcan/lit-eval/phase_signals.md (paragraph 3).
-%   Our own numbers quoted here come from LocalizationReport.md section 5 (screening list, hard photos).
 % ---------------------------------------------------------------------------------------------------------------
 \section{Related work}
 \label{sec:related}
@@ -16,9 +13,14 @@
 Whole-slide image registration is benchmarked between consecutive sections in different stains, where both images are
 scans: the ANHIR challenge~\cite{borovec2020anhir} compares non-rigid methods on such pairs.
 Work on mobile-phone microscopy registers phone images to benchtop microscope images of the same sample, to build paired training data~\cite{rivenson2018deep,dehaan2020automated}.
-\todo{cite: prior work on locating a microscope photo in the WSI of its slide (none found yet)}
+Closest to our task, eeDAP registers the camera view of a microscope to the WSI of the same slide, at a known
+sampling period and inside a search region set by an operator~\cite{gallas2014evaluation}; PLISM registers
+smartphone photos taken at a microscope eyepiece to the scans of the same tissue-microarray cores with AKAZE keypoints,
+at a fixed $400\times$ magnification and against a small per-core reference~\cite{ochi2024registered}. We found no
+published method that places a photomicrograph in the whole WSI of its slide with position, scale and rotation all
+unknown.
 Content-based WSI retrieval searches an archive for slides or regions similar to a query, across patients:
-Yottixel~\cite{kalra2020yottixel}, SISH~\cite{chen2022fast} and RetCCL~\cite{wang2023retccl}; our task instead asks for the
+SMILY~\cite{hegde2019similar}, Yottixel~\cite{kalra2020yottixel}, SISH~\cite{chen2022fast} and RetCCL~\cite{wang2023retccl}; our task instead asks for the
 one place of one slide that a photo shows. Pathology foundation models trained on large slide collections, such as
 UNI~\cite{chen2024uni} (we use UNI2-h~\cite{uni2h}) and Prov-GigaPath~\cite{xu2024whole}, provide the tile features on
 which both retrieval and our method build. Keypoint pipelines detect and describe local features, hand-crafted (SIFT~\cite{lowe2004distinctive},
@@ -28,7 +30,7 @@ ALIKED~\cite{zhao2023aliked}, DeDoDe~\cite{edstedt2024dedode}), match them direc
 (SuperGlue~\cite{sarlin2020superglue}, LightGlue~\cite{lindenberger2023lightglue}), or match densely without
 detection (LoFTR~\cite{sun2021loftr}, RoMa~\cite{edstedt2024roma}); a model is then fitted robustly by
 RANSAC~\cite{fischler1981random} or MAGSAC~\cite{barath2019magsac,barath2020magsacpp}, and normalized cross-correlation
-scores the aligned images~\cite{briechle2001template}. These matchers verify a known candidate region; Section~\ref{sec:problem}
+scores the aligned images~\cite{briechle2001template}. These matchers localize an image inside a known region; \Cref{sec:problem}
 measures what they cost when the region is the whole slide. Domain shift between scanners and stains degrades deep
 features in histopathology~\cite{stacke2021measuring}, and colour augmentation and stain normalization are the usual
 counter-measures~\cite{tellez2019quantifying}. We use the bounding boxes of the HEST-1k~\cite{jaume2024hest} tissue regions as the search
@@ -59,7 +61,7 @@ these signals are computed. Across modalities, Mellor and Brady~\cite{mellor2005
 information of local phase instead of intensity, which tolerates the intensity mapping between modalities, and
 MIND~\cite{heinrich2012mind} compares local self-similarity, i.e.\ structure, rather than intensity. Wavelet
 scattering~\cite{bruna2013invariant} gives a closed-form representation stable to deformations. We use these signals not
-as the matcher but as the training target of a feature on the FM (Section~\ref{sec:signals-coae}).
+as the matcher but as the training target of a feature on the FM (\Cref{sec:signals-coae}).
 
 \paragraph{Negatives and hard-negative mining.}
 Retrieval-style contrastive training depends on its negatives. NetVLAD~\cite{arandjelovic2016netvlad} mines hard
@@ -68,19 +70,14 @@ encoder; MoCHi~\cite{kalantidis2020hard} synthesizes harder negatives by mixing;
 retrieves negatives from the whole corpus with an asynchronously refreshed index; debiased contrastive
 learning~\cite{chuang2020debiased} corrects for false negatives. Non-contrastive methods avoid negatives altogether:
 BYOL~\cite{grill2020bootstrap}, SimSiam~\cite{chen2021exploring}, Barlow Twins~\cite{zbontar2021barlow} and
-VICReg~\cite{bardes2022vicreg}. In window ranking, replacing InfoNCE by a VICReg-style objective (no negatives) lowered
-the hard photos found from 465 to 377, and stopping the gradient through the negatives lowered it to 420
-(Appendix~\ref{app:winvit}).
-% src: /work/u26130998/result/LocalizationReport.md:155,157,172
+VICReg~\cite{bardes2022vicreg}.
 
 \paragraph{Graded supervision from overlap.}
 Overlapping windows make a binary positive/negative split ill-posed. Dense detectors replaced binary targets by
 continuous localization-quality targets (Generalized Focal Loss~\cite{li2020generalized},
 VarifocalNet~\cite{zhang2021varifocalnet}); in place recognition, graded similarity labels with a generalized
 contrastive loss~\cite{leyva2023data} remove the need for hard-pair mining. In our ranker, near windows (centre within
-two tiles) receive soft targets; masking them instead lowered the hard photos found from 465 to 441, and two shapes of the
-soft target gave 460 and 450 (Appendix~\ref{app:winvit}).
-% src: /work/u26130998/result/LocalizationReport.md:156,181,185,186,187
+two tiles) receive soft targets.
 
 \paragraph{Attention and spatial topology.}
 Vision Transformers~\cite{dosovitskiy2021image} learn the arrangement of patches implicitly; context
@@ -88,6 +85,4 @@ prediction~\cite{doersch2015unsupervised} and jigsaw puzzles~\cite{noroozi2016un
 self-supervised signal; Swin Transformer~\cite{liu2021swin} restricts self-attention to local, shifted windows, and
 ConvNeXt~\cite{liu2022convnet} builds a convolutional network from large depthwise convolutions; SuperGlue~\cite{sarlin2020superglue} reasons about keypoint arrangement with attention;
 LayerScale~\cite{touvron2021going} scales residual branches by a learnable diagonal started near zero, a device our window
-transformer uses. Among 69 hard photos our ranker misses, 4 are arrangement errors in the input feature space and 46 are
-content errors that remain content errors after ranking.
-% src: /work/u26130998/result/LocalizationReport.md:203
+transformer uses.

@@ -2,7 +2,6 @@
 % DISCUSSION
 % Claims: why the design should hold on photos it has not seen; invariance and discrimination as separate jobs (a hypothesis);
 %   the signal (phase with amplitude, as the literature predicts); limitations (scope of the data and of the method).
-% Depends on: sections 5-7; related.tex (phase literature).
 % ---------------------------------------------------------------------------------------------------------------
 \section{Discussion}
 \label{sec:discussion}
@@ -10,41 +9,48 @@
 \paragraph{Why the design should transfer to photos it has not seen.}
 A contrastive loss on simulated views learns whatever separates those views; what separates a real photo from its scan
 is not in them, and the trained ranker on the FM gains on every simulator and loses on real photos
-(Section~\ref{sec:signals-coae}). The $P$ target is different in kind: it is computed on the scan, at the place, from
+(\Cref{sec:signals-coae}). The $P$ target is different in kind: it is computed on the scan, at the place, from
 signals that change little with contrast and illumination, and every perturbed view of the place must reproduce the same
 target; nothing in it depends on how the simulator differs from the scan. Under the same ranker the $P$ feature keeps its
-recall from the simulators to the real photos (0.810 on \texttt{wsi:invH}, 0.765 on real hard photos) and the share of the
-margin consumed by the domain shift falls from 0.514 (UNI2) to 0.217. The FM is kept throughout; \CoAE{} reads its tokens, so its geometric
+recall from the simulators to the real photos, and the share of the margin consumed by the domain shift is smaller than
+for UNI2.
+\todo{R@100\textsubscript{lattice} of \texttt{xP2} under \WinViT{} on \texttt{wsi:invH} and on the real photos, and the consumed share of UNI2 and of \texttt{xP2}, over all photos of the set}
+The FM is kept throughout; \CoAE{} reads its tokens, so its geometric
 robustness and tissue semantics remain available.
 
 \paragraph{Invariance and discrimination as separate jobs.}
-The ablation (Section~\ref{sec:ablation-coae}) and the gap plane suggest a division of labour: the signal target gives
+The ablation (\Cref{sec:ablation-coae}) and the gap plane suggest a division of labour: the signal target gives
 invariance and reduces the spread between places; one contrastive stage on top restores discrimination; a second
 contrastive stage, also learned on simulations, moves the feature back toward the simulator. We hypothesize this
-mechanism; it is consistent with the measurements of Sections~\ref{sec:signals-coae} and~\ref{sec:ablation-coae}.
+mechanism; it is consistent with the measurements of \Cref{sec:signals-coae,sec:ablation-coae}.
+Of the 51 screening photos that \slidewin{} on UNI2 \texttt{cls\_avg} misses, \CoAE{}~\texttt{xP2} + \WinViT{} finds 32;
+19 are found by neither.
+\todo{recount on all 2009 photos after the rerun of both pipelines}
 
 \paragraph{The signal.}
 On real tiles as taken, local phase alone is weaker than grey or the amplitude-weighted band-pass, and the three signals
-together are the strongest; at the pipeline level, the direct search finds more hard photos on local phase than on grey.
+together are the strongest; at the pipeline level, the direct search finds more photos on local phase than on grey (706 against 692 of the 729 screening photos).
 This is the pattern the phase literature predicts: phase carries structure and is insensitive to illumination, but is
 dominated by noise where the amplitude is low~\cite{kovesi1999image}, and amplitude, phase and orientation are
 complementary~\cite{felsberg2001monogenic}. The target of \CoAE{} uses them together.
 
 \paragraph{Speed.}
-Per photo the cost of the pipeline is dominated by stage 3; the \cascade{} and \nccstop{} keep the number of verified
-windows small (4.8 on average for ours), whereas a whole-slide scan verifies tens of large crops or thousands of boxes.
-% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:54,67 ; ExpStage3Scope/report/search_time_pre.tsv
+Per photo the cost of the pipeline is dominated by stage 3; the \cascade{} and \nccstop{} keep the number of windows
+matched small (4.8 on average for ours), whereas a whole-slide scan matches tens of large crops or thousands of boxes.
 
 \subsection{Limitations}
 \label{sec:limits}
 \begin{itemize}
-  \item \textbf{Search region.} Stage 2 searches the bounding boxes of the HEST tissue regions, extended by 1024 px; photos whose footprint lies outside the HEST tissue
-        regions are found by a scan of the tissue box (the one box enclosing all tissue boxes) and mostly missed by the pipeline (out: 22 against 91,
-        Table~\ref{tab:scope}). A wider or better region would close most of the gap to \FullScan{} $ds$\,4.
+  \item \textbf{Search region.} Stage 2 searches the bounding boxes of the HEST tissue regions, extended by 1024 px;
+        photos whose footprint lies outside them are mostly missed by the pipeline and found by a scan of the tissue box
+        (the one box enclosing all tissue boxes). \todo{photos inside, on the border of and outside the searched region}
   \item \textbf{The level comes from stage 1.} Stage 2 searches the estimated pyramid level; an error of stage 1 is not
-        recovered later. \todo{share of photos with a wrong level, from the stage 1 ablation}
+        recovered later. \todo{share of photos whose level stage 1 gets wrong}
+  \item \textbf{The gap is not simulated.} The photo--WSI differences of Figure~\ref{fig:intro-pair} (blur and seams of the
+        scan, the photo's colour cast and border defocus) and those of the H\&E photos of PLISM are bridged here by
+        invariant signals, not reproduced; a simulator of these gaps is a study of its own.
   \item \textbf{Data.} One Ki67 set from one microscope, and PLISM (H\&E, phones) for validation. Other stains, tissues
         and microscopes are not measured.
-  \item \textbf{Stage 3 differs between systems.} \FullScan{} verifies large crops with one SIFT list, the pipeline uses the
+  \item \textbf{Stage 3 differs between systems.} \FullScan{} matches large crops with one SIFT list, the pipeline uses the
         \cascade; the comparison is of the two systems as deployed.
 \end{itemize}

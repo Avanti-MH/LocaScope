@@ -34,6 +34,7 @@ results/
 ExpAndVisualization/results/
 result/
 *.png
+!thesis/figures/**
 *.jpg
 
 # wandb run directories (deploy/slurm/_env.sh points WANDB_DIR outside the
@@ -46,3 +47,15 @@ Note
 
 # claude rules
 CLAUDE.md
+# thesis build by-products (figures/ and frontmatter/ pdfs stay tracked)
+/thesis/*.pdf
+/thesis/*.log
+/thesis/*.blg
+/thesis/*.aux
+/thesis/*.bbl
+/thesis/*.toc
+/thesis/*.lof
+/thesis/*.lot
+/thesis/*.out
+/thesis/*.fls
+/thesis/*.fdb_latexmk

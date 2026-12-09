@@ -4,8 +4,6 @@
 %   worker even with scale and turn given; (3) what makes it hard: unknown scale, rotation, the domain gap; (4) labels:
 %   no calibrated microscope positions, so photos never train and every learned part is trained on photos simulated from
 %   WSIs; whether simulation can stand in for real photos is measured in the motivating experiment (sec:motivation).
-% Depends on: /work/u26130998/result/ExpStage3Scope/report/{summary.txt:399-410, search_time_pre.tsv, time_1to1_pre.png};
-%   LocaScope/ARCHITECTURE.md:125,349,371; /work/u26130998/result/WinEmbedGapReport.md:61,72 (calibration of ad-chroma4 only).
 % ---------------------------------------------------------------------------------------------------------------
 \section{Problem and challenges}
 \label{sec:problem}
@@ -14,54 +12,69 @@
 A query is a photo $q$ (sensor $1440\times1024$ px) of a glass slide whose WSI $W$ is known. Coordinates are level-0
 pixels of $W$; magnification is a downsample $ds$ relative to level 0. The output is the region of $W$ that $q$ shows,
 given by a homography $H$. A photo counts as \emph{found} when the normalized cross-correlation (NCC)~\cite{briechle2001template} between $q$ and the
-WSI crop warped by $H$ is at least 0.6 and the photo's centre falls within 32\,px of its confirmed position.
-% src: LocaScope/ARCHITECTURE.md:125,371 ; /work/u26130998/result/LocalizationReport.md:27 ; 32 px rule: user decision 2026-12-08 (answer_paper.md, second round)
-% CHECK 32px: the counts in the text (1819, 1903, 1701, PLISM 634, ...) were counted with NCC >= 0.6; confirm they hold under the 32 px rule.
+WSI crop warped by $H$ is at least 0.6. A stricter rule, which also requires the photo's centre to fall within 32\,px of
+its confirmed position, is used where a confirmed position is needed (the matcher study below).
 
 \paragraph{Keypoint matchers over a whole slide.}
-A keypoint matcher with robust fitting verifies a candidate region well, but the region is not known. We timed eleven
-matchers (SIFT~\cite{lowe2004distinctive}, AKAZE~\cite{alcantarilla2013fast},
-KeyNet-AffNet-HardNet~\cite{barroso2019keynet,mishkin2018repeatability,mishchuk2017working}, SuperPoint~\cite{detone2018superpoint},
-DISK~\cite{tyszkiewicz2020disk}, ALIKED~\cite{zhao2023aliked}, DeDoDe-B and DeDoDe-G~\cite{edstedt2024dedode},
-LightGlue-SIFT~\cite{lindenberger2023lightglue}, LoFTR~\cite{sun2021loftr}, RoMa~\cite{edstedt2024roma}) as a whole-slide
-search on 55 photos: the slide's tissue is cut into boxes of 896 px (about 2240 boxes a slide), each box is matched in
-scan order until the NCC test accepts, with the photo's scale and turn given. The cost of the search is
-$T = t_q + \lceil S/w\rceil\,(t_\text{box}+t_\text{read}) + t_\text{hit}$, with $S$ the rank of the first box holding the
-place and $w$ the number of workers; wrong-box confirmations are not counted, so $T$ is a lower bound.
-% src: /work/u26130998/result/ExpStage3Scope/report/summary.txt:399-401,409 ; search_time_pre.tsv (columns box_side_px, n_boxes_mean)
-On one worker, the mean $T$ ranges from 47\,s (SuperPoint) and 49\,s (ALIKED) through 102\,s (LoFTR) and 222\,s (SIFT) to
-294\,s (RoMa) and 369\,s (LightGlue-SIFT); with 12 workers SIFT still needs 18.7\,s.
-% src: /work/u26130998/result/ExpStage3Scope/report/search_time_pre.tsv (layout regions, workers 1, k 0, line stop, 1to1: T_mean_s) ; summary.txt:410
-The brute-force scan used as our reference (\FullScan, Section~\ref{sec:fullscan}) reads large crops at a reduced
-resolution instead; on the same 55 photos it takes 3.9--5.0\,s per photo with 12 workers.
-% src: /work/u26130998/result/ExpStage3Scope/report/summary.txt:402-404
-Figure~\ref{fig:scope} shows the search time of each matcher. A search over the whole slide is therefore the cost to
-avoid; the pipeline of Section~\ref{sec:method} verifies only a short list of windows.
-\begin{figure}[t]
+A keypoint matcher with robust fitting localizes a photo well inside a given region, but the region is not known. We ran nine matchers
+(SIFT~\cite{lowe2004distinctive}, LightGlue-SIFT~\cite{lindenberger2023lightglue}, AKAZE~\cite{alcantarilla2013fast},
+ALIKED~\cite{zhao2023aliked}, LoFTR~\cite{sun2021loftr}, RoMa~\cite{edstedt2024roma}, DeDoDe-B and
+DeDoDe-G~\cite{edstedt2024dedode}, KeyNet-AffNet-HardNet~\cite{barroso2019keynet,mishkin2018repeatability,mishchuk2017working})
+on 55 photos in two regimes: at the photo's scale (1:1), with a box whose side doubles at every step, and at a fixed pixel
+count, with the box shrunk by 1, 2 or 4 times. Table~\ref{tab:matchers} gives, with the photo's turn given (otherwise most
+learned matchers place no photo at all), the time one photo takes to scan the whole slide, on one and on twelve workers,
+for the fastest step that ran for every photo without hitting a limit and placed at least 90\% of them right (NCC
+$\ge0.6$ and centre within 32\,px).
+\begin{table}[H]
   \centering
-  \resultfig{0.8\linewidth}{../../result/ExpStage3Scope/report/time_1to1_pre.png}
-  \caption{Whole-slide search time per photo of each keypoint matcher alone (55 photos, boxes of 896 px, scale and turn
-  given; a lower bound). Rotated photos: \texttt{time\_1to1\_rot.png}. \todo{final caption; check the axes of time\_1to1\_pre.png}}
+  \IfFileExists{tables/problem/matchers.tex}%
+    {\resizebox{\textwidth}{!}{\input{tables/problem/matchers.tex}}}%
+    {\todo{matcher table: per matcher, fastest full scan with 90\% placed, 1 and 12 workers}}
+  \caption{Keypoint matchers scanning a whole slide (55 photos, turn given). Seconds one photo takes to match every box of
+  the slide, on 1 and 12 workers: $T = t_q + n/w\,(t_\text{box}+t_\text{read}) + t_\text{hit}$, with $t_q$ the photo's
+  features, $n$ the number of boxes covering the slide's tissue (mean over photos), $w$ the workers, $t_\text{box}$ one box's
+  features and matching, $t_\text{read}$ reading one box, and $t_\text{hit}$ fitting and confirming the found box (medians of
+  measured steps); confirming wrong boxes is not counted, so $T$ is a lower bound. 1:1: the fastest box size at the photo's scale; shrink: the box reduced to
+  896\,px. Only steps that ran for all photos without a memory, index or time limit and placed at least 90\% right;
+  --: no such step.}
+  \label{tab:matchers}
+\end{table}
+At the photo's scale a whole-slide scan takes 63\,s (ALIKED) to 674\,s (LightGlue-SIFT) per photo on one worker and
+5.3\,s to 56.5\,s on twelve; SIFT needs 408\,s and 34\,s. Larger boxes are not a way out: at boxes of 3584\,px and above
+most learned matchers stop at a memory or tensor-size limit (Figure~\ref{fig:scope}b). Shrinking the box cuts the time but
+loses the photo: at $2\times$ five matchers keep 90\%, at $4\times$ only SIFT (64\,s and 5.5\,s) and LightGlue-SIFT
+(83\,s and 7.1\,s).
+When the photo's turn is not given (Figure~\ref{fig:scope}a), ALIKED, LoFTR, DeDoDe-B and DeDoDe-G place no photo; at 896\,px SIFT and AKAZE place 96\% and 98\%, LightGlue-SIFT 76\%, KeyNet-AffNet-HardNet 73\% and RoMa
+42\%, and shrinking the box by four leaves only SIFT above 90\%.
+A search over the whole slide is therefore the cost to avoid; the pipeline of \Cref{sec:method} matches only a short
+list of windows.
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{\linewidth}\centering\resultfig{0.72\linewidth}{figures/problem/accuracy_fixedpx_rot}\caption{share of photos placed right at a fixed pixel count, against the shrink of the box}\end{subfigure}\\[4pt]
+  \begin{subfigure}{\linewidth}\centering\resultfig{0.72\linewidth}{figures/problem/time_memory_rot}\caption{time and memory at the photo's scale (1:1), against the side of the box}\end{subfigure}
+  \caption{Keypoint matchers on 55 photos turned by 90, 180 or 270 degrees without the turn given. Right: NCC $\ge0.6$
+  and centre within 32\,px.}
   \label{fig:scope}
 \end{figure}
 
 \paragraph{What makes the task hard.}
 \begin{itemize}
   \item \textbf{Unknown scale.} The microscope's magnification relative to the scan is not recorded; the pyramid level can
-        be estimated from content, the exact scale only from the verified match.
+        be estimated from content, the exact scale only from the keypoint match.
   \item \textbf{Rotation.} The photo may be turned by any angle relative to the scan.
   \item \textbf{Domain gap.} Optics, illumination, white balance, focus, compression and sensor differ between microscope
         and scanner, so the pixel statistics differ even at the right place; deep features shift with such changes, as they do between
         scanners~\cite{stacke2021measuring}.
   \item \textbf{Labels.} At the microscope there is no calibrated stage position that can be aligned with the WSI, so
         pairs of photos and WSI positions cannot be collected at scale. No real photo is used for training; every learned
-        component is trained on photos simulated from WSIs (Section~\ref{sec:sim}).
+        component is trained on photos simulated from WSIs (\Cref{sec:sim}).
 \end{itemize}
 
 \paragraph{Simulated photos as the only training data.}
 The simulator takes its photometric ranges from summary statistics of microscope photos; the photos themselves never
-enter training. One further simulator, \texttt{ad-chroma4}, is set so that the FM's cosine between photo and scan matches
-that of real photos (0.614 against 0.612); it is never trained on and serves as an unseen, calibrated domain.
-% src: /work/u26130998/result/WinEmbedGapReport.md:61 (real 0.612),72 (ad-chroma4 0.614)
+enter training. One further simulator, \SimLabMild{}, is set so that the FM's cosine between photo and scan matches
+that of real photos: at the true place of the 387 photo fields of view, the median UNI2 tile cosine between query and
+scan is 0.649 [p10 0.425, p90 0.727] for \SimLabMild{} and 0.649 [0.438, 0.742] for the real photos (0.582 for
+\SimGeneric{}, 0.777 for \SimLab{}); it is never trained on and serves as an unseen, calibrated domain.
 Whether a model trained on simulated photos carries over to real ones is the question of the motivating experiment
-(Section~\ref{sec:motivation}).
+(\Cref{sec:motivation}).

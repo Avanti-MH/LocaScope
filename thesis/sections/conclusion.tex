@@ -1,19 +1,16 @@
 % ---------------------------------------------------------------------------------------------------------------
 % CONCLUSION
 % Claims: summary of the three stages and the main numbers; what is open.
-% Depends on: sections 5-7.
 % ---------------------------------------------------------------------------------------------------------------
 \section{Conclusion}
 \label{sec:conclusion}
 Locating a microscope photo in its whole-slide image splits into three stages, each improved here: a prototype network
-estimates the level; a window embedding retrieves candidates; SIFT, MAGSAC and an NCC test verify them through a two-list
-cascade with early stopping. Training the window embedding contrastively on simulated photos improves it on simulations and
+estimates the level; a window embedding retrieves candidates; SIFT, MAGSAC and an NCC test localize the photo in them
+through a two-list cascade with early stopping. Training the window embedding contrastively on simulated photos improves it on simulations and
 lowers it on real photos, and calibrating the simulator to summary statistics does not close that gap. A target built
 from analysed signals of the scan (local phase, phase congruency, amplitude-weighted band-pass), learned on the kept FM by
 \CoAE{} and ranked by \WinViT, keeps its recall on real photos. On 2009 Ki67 photos the pipeline finds 1819, against 1903
 and 1701 for a brute-force SIFT scan at downsample 4 and 8; inside the searched region it finds 99.2\% against 99.6\%, about
 seven times faster than the downsample-4 scan.
-% src: answer_paper.md "Ki67 全部 2009 張"
-% CHECK 32px
 Open are the photos outside the tissue region, the stage 1 comparison, and other stains and microscopes.
-\todo{final numbers from the deploy table}
+\todo{final numbers: found / 2009 and seconds per photo of the pipeline}

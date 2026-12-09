@@ -1,0 +1,57 @@
+% NCKU master thesis layout (report), following the NCKU thesis format rules (A4; inner margins top 23 mm, bottom 35 mm
+% with the page number, left 30 mm, right 25 mm; order: approval, abstracts, acknowledgements, contents, list of tables,
+% list of figures, symbols, main text, references, appendix). Same text as main.tex: only the layout differs.
+\documentclass[12pt,a4paper]{report}
+\usepackage[a4paper,top=23mm,bottom=35mm,left=30mm,right=25mm]{geometry}
+\usepackage{xeCJK}
+\setCJKmainfont[Extension=.otf,BoldFont=FandolSong-Bold,ItalicFont=FandolKai-Regular]{FandolSong-Regular}
+\input{preamble}
+\input{frontmatter/info}
+
+% The text is written with \section for its top level: here a top level is a chapter, one level down a section.
+\let\ThesisSection\section
+\let\ThesisSubsection\subsection
+\let\section\chapter
+\let\subsection\ThesisSection
+\let\subsubsection\ThesisSubsection
+
+% Table captions above the table, figure captions below.
+\floatstyle{plaintop}
+\restylefloat{table}
+
+\renewcommand{\bibname}{References}
+
+\begin{document}
+\pagenumbering{roman}
+\input{frontmatter/cover}
+\input{frontmatter/approval}
+\input{frontmatter/abstract_zh}
+% report's abstract is a title page and restarts the page count: keep the roman count running
+\newcounter{FrontPage}\setcounter{FrontPage}{\value{page}}\stepcounter{FrontPage}
+\addtocontents{toc}{\protect\contentsline{chapter}{Abstract}{\roman{FrontPage}}{}}
+\input{sections/abstract}
+\stepcounter{FrontPage}\setcounter{page}{\value{FrontPage}}
+\input{frontmatter/acknowledgements}
+\tableofcontents
+\listoftables
+\listoffigures
+\input{frontmatter/symbols}
+
+\clearpage
+\pagenumbering{arabic}
+\input{sections/introduction}
+\input{sections/related}
+\input{sections/problem}
+\input{sections/method}
+\input{sections/experiments}
+\input{sections/ablation}
+\input{sections/discussion}
+\input{sections/conclusion}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\appendix
+\input{sections/appendix}
+
+\end{document}

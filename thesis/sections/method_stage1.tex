@@ -1,0 +1,37 @@
+\subsection{Stage 1: \StageOne}
+\label{sec:stage1}
+Stage 1 names the pyramid level of the WSI whose magnification matches the photo; stage 2 searches that one level, and
+stage 3 recovers the exact scale with its homography (Fig.~\ref{fig:stage1}).
+
+\paragraph{Prototypes of the target slide.}
+For the target WSI, five tissue tiles of 256\,px are drawn at every level the slide has. Each tile is encoded by the
+frozen FM (UNI2) and its tokens are pooled by attention into one vector; the tiles of a level are passed as a set
+through a Set Transformer~\cite{lee2019set} (two layers, eight heads) and pooled into one prototype per level, in the
+manner of prototypical networks~\cite{snell2017prototypical}.
+
+\paragraph{Scoring the photo.}
+The photo's tiles are encoded and pooled the same way. A learned attention-score head compares each tile with every
+prototype (queries and keys from two-layer residual MLPs, eight heads, a learned temperature) and gives a distribution
+over the slide's levels; the tiles' log-probabilities are summed and the level with the largest sum is chosen. Stage 1
+takes about 0.2\,s per photo.
+
+\paragraph{Training.}
+The FM stays frozen; the pooling, the Set Transformer and the head are trained on episodes. An episode takes three to
+five levels of a training slide, five support tiles and ten query tiles per level; the support tiles are WSI tiles and
+the query tiles are simulated photos (\Cref{sec:sim}), and the support tiles themselves are rendered as photos
+with probability 0.5. Training slides are Ki67 slides of the simulated training set, with H\&E slides on the other side
+of the pair (cross-domain training). The loss is a class-balanced cross-entropy over the episode's levels, optimized
+with Adam (learning rate $10^{-4}$, halved when the validation score stalls for three epochs) for 40 epochs on at most 121
+slides; the weights used are those saved at epoch 38.
+
+\paragraph{Alternative.}
+A nearest-neighbour estimator compares each photo tile with forty reference tiles per level of the same slide by cosine
+and takes the median level of the five nearest (\texttt{knn}); \Cref{sec:ablation} compares the two.
+
+\begin{figure}[H]
+  \centering
+  \resultfig{\linewidth}{figures/author/stage1}
+  \caption{Stage 1, \StageOne: the photo's tiles are scored against one prototype per level of the target WSI, then the
+  tiles vote for one level. \todo{final caption; figure from the author}}
+  \label{fig:stage1}
+\end{figure}

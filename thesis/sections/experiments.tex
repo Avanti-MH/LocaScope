@@ -1,12 +1,9 @@
 % ---------------------------------------------------------------------------------------------------------------
 % EXPERIMENTS
 % Claims: (1) main comparison: FullScan ds4 / ds8, knn + slidewin, prototype + slidewin (UNI2, Prov-GigaPath cls_avg) and
-%   ours (prototype + CoAE xP2 + WinViT + edge1024 + cascade-list), found rate, time, R@K; (2) by search scope, inside the
+%   ours (prototype + CoAE xP2 + WinViT + expedge + cascade-list), found rate, time, R@K; (2) by search scope, inside the
 %   searched region the pipeline finds as many photos as FullScan ds4, about 7x faster; the remaining gap is outside the
 %   HEST region; (3) PLISM.
-% Depends on: ExpAndVisualization/results/story/deploy_speed/table_deploy.tex (not yet produced; screening.py, layout deploy);
-%   answer_paper.md (Ki67 by scope; times; PLISM: caches result/cache/RealTest, ExpPlismFullScan, ExpPlismRealTest);
-%   LocaScope/deploy/slurm/ScreenList.sh:105-113 (scope classes); story01_fm_training/table.md.
 % Main results use WinViT vit1024 (run on every photo); vit512 is the speed row (Section 7).
 % ---------------------------------------------------------------------------------------------------------------
 \section{Experiments}
@@ -15,101 +12,46 @@
 \subsection{Data and protocol}
 \label{sec:protocol}
 \paragraph{Ki67 test set.} 2009 microscope photos of 16 Ki67 slides whose WSIs are known.
-% src: /work/u26130998/result/LocalizationReport.md:25
 A photo is \emph{found} when stage 3 accepts it with NCC $\ge0.6$ and the photo's centre lies within 32\,px of its confirmed
 position.
-% src: user decision 2026-12-08 (answer_paper.md, second round: 32 px throughout)
-% CHECK 32px: the counts below were counted with NCC >= 0.6; confirm them under the 32 px rule.
 \todo{how the photos were taken (microscope, camera); slide and stain details; the train / validation slides of the simulated training (\texttt{@pure-train}, \texttt{@pure-half-val}) and whether any test slide is a training slide}
 By the photo's footprint relative to the tissue regions of its slide (from HEST-1k~\cite{jaume2024hest}), 1618 photos lie completely inside
 (\emph{in}), 201 on the border (\emph{edge}) and 190 outside (\emph{out}).
-% src: LocaScope/deploy/slurm/ScreenList.sh:105-113 ; answer_paper.md
-\paragraph{Screening list.} Timing and most ablations use a screening list of 729 photos: all 531 \emph{hard} photos (424
-in, 107 edge) and 198 \emph{easy} photos drawn as three disjoint samples of about 5\% each from the 1288 easy in+edge
-photos. \todo{define hard / easy}
-A method's found rate over the 1819 in+edge photos is estimated as the hard photos found plus $1288\times$(1 $-$ the easy
-miss rate), with a 95\% Wilson interval~\cite{wilson1927probable} over the easy sampling. Training-seed noise is about $\pm2.5$ hard photos.
-% src: /work/u26130998/result/LocalizationReport.md:26,28 ; LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:3 ; chat 2026-12-08
+\paragraph{Screening subset.} Timing and most ablations use a hand-picked screening subset of 729 of the 2009 photos.
+A result on it is written as the photos found of the 729, with a 95\% Wilson interval~\cite{wilson1927probable}.
+Three trainings of the same \WinViT{} configuration find 673, 675 and 678 of the 729 photos of the screening subset, so a
+difference of a few photos between two trained rankers is within training noise.
 \paragraph{R@K.} The share of photos found with the accepted window at stage 2 rank $\le K$.
-% src: story01_fm_training/table.md:3
-\paragraph{Window-level analysis.} The analyses of Sections~\ref{sec:motivation} and~\ref{sec:signals-coae} score candidate
-windows directly, on whole photos (\texttt{fov}: 222 hard and 165 easy photos inside the tissue, 11--12 slides) or on 256 px
-photo tiles (\texttt{tile256}: 381 hard and 184 easy, 13--14 slides). Every quarter turn of a window is its own candidate
+\paragraph{Window-level analysis.} The analyses of \Cref{sec:motivation,sec:signals-coae} score candidate
+windows directly, on whole photos (\texttt{fov}: 387 photos inside the tissue) or on 256 px
+photo tiles (\texttt{tile256}: 565 photos). Every quarter turn of a window is its own candidate
 (\emph{realistic}). The measure is R@100\textsubscript{lattice}: the expected recall at rank 100 over a uniform offset of the
-true place to the nearest candidate window. Intervals are 95\% over slides. \texttt{photo:H} (the photo warped onto the WSI
-by its verified homography) is a ceiling.
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/table.md:1,24-27 ; C/3_signal_r100/table.md:3
+true place to the nearest candidate window. Intervals are 95\% over slides.
+\todo{window-level numbers of \Cref{sec:motivation,sec:signals-coae}: to be re-read from the analysis rerun in which every photo of the set weighs the same} \texttt{photo:H} (the photo warped onto the WSI
+by the homography stage 3 found) is a ceiling.
 \paragraph{PLISM.} 780 photos of 13 H\&E staining conditions taken with 6 phones~\cite{ochi2024registered}; found = NCC $\ge0.6$. PLISM is used only
 for validation, never for design or training.
-% src: answer_paper.md "PLISM"
 \paragraph{Hardware.} Times are per photo with the slide's map built in advance, on 1 GPU + 12 CPU cores, and as a
 single-worker estimate (the stage 3 checks of a photo summed as if run one after another).
-% src: /work/u26130998/log/FullScanMulti:4,78 (FullScan 1 GPU + 12 CPU) ; spec_deploytable.md (check_s sum)
 
 \subsection{Main comparison}
 \label{sec:exp-main}
-Table~\ref{tab:deploy} compares the brute-force scan with stage 1 + stage 2 + stage 3 pipelines.
-\begin{table}[t]
+Table~\ref{tab:main} compares the exhaustive scan with stage 1 + stage 2 + stage 3 pipelines on all 2009 Ki67 photos.
+\begin{table}[H]
   \centering
-  \IfFileExists{../ExpAndVisualization/results/story/deploy_speed/table_deploy.tex}%
-    {\input{../ExpAndVisualization/results/story/deploy_speed/table_deploy.tex}}%
-    {\todo{run deploy table job: TABLE=story/tables/deploy\_speed.tsv sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh}}
-  \caption{Found rate (1819 in+edge photos, 95\% interval), R@1/10/30/100 and seconds per photo (map prebuilt; 1 GPU + 12
-  CPU, and one worker) for \FullScan{} at $ds$\,4 and $ds$\,8, \texttt{knn} + \slidewin, prototype + \slidewin{} on UNI2
-  and on Prov-GigaPath (\texttt{cls\_avg}), and ours (prototype + \CoAE{}~\texttt{xP2} + \WinViT{} + \texttt{edge1024} +
-  \cascade). Stage 3 of every pipeline row is the \cascade; \FullScan{} verifies its own scan crops.
-  \todo{knn arm: needs run} \todo{deploy layout: add R@10 and the vit1024 row of ours}}
-  \label{tab:deploy}
+  \IfFileExists{tables/experiments/main.tex}%
+    {\resizebox{\textwidth}{!}{\input{tables/experiments/main.tex}}}%
+    {\todo{main table: per method, found / 2009 with 95\% interval and seconds per photo}}
+  \caption{Found rate (NCC $\ge0.6$, of 2009 photos), R@1/10/30/100 and seconds per photo (1 GPU + 1 CPU, map prebuilt) for
+  \FullScan{} at $ds$\,4 and $ds$\,8 (tissue box), prototype + \slidewin{} on UNI2 and on Prov-GigaPath (\texttt{cls\_avg}),
+  and ours (prototype + \CoAE{}~\texttt{xP2} + \WinViT{}~\texttt{vit512}). Stage 2 searches the tissue regions extended by
+  1024 px; stage 3 of every pipeline row is the \cascade; \FullScan{} localizes in its own scan crops.}
+  \label{tab:main}
 \end{table}
-On the screening list, per photo, \FullScan{} takes 6.6\,s at $ds$\,4 and 4.4\,s at $ds$\,8 (about 58\,s and 28.5\,s on one
-worker); ours (\texttt{vit512}) about 0.9\,s (1.4\,s); \slidewin{} on UNI2 1.0\,s (1.8\,s) and on Prov-GigaPath 1.6\,s (6.9\,s),
-each with the \cascade.
-% src: chat 2026-12-08 (to be replaced by table_deploy.tex)
-Over the 1819 in+edge photos, ours finds 98.8\% with R@1 83.9 and R@100 98.7; \FullScan{} finds 99.6\% at $ds$\,4 and 90.9\% at
-$ds$\,8 (tissue box).
-% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:36,38,39
-Prototype + \slidewin{} on UNI2 finds 97.2\% [95.9, 97.2] with R@1 78.0.
-% src: LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:9
-% CHECK rerun story01_fm_training
-% CHECK 32px
-
-\subsection{Comparison by search scope}
-\label{sec:exp-scope}
-Stage 2 searches each tissue bounding box (the boxes of the HEST tissue regions) extended by 1024 px; \FullScan{} scans the
-tissue box, the one box that encloses all tissue boxes of the slide. Table~\ref{tab:scope}
-splits all 2009 photos by where they lie.
-\begin{table}[t]
-  \centering
-  \begin{tabular}{lrrrr}
-    \toprule
-    method & in (1618) & edge (201) & out (190) & all (2009) \\
-    \midrule
-    \FullScan{} $ds$\,4 (tissue box)                         & 1612 & 200 & 91 & 1903 \\
-    ours, \texttt{vit1024} + \texttt{edge1024} (\cascade)    & 1605 & 192 & 22 & 1819 \\
-    ours, \texttt{vit1024}, no edge                          & 1602 & 166 &  3 & 1771 \\
-    \FullScan{} $ds$\,8 (tissue box)                         & 1492 & 162 & 47 & 1701 \\
-    \bottomrule
-  \end{tabular}
-  % src: answer_paper.md "Ki67 全部 2009 張" (ScreenList.sh:105-113; cache result/cache/RealTest/)
-  \caption{Ki67 photos found (NCC $\ge0.6$, centre within 32\,px of the confirmed position) by search scope: footprint
-  inside the HEST tissue regions, on their border, outside. Stage 3 of our rows is the \cascade; \FullScan{} verifies its own scan
-  crops. \todo{generate this table from the RealTest cache instead of copying it}}
-  \label{tab:scope}
-\end{table}
-% CHECK 32px
-Inside the region the pipeline and \FullScan{} $ds$\,4 find about the same share (99.2\% and 99.6\%) and the pipeline is
-about 7 times faster; the remaining difference is almost entirely outside the HEST region (out: 22 against 91), i.e.\ in
-the coverage of the region, not in the search within it. \texttt{edge1024} recovers border photos (edge: 166 to 192).
-Against \FullScan{} $ds$\,8 the pipeline finds 118 more photos.
-% src: answer_paper.md (99.6 vs 99.2 %, ~7x) ; chat 2026-12-08 (6.6 s vs 0.9 s)
+\todo{main table text: found rate and seconds per photo against \FullScan, once the hest\_ft runs are in}
 
 \subsection{PLISM}
 \label{sec:exp-plism}
 \todo{PLISM: rewrite after HE50 run}
-% Held until the HE50 run (answer_paper.md, third round). Numbers so far (found = NCC >= 0.6, of 780):
-%   slidewin UNI2 666; WinViT UNI2 vit1024 662; CoAE xP2 + WinViT 638 (vit512), 634 (vit1024); slidewin xP2 580;
-%   phasetiles grey 534, local phase 369; FullScan ds4 254 over the tissue regions (on Ki67 that layout finds 93.1 % of the
-%   in+edge photos against 99.6 % for the tissue box; 84.6 % and 94.7 % of all 2009).
-% src: answer_paper.md "PLISM" (result/cache/ExpPlismFullScan/, result/cache/ExpPlismRealTest/) ; story01_fm_training/table.md:37,38
 \todo{PLISM FullScan ds4 over the tissue box pending}
 \todo{PLISM table generated from the caches (per arm, found / 780, by staining condition and phone)}

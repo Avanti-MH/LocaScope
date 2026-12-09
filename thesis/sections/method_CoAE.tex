@@ -1,0 +1,126 @@
+\subsection{Stage 2b: invariance from analysed signals (\CoAE)}
+\label{sec:signals-coae}
+
+\paragraph{Analysed signals.}
+From a grey-level tile we compute, with the settings of \phasetiles{}, a band-pass on log-Gabor rings and three signals
+derived from it (Fig.~\ref{fig:filters}):
+\begin{itemize}
+  \item \textbf{local phase} (\texttt{lp}): the tile is tapered at its border, band-passed by log-Gabor filters at
+        $f_0=8$ and $24$ cycles per 256\,px ($\sigma/f_0=0.55$) and turned into a monogenic signal by the Riesz
+        transform~\cite{felsberg2001monogenic}; the vector [even, odd$_x$, odd$_y$] is normalised to unit length at every
+        pixel and averaged over cells;
+  \item \textbf{phase congruency} (\texttt{pc})~\cite{kovesi1999image}: agreement of local phase across scales, with its
+        orientation as $[pc, pc\cos2\theta, pc\sin2\theta]$;
+  \item \textbf{bp1-8-wimg}: the band-pass image on rings 1--8 cycles per tile with its own amplitude kept, averaged over
+        cells and z-scored over the tile's interior.
+\end{itemize}
+Local phase is insensitive to contrast and illumination~\cite{oppenheim1981importance,kovesi1999image}, but where the
+amplitude is low it is dominated by noise~\cite{kovesi1999image}; the amplitude-weighted band-pass carries the
+complementary part~\cite{felsberg2001monogenic}.
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{figures/method/taper}\caption{taper}\end{subfigure}
+  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{figures/method/radial}\caption{radial profiles}\end{subfigure}
+  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{figures/method/impulse}\caption{impulse responses}\end{subfigure}
+  \caption{The log-Gabor band-pass and the tile taper used by the analysed signals. \todo{final caption; a photo and its WSI place side by side in each signal (demo s02, not yet written)}}
+  \label{fig:filters}
+\end{figure}
+
+\paragraph{Which signal carries a place across domains.}
+Table~\ref{tab:signals} and Fig.~\ref{fig:signals} use each signal directly as a tile matcher on real photo tiles.
+With the photo aligned to the WSI by the homography $H$ stage 3 found (a ceiling), \texttt{lp} is the best single signal (0.956; grey 0.875,
+UNI2 0.681). As taken, every signal drops: grey 0.512, bp1-8-wimg 0.522, \texttt{lp} 0.436, UNI2 0.448, and phase-only
+correlation 0.118~\cite{kuglin1975phase,reddy1996fft,foroosh2002extension,tzimiropoulos2010robust,pedone2013blur}. The three signals used together (each channel normalised, weight 1/10) reach 0.612, the highest.
+\todo{the numbers of this paragraph: to be re-read on all photo tiles of the set}
+On simulations, \texttt{lp} is ahead of the band-pass, monogenic-amplitude and phase-only signals under imaging changes,
+and grey is ahead under scale errors.
+At the pipeline level, \phasetiles{} (below) on \texttt{lp} finds 706 / 729 (96.8\% [95.3, 97.9]) photos of the screening
+subset and on grey 692 / 729 (94.9\% [93.1, 96.3]); 14 photos are found only with \texttt{lp} and none only with grey.
+Phase alone is weakest on the real tiles as taken, as expected where texture is sparse and the amplitude low; the
+amplitude-weighted combination is the strongest. We therefore use the combination as the target.
+\begin{table}[H]
+  \centering
+  \todo{table: each signal used directly as a tile matcher on real photo tiles: rank with the turn unknown and given, and R@100}
+  \caption{R@100\textsubscript{lattice} of each signal (one band, $f_0=8,24$), of the three signals together and of UNI2 on
+  real photo tiles, as taken (realistic) and aligned by $H$ (ceiling).}
+  \label{tab:signals}
+\end{table}
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{figures/method/signal_r100}\caption{R@100 by signal}\end{subfigure}
+  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{figures/method/tolerance_photo}\caption{tolerance on real photos}\end{subfigure}
+  \caption{Signals on real photos. (a) R@100\textsubscript{lattice} aligned and as taken. (b) Tolerance to added scale and turn
+  errors; triangles mark the photos as taken. \todo{final caption}}
+  \label{fig:signals}
+\end{figure}
+
+\paragraph{\CoAE.}
+\CoAE{} sits on the frozen FM, which is always kept for its semantics, stain information and geometric robustness.
+For UNI2 (a $16\times16$ grid of 1536-dimensional patch tokens per 256\,px tile) the path is:
+\begin{enumerate}
+  \item a layer mix: the FM's layers, each layer-normalized, are combined with learned softmax weights;
+  \item a Swin Transformer encoder~\cite{liu2021swin}: a linear map to 384 channels, two Swin blocks with $8\times8$
+        windows (the second shifted), and a patch merging to an $8\times8$ latent map of 128 channels;
+  \item the vector $\mathrm{cls}'$: a learned query pools the mixed FM tokens by attention (eight heads), and this pooled
+        vector queries the latent map by cross-attention (eight heads), followed by an MLP with a residual connection and
+        a layer norm; $\mathrm{cls}'$ has the FM's width, 1536;
+  \item a linear head from $\mathrm{cls}'$ to the place descriptor of term $P$ below.
+\end{enumerate}
+In training, Gaussian noise of relative strength 0.5 is added to the latent map and to $\mathrm{cls}'$ before the head.
+Stage 2 reads $\mathrm{cls}'$, not the head's output.
+A decoder from the latent map back to a ``common figure'' (\texttt{cofig}, the analysed signals on a coarse grid) and a
+discriminator exist as variants; the main line does not train them.
+The training terms are:
+\begin{description}
+  \item[$R$] reconstruct the \texttt{cofig} of the WSI view of the same place from the simulated photo;
+  \item[$P$] regress, from the head, the place descriptor: the first and second raw moments of the \texttt{cofig} of the
+        WSI view of the place, on a $4\times4$ grid of cells (each cell widened by $\pm64$ px); every photo of the place
+        has this same target (mean squared error);
+  \item[$V$] a cross-view InfoNCE on $\mathrm{cls}'$ between differently perturbed photos of the same place.
+\end{description}
+A variant is written \texttt{<local><global><sources>}: \texttt{xP2} has no local loss, $P$ on the global branch, and the
+two simulator sources \SimGeneric{} and \SimLab{}; the ablation also uses \texttt{RP2}, \texttt{RPV2},
+\texttt{RV2} and \texttt{xV2.weightV1} ($V$ only, weight 1). The main line is \texttt{xP2}.
+The targets of $R$ and $P$ are computed on the WSI at the same place for every perturbed photo of that place: the network
+is asked to produce, from a photo, the WSI's signals. The invariance thus comes from the target, not from a loss on the
+difference between simulator and scan. Stage 2 then reads $\mathrm{cls}'$ through \slidewin{} or a trained ranker
+(\WinConv, \WinViT) exactly as it reads the FM's \texttt{cls\_avg}.
+
+\paragraph{What $P$ changes.}
+Repeating the domain comparison of \Cref{sec:motivation} for every feature (Fig.~\ref{fig:arms}): under \WinViT, the
+UNI2 feature falls from \texttt{wsi:invH} and \SimLabMild{} to the real photos, whereas \CoAE{}~\texttt{xP2} keeps its
+level. The variants with $V$ under \WinViT{} (\texttt{RPV2}, \texttt{xV2.weightV1}) fall like UNI2.
+\todo{R@100\textsubscript{lattice} of UNI2, \texttt{xP2}, \texttt{RPV2} and \texttt{xV2.weightV1} under \WinViT, on \texttt{wsi:invH}, \SimLabMild{} and the real photos, over all 387 photos}
+For a tile, let $s_\text{self}$ be the score of the scan with itself, $s_\text{pos}$ that of the photo at the true place and
+$\mu,\sigma$ the mean and standard deviation of the scores at other places. \emph{Consumed} $=(s_\text{self}-s_\text{pos})/(s_\text{self}-\mu)$
+is the share of the scan's margin used up by the domain shift; \emph{spread} $=(s_\text{self}-\mu)/\sigma$ is how far places
+are apart; the photo's $z$ is $(1-\text{consumed})\cdot\text{spread}$.
+On real photo tiles, \texttt{xP2} consumes less of the margin than UNI2 and has a smaller spread; \texttt{RPV2} keeps more
+spread at a higher consumed (Fig.~\ref{fig:zplane}).
+\todo{consumed, spread and $z$ of UNI2, \texttt{xP2} and \texttt{RPV2} on all real photo tiles of the set, with 95\% intervals}
+$P$ thus reduces the shift between scan and photo and also the spread between places; the trained ranker on top supplies
+the discrimination (we hypothesize; \Cref{sec:ablation-coae} measures the combinations).
+\begin{figure}[H]
+  \centering
+  \resultfig{0.95\linewidth}{figures/method/arms}
+  \caption{R@100\textsubscript{lattice} by query domain for each feature (UNI2 and the \CoAE{} variants) under \slidewin{} (top)
+  and \WinViT{} (bottom), realistic. \todo{final caption}}
+  \label{fig:arms}
+\end{figure}
+\begin{figure}[H]
+  \centering
+  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{figures/method/z_plane}\caption{gap plane, realistic}\end{subfigure}
+  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{figures/method/offset}\caption{offset from the true place}\end{subfigure}
+  \caption{(a) $z$ of the scan against $z$ of the real photo at the true place, per feature. (b) $z$ and share within rank
+  100 as the true place moves 0--96 px from the window centre, for UNI2, \texttt{xV}, \texttt{xP2} and \texttt{RPV2}. \todo{final caption}}
+  \label{fig:zplane}
+\end{figure}
+
+\paragraph{Searching the signal directly (\phasetiles).}
+As a reference without learning, \phasetiles{} searches the local-phase signal itself: the WSI level is turned into a
+regional phase map once per slide; each photo tile is compared to WSI tiles by zero-normalised cross-correlation of the
+phase maps, with a search over shifts of $\pm96$ px that absorbs residual scale; window scores combine the tile scores.
+\todo{algorithm box: \phasetiles{} step by step}
+
+% ---------------------------------------------------------------------------------------------------------------
+% ---------------------------------------------------------------------------------------------------------------

@@ -1,0 +1,55 @@
+% Shared by both layouts: main.tex (paper, article) and ncku.tex (NCKU master thesis, report).
+% Text, figures, tables and references live in sections/, figures/, tables/ and refs.bib; the two drivers only lay them out.
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}        % [H]: every figure and table stays where it is written, in text order
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}   % \Cref names the level: Section in the paper, Chapter or Section in the thesis
+
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+
+% Citations: refs.bib holds only entries checked against a DOI record or the publisher's proceedings page (see its header).
+% A claim without a verified source carries \todo{cite: ...} instead of a \cite.
+
+% A figure from an existing result file; a missing file prints a TODO instead of stopping the build.
+\newcommand{\resultfig}[2]{\IfFileExists{#2.pdf}{\includegraphics[width=#1]{#2.pdf}}{\IfFileExists{#2.png}{\includegraphics[width=#1]{#2.png}}{\todo{missing figure \detokenize{#2}}}}}
+
+% Formal names of the methods. The repository keeps its own identifiers (slidewin, FullScan, ...); the appendix
+% (Table~\ref{tab:names}) maps each formal name to its identifier. Change a name here only.
+\newcommand{\FullScan}{Exhaustive Scan}                 % repo: FullScan
+\newcommand{\slidewin}{Sliding-Window Retrieval}        % repo: slidewin
+\newcommand{\phasetiles}{Phase-Tile Retrieval}          % repo: phasetiles
+\newcommand{\WinViT}{WinViT}                            % repo: WinViT (window embedding, transformer aggregator)
+\newcommand{\WinConv}{WinConv}                          % repo: WinEmbed without WinViT (window embedding, convolutional aggregator)
+\newcommand{\CoAE}{CoAE}                                % repo: CoAE (Co-figure Autoencoder)
+\newcommand{\cascade}{Cascaded Lists}            % repo: cascade-list
+\newcommand{\nccstop}{NCC Early Stopping}               % repo: ncc-stop
+% Simulator names (the names the figures and tables show).
+\newcommand{\SimGeneric}{sim generic}
+\newcommand{\SimLab}{sim lab}
+\newcommand{\SimLabMild}{sim lab + mild}
+\newcommand{\SimLabStrong}{sim lab + strong}
+\newcommand{\SimLabLowres}{sim lab + low-res}
+% Stage names. Stage 3 outputs the precise position, the coordinates (X, Y) in the WSI.
+\newcommand{\StageOne}{Mpp Estimation}
+\newcommand{\StageTwo}{Retrieval}
+\newcommand{\StageThree}{Localization}
+
+% The English title, used by both layouts.
+\newcommand{\TitleEn}{Finding a microscope photograph in its whole-slide image:\\
+invariance from analysed signals, discrimination from contrast}
+
+% fractions for the floats LaTeX places itself (all figures and tables use [H])
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.7}

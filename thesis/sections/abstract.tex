@@ -2,39 +2,27 @@
 % ABSTRACT
 % Order: problem -> difficulties (scale, rotation, domain gap, no labels) -> one finding (contrastive training on
 %   simulated photos helps on simulations, not on real photos, calibrated or not) -> method (CoAE trained on WSIs only)
-%   -> results (Ki67 2009 by search scope; speed). PLISM is held until the HE50 run (answer_paper.md, third round).
 % Kept long (thesis); the submission version will be shorter.
-% Depends on: story01_fm_training/table.md (pipeline found rate, stage 3 = Cascaded Verification, scale unknown; results
-%   deleted, to be rerun); domaingap_analysis/A/1_gain_by_domain/table.md (controlled comparison); answer_paper.md (Ki67 by
-%   search scope); deploy table (speed, pending).
 % ---------------------------------------------------------------------------------------------------------------
 \begin{abstract}
 A photograph taken at the microscope carries no slide coordinates. Locating it in the whole-slide image (WSI) of the same
 slide lets the photo inherit the WSI's annotations and the WSI the fields an observer chose. The photo's scale and rotation
 are unknown, it comes from a different imaging domain than the scan, and photo--WSI pairs cannot be collected, because a
 microscope has no calibrated stage position to align with the scan; every learned component must therefore be trained on
-photos simulated from WSIs. Keypoint matchers verify a candidate region well but take tens to hundreds of seconds per photo
+photos simulated from WSIs. Keypoint matchers localize a photo well inside a given region but take tens to hundreds of seconds per photo
 when scanned over a whole slide. The natural remedy, contrastive training of a window retriever on simulated photos,
-raises retrieval on simulated photos and lowers it on real ones. With the scale unknown and the same verification stage,
-a pipeline whose window ranker is trained this way on a pathology foundation model finds an estimated 82.8\% of the 2009
-photos of a Ki67 test set, against at least 88.0\% for the untrained sliding-window baseline on the same model; in a
+raises retrieval on simulated photos and lowers it on real ones. With the scale unknown and the same localization stage,
+a pipeline whose window ranker is trained this way on a pathology foundation model finds 628 of the 729
+photos of a screening subset of a Ki67 test set, against 678 for the untrained sliding-window baseline on the same model; in a
 controlled comparison at the same places, the trained ranker gains on every simulator, including one calibrated to the
 foundation model's photo--scan similarity, and loses on the real photos.
-% src: ExpAndVisualization/results/story/story01_fm_training/table.md:9,11 (found 97.2 % / 90.2 % of the 1819 in+edge photos,
-%   stage 3 Cascaded Verification, scale unknown); answer_paper.md third round: /2009 conversion (WinViT: 90.2 % x 1819 + 22
-%   outside the mask = 1663 = 82.8 %; 81.7 % with none outside; slidewin: 97.2 % x 1819 = 1768 = 88.0 %, none outside)
-% CHECK rerun story01_fm_training
-% CHECK 32px
-% src: ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/table.md:219-281 (paired WinViT - slidewin by domain)
 We therefore take invariance from signals that change little across imaging domains: local phase, phase congruency and an
 amplitude-weighted band-pass image of the scan. A Co-figure Autoencoder (\CoAE) on the always-kept foundation model is
 trained on WSIs alone to produce, from a simulated photo, a pooled descriptor of these signals at the scan's place, and a
 contrastive window ranker (\WinViT) on top supplies discrimination. The pipeline estimates the pyramid level, retrieves
-candidate windows with \CoAE{} and \WinViT, and verifies them with SIFT, MAGSAC and an NCC test. On the 2009 Ki67 photos it
+candidate windows with \CoAE{} and \WinViT, and localizes the photo in them with SIFT, MAGSAC and an NCC test. On the 2009 Ki67 photos it
 finds 1819, against 1903 and 1701 for an exhaustive SIFT scan of the tissue at downsample 4 and 8; inside the searched
 tissue region it finds 1605 of 1618 photos against 1612 for the scan at downsample 4, at
 \todo{deploy table: s/photo} against \todo{deploy table: s/photo} seconds per photo.
-% src: answer_paper.md "Ki67 全部 2009 張" (ScreenList.sh:105-113 classes; cache result/cache/RealTest/)
-% CHECK 32px
 Real photos never train a model or choose a setting, and all pipeline results are read with the photo's scale unknown.
 \end{abstract}

@@ -1,0 +1,6 @@
+% Second page: the signed oral defence approval. Put the scanned page at frontmatter/approval.pdf; until then a placeholder.
+\clearpage
+\IfFileExists{frontmatter/approval.pdf}{%
+  \thispagestyle{empty}\noindent\includegraphics[width=\textwidth,height=\textheight,keepaspectratio]{frontmatter/approval.pdf}}{%
+  \chapter*{學位考試合格證明}\todo{scanned approval page: frontmatter/approval.pdf}}
+\clearpage

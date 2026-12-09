@@ -1,0 +1,26 @@
+# dest (relative to thesis/)	source (relative to LocaScope/)
+# figures: no suffix (every .pdf / .png found is copied); tables: .tex
+figures/intro/s1140701_131_photo	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/example_hard_slidewin-finds_S1140701_131_photo-raw-turnknown
+figures/intro/s1140701_131_wsi	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/example_hard_slidewin-finds_S1140701_131_wsi-invH
+figures/intro/s1128218_2_photo	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/example_easy_slidewin-finds_S1128218_2_photo-raw-turnknown
+figures/intro/s1128218_2_wsi	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/example_easy_slidewin-finds_S1128218_2_wsi-invH
+figures/intro/s1104360_88_photo	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/example_easy_winvit-finds_S1104360_88_photo-raw-turnknown
+figures/intro/s1104360_88_wsi	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/example_easy_winvit-finds_S1104360_88_wsi-invH
+figures/problem/time_memory_rot	ExpAndVisualization/results/matcher_scope/time_memory_1to1_rot
+figures/problem/accuracy_fixedpx_rot	ExpAndVisualization/results/matcher_scope/accuracy_fixedpx-own_rot
+tables/problem/matchers.tex	ExpAndVisualization/results/matcher_scope/table_matchers.tex
+figures/method/gain_by_domain	ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/gain_by_domain_realistic
+figures/method/taper	ExpAndVisualization/results/phasetiles/s01_filters/1_taper
+figures/method/radial	ExpAndVisualization/results/phasetiles/s01_filters/2_radial
+figures/method/impulse	ExpAndVisualization/results/phasetiles/s01_filters/4_impulse
+figures/method/signal_r100	ExpAndVisualization/results/domaingap_analysis/C/3_signal_r100/signal_r100
+figures/method/tolerance_photo	ExpAndVisualization/results/domaingap_analysis/C/2_tolerance/photo/tolerance_realistic
+figures/method/arms	ExpAndVisualization/results/domaingap_analysis/B/1_arms_by_source/arms_by_source_realistic
+figures/method/z_plane	ExpAndVisualization/results/domaingap_analysis/D/1_zplane/z_plane_raw
+figures/method/offset	ExpAndVisualization/results/domaingap_analysis/D/2_offset/offset
+tables/method/routes.tex	ExpAndVisualization/results/domaingap_analysis/S/2_routes/table_routes.tex
+tables/experiments/main.tex	ExpAndVisualization/results/main_table/main/table_main.tex
+figures/ablation/found_vs_cost	ExpAndVisualization/results/domaingap_analysis/S/1_phasetiles_search/found_vs_cost
+figures/appendix/x2_position	../result/ExpStage3MergeReport/report/x2_position
+figures/appendix/merge_box_size	../result/ExpStage3MergeReport/report/merge_box_size
+figures/appendix/time_by_rank	../result/ExpStage3MergeReport/report/stage3_time_found

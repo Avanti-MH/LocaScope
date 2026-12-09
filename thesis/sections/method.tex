@@ -4,11 +4,7 @@
 %   (slidewin -> WinConv -> WinViT) for speed and recall; motivating experiment: contrastive training on simulated photos
 %   gains on every simulator and loses on real photos (measured), because it learns cues of the simulator (hypothesis);
 %   stage 2b: analysed signals (band-pass rings, local phase, phase congruency, amplitude-weighted bp1-8-wimg) -> CoAE;
-%   stage 3 verification (SIFT + MAGSAC + NCC), ncc-stop, cascade-list; FullScan as the reference.
-% Depends on: LocaScope/ARCHITECTURE.md; LocaScope/locascope/training/NAMES.md; LocaScope/locascope/core/networks/{WinViTNet,WinEmbedNet}.py
-%   (docstrings); LocaScope/locascope/training/WinViT/train.py (docstring); LocaScope/locascope/training/CoAE/CoFigure.py:18-23;
-%   result/CoAEReport.md; result/LocalizationReport.md sections 1-2; ExpAndVisualization/results/domaingap_analysis/{A,B,C,D,S};
-%   ExpAndVisualization/results/story/story01_fm_training/table.md; phase literature (related.tex).
+%   stage 3 localization (SIFT + MAGSAC + NCC), ncc-stop, cascade-list; FullScan as the reference.
 % ---------------------------------------------------------------------------------------------------------------
 \section{Method}
 \label{sec:method}
@@ -18,18 +14,18 @@
 The query is a \emph{query field of view} (FoV), i.e.\ the microscope photo; we use both terms. The pipeline has three
 stages, each a pluggable method chosen by a configuration string (\texttt{method:recipe}) (Fig.~\ref{fig:overview}):
 \begin{description}
-  \item[Stage 1, \StageOne.] Estimate the pyramid level of $W$ closest to the photo's magnification (Section~\ref{sec:stage1}).
+  \item[Stage 1, \StageOne.] Estimate the pyramid level of $W$ closest to the photo's magnification (\Cref{sec:stage1}).
   \item[Stage 2, \StageTwo.] Cut the photo into tiles, score candidate windows of $W$ at that level at the four quarter
-        turns, and return a ranked list (Sections~\ref{sec:stage2}--\ref{sec:signals-coae}).
+        turns, and return a ranked list (\Crefrange{sec:stage2}{sec:signals-coae}).
   \item[Stage 3, \StageThree.] Match keypoints between the photo and a crop around each listed window, fit a
         homography and accept by NCC; the output is the photo's precise position, its coordinates $(X, Y)$ in $W$
-        (Section~\ref{sec:stage3}).
+        (\Cref{sec:stage3}).
 \end{description}
 Tile features of a slide level (the ``map'') are computed once per slide and kept; per photo only the query side, the
 window scores and stage 3 run.
-\begin{figure}[t]
+\begin{figure}[H]
   \centering
-  \resultfig{\linewidth}{figures/overview.pdf}
+  \resultfig{\linewidth}{figures/author/overview}
   \caption{Pipeline overview: \StageOne, \StageTwo, \StageThree. \todo{final caption; figure from the author}}
   \label{fig:overview}
 \end{figure}
@@ -37,48 +33,56 @@ window scores and stage 3 run.
 \subsection{Simulated photos}
 \label{sec:sim}
 Every learned component is trained on photos rendered from WSIs: a field of view is drawn inside the tissue, read at the
-target downsample and passed through a geometric and photometric change (stage shift, scale, rotation and lens
-distortion; blur, colour, noise and vignetting) \todo{exact list and ranges of the DomainGapConfig of each recipe}.
-% src: /work/u26130998/result/PhaseQueryReport.md:24 ; ExpAndVisualization/results/domaingap_analysis/C/2_tolerance/sim/table.md:7
-Training uses two recipes: \texttt{bench}, the full change with a 5\% jitter of the pixel size, and \texttt{bench-real},
-whose photometric ranges are taken from summary statistics of microscope photos (darker, no vignetting, sharper,
-magnified 1.12$\times$); no photo enters training.
-% src: LocaScope/ARCHITECTURE.md:349,371-372
-Three further simulators, \texttt{ad-chroma4}, \texttt{ood-heavy} and \texttt{ood-soft}, are never trained on and serve as
-unseen domains in the motivating experiment (Section~\ref{sec:motivation}) and in the analysis of
-Section~\ref{sec:signals-coae}.
-\todo{one-line definitions of ood-heavy and ood-soft from query\_sim / CoAE Sims.py}
-
-\subsection{Stage 1: \StageOne}
-\label{sec:stage1}
-Stage 1 classifies each tile of the photo and then votes (Fig.~\ref{fig:stage1}). For the target WSI, a reference bank
-of tiles is sampled at every pyramid level the slide has; the tiles of each level are encoded by the FM (UNI2) and
-pooled, passed as a set through a Set Transformer~\cite{lee2019set} context, and collapsed to one prototype per level,
-in the manner of prototypical networks~\cite{snell2017prototypical}. The photo is cut into tiles; each tile is encoded
-and pooled the same way, attends to the levels' support sets (cross-attention), and a learned attention-score head
-compares it with the prototypes, giving a distribution over the slide's levels. The tiles' distributions are averaged
-(\texttt{FoVVote}, \texttt{mean\_probability}) into one level, snapped to a level the WSI has
-(\texttt{prototype:uni2-attn-set-transformer-attn-score-cross-on}); it takes about 0.2\,s per photo. The alternative is a
-nearest-neighbour vote against a reference library of WSI tiles at known levels (\texttt{knn}).
-% src: LocaScope/locascope/core/stage1_estimation/PrototypeEstMpp.py:57-90 ; LocaScope/locascope/core/networks/PrototypeRoutingHeads.py:137-217 (AttnScoreHead) ;
-%   LocaScope/ARCHITECTURE.md:241,284,350,352 ; LocaScope/ExpAndVisualization/results/story/story01_fm_training/table.md:48 (0.17 s)
-\todo{prototype network: training (episodes, levels per episode) from training/PrototypicalRoutingHead/spec.md}
-Only the level is estimated; the exact scale is recovered by the homography of stage 3.
-\begin{figure}[t]
+target downsample and passed through a simulated change of domain. The simulator supports a geometric part (stage shift,
+scale, rotation, lens distortion) and a photometric part (brightness, contrast, saturation, colour temperature, vignetting,
+defocus, lateral chromatic shift of the red and blue channels, noise, loss of resolution and spatially correlated noise);
+a simulator is one setting of these ranges (\Cref{tab:sims}). Every simulator draws its field of view with the same
+geometry: a quarter turn plus up to $\pm3^\circ$, a stage shift of up to $\pm3$\,px and a lens distortion $k_1$ of up to
+$\pm0.04$; the scale is drawn in 0.95--1.05 for \SimGeneric{} and in 1.08--1.16 for the others.
+\todo{figure: one WSI field of view and the same field through each change alone and through each simulator}
+\begin{table}[H]
   \centering
-  \resultfig{\linewidth}{figures/stage1.pdf}
-  \caption{Stage 1, \StageOne: per-tile classification against per-level prototypes of the target WSI, then a vote.
-  \todo{final caption; figure from the author}}
-  \label{fig:stage1}
-\end{figure}
+  \caption{Photometric ranges of the simulators. A range is drawn uniformly per photo; a single value is fixed.}
+  \label{tab:sims}
+  \footnotesize\setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lccccc}
+    \toprule
+    & \SimGeneric & \SimLab & \SimLabMild & \SimLabStrong & \SimLabLowres \\
+    \midrule
+    brightness gain & $\pm0.08$ & $-0.38$ to $-0.22$ & as \SimLab & as \SimLab & as \SimLab \\
+    contrast & $\pm0.08$ & 0.25 to 0.55 & as \SimLab & as \SimLab & as \SimLab \\
+    saturation & 1 & 0.78 & as \SimLab & as \SimLab & as \SimLab \\
+    colour temperature & $\pm0.12$ & $\pm0.03$ & $\pm0.12$ & $\pm0.25$ & $\pm0.03$ \\
+    vignetting & 0.15 to 0.45 & 0 to 0.05 & as \SimLab & as \SimLab & as \SimLab \\
+    defocus radius (px) & 2 & 0 & 2 & 3 & 0 \\
+    chromatic shift (px) & 2 & 1 & 4 & 5 & 1 \\
+    noise $\sigma$ (grey levels) & 3 & 0.8 & 3 & 6 & 2, correlated \\
+    resolution loss & -- & -- & -- & -- & 1.5 to 2.5$\times$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+Training uses two simulators: \SimGeneric{}, with wide photometric ranges and vignetting, and \SimLab{},
+whose photometric ranges are taken from summary statistics of microscope photos (darker, no vignetting, sharper,
+magnified 1.12$\times$); no photo enters training. Loss of resolution and correlated noise are off in both (they belong
+to \SimLabLowres{}), and \CoAE{} takes only the photometric part, its geometric change being its own
+(\Cref{sec:signals-coae}).
+Three further simulators, \SimLabMild{}, \SimLabStrong{} and \SimLabLowres{}, train none of the components of the pipeline and serve as
+unseen domains in the motivating experiment (\Cref{sec:motivation}) and in the analysis of
+\Cref{sec:signals-coae}.
+\SimLabStrong{} is \SimLab{} with a 3\,px disc defocus, a 5\,px lateral shift of the red and blue channels, Gaussian noise
+of $\sigma=6$ grey levels and a colour-temperature range of $\pm0.25$; \SimLabLowres{} is \SimLab{} shrunk by area averaging
+by a factor drawn uniformly in $[1.5, 2.5]$ and enlarged back bicubically, with spatially correlated Gaussian noise of
+$\sigma=2$ grey levels.
+
+\input{sections/method_stage1}
 
 \subsection{Stage 2: \StageTwo}
 \label{sec:stage2}
 Stage 2 ranks windows of the estimated level by their similarity to the photo (Fig.~\ref{fig:stage2}); its first form,
 \slidewin, is untrained, and the trained window embeddings \WinConv{} and \WinViT{} replace its window score.
-\begin{figure}[t]
+\begin{figure}[H]
   \centering
-  \resultfig{\linewidth}{figures/stage2.pdf}
+  \resultfig{\linewidth}{figures/author/stage2}
   \caption{Stage 2, \StageTwo: window scores of the photo's tiles against the map of the estimated level. \todo{final caption; figure from the author}}
   \label{fig:stage2}
 \end{figure}
@@ -87,27 +91,22 @@ Photo tiles and WSI tiles are encoded by the frozen FM (the mean of its class an
 candidate window has the photo's tile layout, and its score is the mean cosine between the photo's tiles and the window's
 tiles in the same positions, at each quarter turn of the photo. \slidewin{} is untrained.
 Stage 2 searches each tissue bounding box of the slide (the boxes of the HEST-1k~\cite{jaume2024hest} tissue regions),
-extended by 1024 px (\texttt{edge1024}).
-\todo{confirm the definition of edge1024 from RetrieverSlidingWinSimRot}
+grown on every side by the photo's shorter side at the searched level (1024 px for the Ki67 photos), never past the
+slide.
 
 \paragraph{\WinConv{} and \WinViT.}
 Both map the tile features of a window (and of the photo) to one unit vector, and windows are ranked by cosine.
 \WinConv{} is a depthwise convolution over the window's tiles.
-% src: LocaScope/locascope/core/networks/WinEmbedNet.py:5-8
 \WinViT{} projects each tile feature by a linear map started from a PCA, runs two pre-LN~\cite{xiong2020layer} self-attention blocks with
 axial 2D rotary position encoding~\cite{su2024roformer,heo2024rotary} (each branch scaled by a LayerScale~\cite{touvron2021going} started at 0), pools with $5\times5$ anchors
 (each a softmax over the window's tokens with a Gaussian prior on the distance to the anchor plus a content term started
 at 0), and projects to 1024 dimensions (\texttt{vit1024}); \texttt{vit512} is the same network truncated to the first 512
 output rows.
-% src: LocaScope/locascope/core/networks/WinViTNet.py:5-15,31-42
-Both are trained on simulated photos (\texttt{bench} and \texttt{bench-real}, alternating by slide) with a ranking InfoNCE~\cite{oord2018representation}
+Both are trained on simulated photos (\SimGeneric{} and \SimLab{}, alternating by slide) with a ranking InfoNCE~\cite{oord2018representation}
 over the candidate windows of each photo (the retriever's top windows and random windows of the level as negatives), soft
 targets $0.3\exp(-d^2/2)$ for windows whose centre is within two tiles of the truth, and a sub-tile shift of each training
 photo (\texttt{RankInfoNCE+SubJitter}). The checkpoint is the epoch with the best simulated R@1.
-% src: LocaScope/locascope/training/WinViT/train.py:10-22,30-33,83 (DEFAULT_FOVS bench, bench-real) ; /work/u26130998/result/LocalizationReport.md:156
-% train.py:664: real photos may be scored during training for observation only, "never selected on".
-Two runs with the same seed gave best simulated R@1 0.973 and 0.976; the training-seed noise is about $\pm2.5$ hard photos.
-% src: chat 2026-12-08
+Two runs with the same seed gave best simulated R@1 0.973 and 0.976.
 
 % ---------------------------------------------------------------------------------------------------------------
 \subsection{Motivating experiment: contrastive training on simulated photos}
@@ -116,69 +115,55 @@ Two runs with the same seed gave best simulated R@1 0.973 and 0.976; the trainin
 %   seen, unseen and calibrated, and falls behind it on real photos; in the pipeline (scale unknown) it finds fewer photos.
 % Claim (hypothesis): the ranker learns cues of the simulator family; supported indirectly (controls; same ranker on CoAE
 %   features), the cue itself is not identified.
-% Depends on: domaingap_analysis/A/1_gain_by_domain/table.md (rank 96-123, paired 203-282, domain cost 728-943, shift 956-);
-%   domaingap_analysis/B/1_arms_by_source/table.md (rank 121-175, paired 178-420); story01_fm_training/table.md:9-11;
-%   answer_paper.md "PLISM".
 % Recipe of A and B: 'realistic' = every quarter turn of a window is a candidate (turn unknown); the query is at the
 %   photo's own level. R@1 there is centre-aligned (position known: a ceiling); conclusions read R@K_lattice.
 Photo--WSI pairs do not exist, so the direct way to adapt stage 2 to the photo is to train the window ranker on simulated
 photos, as \WinViT{} is trained above. We ask whether what it learns there carries over to real photos.
 
 \paragraph{Design.}
-We take 387 photos of the Ki67 test set (222 hard and 165 easy, inside the tissue, 14 slides) and score, for each, the
+We take 387 photos of the Ki67 test set (inside the tissue) and score, for each, the
 same candidate windows with the same FM tile features (UNI2 \texttt{cls\_avg}) at the photo's level, every quarter turn
 of a window being its own candidate. Only two things change: the window scorer (the untrained \slidewin{} or \WinViT{}
 \texttt{vit1024} trained as above) and the domain of the query at the same place and geometry. The queries are the WSI
-warped onto the photo's grid by the inverse of its verified homography (\texttt{wsi:invH}, geometry only); that image
-passed through each simulator, the two seen in training (\texttt{bench}, \texttt{bench-real}) and three never seen
-(\texttt{ad-chroma4}, \texttt{ood-heavy}, \texttt{ood-soft}); and the real photo as taken (\texttt{photo:raw}). Two
+warped onto the photo's grid by the inverse of the homography stage 3 found (\texttt{wsi:invH}, geometry only); that image
+passed through each simulator, the two seen in training (\SimGeneric{}, \SimLab{}) and three never seen
+(\SimLabMild{}, \SimLabStrong{}, \SimLabLowres{}); and the real photo as taken (\texttt{photo:raw}). Two
 controls isolate parts of the change: the photo passed through one interpolation (\texttt{photo-rt}) and the photo warped
 onto the scan's grid (\texttt{photo:H}, geometry removed).
-% src: ExpAndVisualization/domaingap_analysis/A_phenomenon.py:28-33,60-66 ; A/1_gain_by_domain/table.md:96-123 (n 387, 14 slides; hard 222 / 11, easy 165 / 12)
 
 \paragraph{Gains on every simulator, losses on real photos.}
-Paired per photo, \WinViT{} minus \slidewin{} in R@100\textsubscript{lattice} is positive on every simulated domain:
-$+0.143$ [0.058, 0.254] on \texttt{bench}, $+0.047$ [0.027, 0.073] on \texttt{bench-real}, $+0.081$ [0.046, 0.123] on
-\texttt{ad-chroma4}, $+0.172$ [0.072, 0.263] on \texttt{ood-heavy}, $+0.064$ [0.043, 0.095] on \texttt{ood-soft}, and
-$+0.040$ [0.016, 0.067] on \texttt{wsi:invH}. On the real photos it is $-0.145$ [$-0.244$, $-0.043$], in both strata (hard
-$-0.188$, easy $-0.128$) (Fig.~\ref{fig:gain}).
-% src: A/1_gain_by_domain/table.md:211 (wsi:invH, all), 221 (bench), 231 (bench-real), 241 (ad-chroma4), 251 (ood-heavy), 261 (ood-soft), 279-281 (photo:raw hard / easy / all)
-With the true window centred among the candidates (a ceiling on position), \WinViT{} ranks it first for 0.924 of the
-\texttt{bench-real} queries and 0.875 of the \texttt{ad-chroma4} queries but for 0.578 of the real photos, where
-\slidewin{} reaches 0.855; 113 photos are ranked first only by \slidewin{} and 4 only by \WinViT.
-% src: A/1_gain_by_domain/table.md:112,113,117 (WinViT R@1 all), 104 (slidewin photo:raw R@1 0.855), 281 (hit1_only 4 / 113)
-In the full pipeline, with the level estimated, the scale unknown and the same stage 3 (\cascade), \WinViT{} on UNI2
-finds an estimated 82.8\% of the 2009 photos (1663), \WinConv{} at least 85.0\% (1708) and the untrained \slidewin{} at
-least 88.0\% (1768). These are estimated from the stratified screening sample (Section~\ref{sec:protocol}), with photos
-outside the search mask counted as not found, except that the \WinViT{} figure assumes, as for our pipeline, 22 photos
-found outside the mask (81.7\% with none). Over the 1819 in+edge photos the three find 90.2\% [87.1, 92.2], 93.9\% and
-97.2\% [95.9, 97.2]. On PLISM, \slidewin{} and \WinViT{} on UNI2 find 666 and 662 of 780 photos.
-% src: ExpAndVisualization/results/story/story01_fm_training/table.md:9,10,11 (stage 3 cascade; 'winembed' row = WinConv) ;
-%   /2009 conversion: answer_paper.md third round ; answer_paper.md "PLISM"
-% CHECK rerun story01_fm_training
-% CHECK 32px
-\begin{figure}[t]
+Paired per photo, \WinViT{} minus \slidewin{} in R@100\textsubscript{lattice} is positive on every simulated domain,
+including \texttt{wsi:invH}, and negative on the real photos (Fig.~\ref{fig:gain}).
+\todo{numbers: paired R@100\textsubscript{lattice} difference \WinViT{} minus \slidewin{} with 95\% interval, per domain (five simulators, \texttt{wsi:invH}, real photos), every photo weighted the same}
+With the true window centred among the candidates (a ceiling on position), \WinViT{} ranks it first for most \SimLab{}
+and \SimLabMild{} queries but for fewer real photos than \slidewin{} does.
+\todo{numbers: share ranked first by \WinViT{} on \SimLab{}, \SimLabMild{} and real photos, \slidewin{} on real photos, and the photos ranked first only by each}
+In the full pipeline, with the level estimated, the scale unknown and the same stage 3 (\cascade), the untrained
+\slidewin{} on UNI2 finds 678 / 729 (93.0\% [90.9, 94.6]) photos of the screening subset (\Cref{sec:protocol}), \WinConv{}
+645 / 729 (88.5\% [86.0, 90.6]) and \WinViT{} 628 / 729 (86.1\% [83.4, 88.5]); 72 photos are found only with \slidewin{}
+and 22 only with \WinViT.
+\todo{the same three pipelines on all 2009 photos: found / 2009 with 95\% interval}
+On PLISM, \slidewin{} and \WinViT{} on UNI2 find 666 and 662 of 780 photos.
+\begin{figure}[H]
   \centering
-  \resultfig{0.9\linewidth}{../ExpAndVisualization/results/domaingap_analysis/A/1_gain_by_domain/gain_by_domain_realistic.png}
+  \resultfig{0.9\linewidth}{figures/method/gain_by_domain}
   \caption{Paired gain of \WinViT{} over \slidewin{} (UNI2 features, R@100\textsubscript{lattice}, every quarter turn a
-  candidate) by query domain: geometry only, simulators seen and unseen in training, and the real photo, for hard and easy
-  photos. \todo{final caption}}
+  candidate) by query domain: geometry only, simulators seen and unseen in training, and the real photo.
+  \todo{final caption}}
   \label{fig:gain}
 \end{figure}
 
 \paragraph{Calibration does not make a simulator look real to the trained ranker.}
-\texttt{ad-chroma4} is calibrated so that the FM's photo--scan cosine matches that of real photos
-(Section~\ref{sec:problem}). For the untrained \slidewin{} it is indeed as hard as the real photo: photo minus
-\texttt{ad-chroma4} is $-0.009$ [$-0.033$, $+0.018$] in R@100\textsubscript{lattice}, and $-0.028$ [$-0.057$, $+0.005$]
-with the geometry removed on both sides. For \WinViT{} the same differences are $-0.235$ [$-0.331$, $-0.146$] and
-$-0.234$ [$-0.323$, $-0.134$]: the trained ranker separates two domains that the FM's own similarity does not.
-% src: A/1_gain_by_domain/table.md:836 (slidewin photo:raw - ad-chroma4:invH), 886 (slidewin photo:H - ad-chroma4:invH-H), 766, 876 (WinViT)
+The simulator \SimLabMild{} is calibrated so that the FM's photo--scan cosine matches that of real photos
+(\Cref{sec:problem}). For the untrained \slidewin{} it is indeed as hard as the real photo: photo minus
+\SimLabMild{} in R@100\textsubscript{lattice} is near zero, with and without the geometry. For \WinViT{} the same
+differences are clearly negative: the trained ranker separates two domains that the FM's own similarity does not.
+\todo{numbers: photo minus \SimLabMild{} in R@100\textsubscript{lattice} with 95\% interval, raw and with the geometry removed, for \slidewin{} and \WinViT}
 The loss is not in the geometry, the interpolation or the reference position. For \WinViT, the photo as taken and the photo
-warped onto the scan's grid differ by $-0.015$ [$-0.047$, $+0.004$], and the photo and its interpolated copy by $-0.009$
-[$-0.025$, $0.000$]. Its share of photos within the top 30 barely changes as the radius of accepted positions grows from
-16 to 96\,px (0.659 to 0.624 on photos, 0.938 to 0.930 on \texttt{ad-chroma4}), so an error of a few tens of pixels in the
-confirmed position does not explain the loss.
-% src: A/1_gain_by_domain/table.md:916 (WinViT photo:raw - photo:H), 796 (WinViT photo:raw - photo-rt:raw), shift [realistic] section from 956 (all-stratum rows, hit30_r at radius 16 and 96)
+warped onto the scan's grid differ little, as do the photo and its interpolated copy, and its share of photos within the
+top 30 barely changes as the radius of accepted positions grows from 16 to 96\,px, so an error of a few tens of pixels in
+the confirmed position does not explain the loss.
+\todo{numbers: raw minus warped and raw minus interpolated for \WinViT; top-30 share at radius 16 and 96 px on photos and on \SimLabMild}
 
 \paragraph{What the ranker learns (hypothesis).}
 The ranker gains on simulators it never saw and loses only on the real photos, with geometry, interpolation and reference
@@ -186,169 +171,79 @@ position excluded as causes. We hypothesize that contrastive training on simulat
 simulators share and real photos lack, a shortcut in the sense of~\cite{geirhos2020shortcut}, rather than what the
 change of domain leaves intact. The five simulators are one generator with different parameters, so ``unseen'' means
 unseen parameters, not an unseen kind of image. Two further observations are consistent with this reading. First, the
-same ranker, trained in the same way on the features of \CoAE~\texttt{xP2} (Section~\ref{sec:signals-coae}), gains on
-the real photos as well ($+0.348$ [0.292, 0.402] over \slidewin{} on the same features). Second, a \CoAE{} trained only with
+same ranker, trained in the same way on the features of \CoAE~\texttt{xP2} (\Cref{sec:signals-coae}), gains on
+the real photos as well over \slidewin{} on the same features. Second, a \CoAE{} trained only with
 a contrastive loss between differently simulated views of a place (\texttt{xV}) keeps its retrieval on
-\texttt{bench-real} under \slidewin{} (R@1 0.883 against 0.897 for UNI2) and loses on real photos (0.752 against 0.855).
-% src: B/1_arms_by_source/table.md:356 (WinViT - slidewin on xP2, photo:raw, all) ; 126, 133 (bench-real R@1 UNI2 / xV, slidewin) ; 121, 128 (photo:raw R@1 UNI2 / xV, slidewin)
+\SimLab{} under \slidewin{} and loses on real photos, both against UNI2.
+\todo{numbers: \WinViT{} minus \slidewin{} on \CoAE{}~\texttt{xP2} features on real photos; R@1 of \texttt{xV} and UNI2 under \slidewin{} on \SimLab{} and on real photos}
 Which cue the ranker uses is not identified here. \todo{experiment that names the cue: retrain \WinViT{} on UNI2 with one
 simulator factor at a time removed or randomized and read the photo loss; or attribute \WinViT's score difference between a
 simulated query and the real photo at the same place to image regions or frequency bands}
-% CHECK (not verified): whether the 14 slides of this set overlap the slides WinViT was trained on (A_phenomenon.py:16-17 lists it as not checked).
 Whatever the cue, a model trained on simulated photos alone cannot be expected to learn the invariance from the
 simulator. We therefore look for it in the signals themselves.
 
 % ---------------------------------------------------------------------------------------------------------------
-\subsection{Stage 2b: invariance from analysed signals (\CoAE)}
-\label{sec:signals-coae}
-% Analysis cards: ExpAndVisualization/results/domaingap_analysis/{B,C,D}. Window-level measure R@100_lattice, realistic
-% (every quarter turn of a window is its own candidate). Read the definitions in the experiments' protocol (sec:protocol).
+\input{sections/method_CoAE}
 
-\paragraph{Analysed signals.}
-From a grey-level tile we compute, with the settings of \phasetiles{}, a band-pass on log-Gabor rings and three signals
-derived from it (Fig.~\ref{fig:filters}):
-\begin{itemize}
-  \item \textbf{local phase} (\texttt{lp}): the tile is tapered at its border, band-passed by log-Gabor filters at
-        $f_0=8$ and $24$ cycles per 256\,px ($\sigma/f_0=0.55$) and turned into a monogenic signal by the Riesz
-        transform~\cite{felsberg2001monogenic}; the vector [even, odd$_x$, odd$_y$] is normalised to unit length at every
-        pixel and averaged over cells;
-  \item \textbf{phase congruency} (\texttt{pc})~\cite{kovesi1999image}: agreement of local phase across scales, with its
-        orientation as $[pc, pc\cos2\theta, pc\sin2\theta]$;
-  \item \textbf{bp1-8-wimg}: the band-pass image on rings 1--8 cycles per tile with its own amplitude kept, averaged over
-        cells and z-scored over the tile's interior.
-\end{itemize}
-% src: LocaScope/locascope/training/CoAE/CoFigure.py:18-23 ; ExpAndVisualization/results/domaingap_analysis/C/2_tolerance/photo/table.md:7 (f0 8, 24; sigma/f0 0.55)
-Local phase is insensitive to contrast and illumination~\cite{oppenheim1981importance,kovesi1999image}, but where the
-amplitude is low it is dominated by noise~\cite{kovesi1999image}; the amplitude-weighted band-pass carries the
-complementary part~\cite{felsberg2001monogenic}.
-\begin{figure}[t]
+\subsection{Routes of window retrieval}
+\label{sec:routes}
+The co-figure can enter stage 2 in four ways: \slidewin{} on the FM's tile vectors; \slidewin{} on the \CoAE{} latent map,
+where each tile may move before the window score is formed (Appendix~\ref{app:latentmap}); \phasetiles, which ranks windows
+by the signals directly; and \WinViT{} on \CoAE{} tile vectors. Table~\ref{tab:routes} compares their found rate, seconds per
+photo and map size per slide.
+\begin{table}[H]
   \centering
-  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/phasetiles/s01_filters/1_taper.png}\caption{taper}\end{subfigure}
-  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/phasetiles/s01_filters/2_radial.png}\caption{radial profiles}\end{subfigure}
-  \begin{subfigure}{0.32\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/phasetiles/s01_filters/4_impulse.png}\caption{impulse responses}\end{subfigure}
-  \caption{The log-Gabor band-pass and the tile taper used by the analysed signals. \todo{final caption; a photo and its WSI place side by side in each signal (demo s02, not yet written)}}
-  \label{fig:filters}
-\end{figure}
-
-\paragraph{Which signal carries a place across domains.}
-Table~\ref{tab:signals} and Fig.~\ref{fig:signals} use each signal directly as a tile matcher on real hard photo tiles.
-With the photo aligned to the WSI by its verified $H$ (a ceiling), \texttt{lp} is the best single signal (0.956; grey 0.875,
-UNI2 0.681). As taken, every signal drops: grey 0.512, bp1-8-wimg 0.522, \texttt{lp} 0.436, UNI2 0.448, and phase-only
-correlation 0.118~\cite{kuglin1975phase,reddy1996fft,foroosh2002extension,tzimiropoulos2010robust,pedone2013blur}. The three signals used together (each channel normalised, weight 1/10) reach 0.612, the highest.
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/C/3_signal_r100/table.md:11,14-19,45,49,52,53
-On simulations, \texttt{lp} is ahead of the band-pass, monogenic-amplitude and phase-only signals under imaging changes,
-and grey is ahead under scale errors.
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/C/2_tolerance/sim/table.md:9
-At the pipeline level, \phasetiles{} (below) on \texttt{lp} finds 508 hard photos and on grey 495; 13 hard photos are found
-only with \texttt{lp} and none only with grey.
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/S/1_phasetiles_search/table.md:35-36 and the paired counts (phasetiles localphase vs grey, hard: 495 / 13 / 0 / 23)
-Phase alone is weakest on the real tiles as taken, as expected where texture is sparse and the amplitude low; the
-amplitude-weighted combination is the strongest. We therefore use the combination as the target.
-\begin{table}[t]
-  \centering
-  \todo{table from LocaScope/ExpAndVisualization/results/domaingap\_analysis/C/3\_signal\_r100/table.md (rank [realistic] and [turn-known], R@100\_lattice, hard / easy); .tex renderer needed}
-  \caption{R@100\textsubscript{lattice} of each signal (one band, $f_0=8,24$), of the three signals together and of UNI2 on
-  real photo tiles, as taken (realistic) and aligned by $H$ (ceiling).}
-  \label{tab:signals}
+  \IfFileExists{tables/method/routes.tex}%
+    {\input{tables/method/routes.tex}}%
+    {\todo{routes table: per route of window retrieval, found / 729, seconds per photo, map size}}
+  \caption{Routes of window retrieval: found rate (of 2009 photos), seconds per photo and map size per slide, each with the
+  \cascade.}
+  \label{tab:routes}
 \end{table}
-\begin{figure}[t]
-  \centering
-  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/domaingap_analysis/C/3_signal_r100/signal_r100.png}\caption{R@100 by signal}\end{subfigure}
-  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/domaingap_analysis/C/2_tolerance/photo/tolerance_realistic.png}\caption{tolerance on real photos}\end{subfigure}
-  \caption{Signals on real photos. (a) R@100\textsubscript{lattice} aligned and as taken. (b) Tolerance to added scale and turn
-  errors; triangles mark the photos as taken. Simulated counterpart: \texttt{C/2\_tolerance/sim/tolerance\_realistic.png}. \todo{final caption}}
-  \label{fig:signals}
-\end{figure}
+\todo{routes text, once the hest\_ft runs are in: why \WinViT{} (accurate, fast, small map)}
 
-\paragraph{\CoAE.}
-\CoAE{} sits on the frozen FM, which is always kept for its semantics, stain information and geometric robustness. Its
-local branch encodes the FM's patch tokens into a latent map and decodes a ``common figure'' (\texttt{cofig}): the analysed
-signals on a coarse grid. Its global branch pools the FM tokens by cross-attention against the latent map into a vector
-$\mathrm{cls}'$, followed by a linear head.
-% src: /work/u26130998/result/CoAEReport.md:27
-\todo{uni2 CoAE widths (latent, cofig, cls$'$, head) from locascope/training/CoAE/Config.py}
-The training terms are:
-\begin{description}
-  \item[$R$] reconstruct the \texttt{cofig} of the WSI view of the same place from the simulated photo;
-  \item[$P$] regress, from the head, a pooled descriptor of the WSI's \texttt{cofig}: its first and second raw moments
-        on a $4\times4$ grid of cells (each cell widened by $\pm64$ px);
-        % src: /work/u26130998/result/CoAEReport.md:28 ; LocaScope/locascope/training/CoAE/CoFigure.py:9-10
-  \item[$V$] a cross-view InfoNCE on $\mathrm{cls}'$ between differently perturbed photos of the same place.
-\end{description}
-% src: LocaScope/locascope/training/NAMES.md:61-70
-A variant is written \texttt{<local><global><sources>}: \texttt{xP2} has no local loss, $P$ on the global branch, and the
-two simulator sources \texttt{bench} and \texttt{bench-real}; the ablation also uses \texttt{RP2}, \texttt{RPV2},
-\texttt{RV2} and \texttt{xV2.weightV1} ($V$ only, weight 1). The main line is \texttt{xP2}.
-% src: LocaScope/locascope/training/NAMES.md:53-72,106
-The targets of $R$ and $P$ are computed on the WSI at the same place for every perturbed photo of that place: the network
-is asked to produce, from a photo, the WSI's signals. The invariance thus comes from the target, not from a loss on the
-difference between simulator and scan. Stage 2 then reads $\mathrm{cls}'$ through \slidewin{} or a trained ranker
-(\WinConv, \WinViT) exactly as it reads the FM's \texttt{cls\_avg}.
-
-\paragraph{What $P$ changes.}
-Repeating the domain comparison of Section~\ref{sec:motivation} for every feature (Fig.~\ref{fig:arms}): under \WinViT, the
-UNI2 feature falls from 0.957 (\texttt{wsi:invH}) and 0.913 (\texttt{ad-chroma4}) to 0.529 on real hard photos, whereas
-\CoAE{}~\texttt{xP2} stays at 0.810, 0.790 and 0.765. The variants with $V$ under \WinViT{} fall like UNI2 (\texttt{RPV2}
-0.572, \texttt{xV2.weightV1} 0.417). Under \slidewin, \texttt{xP2} is 0.413 on real hard photos.
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/B/1_arms_by_source/table.md:23,37-39,44,51-53,58
-For a tile, let $s_\text{self}$ be the score of the scan with itself, $s_\text{pos}$ that of the photo at the true place and
-$\mu,\sigma$ the mean and standard deviation of the scores at other places. \emph{Consumed} $=(s_\text{self}-s_\text{pos})/(s_\text{self}-\mu)$
-is the share of the scan's margin used up by the domain shift; \emph{spread} $=(s_\text{self}-\mu)/\sigma$ is how far places
-are apart; the photo's $z$ is $(1-\text{consumed})\cdot\text{spread}$.
-% src: /work/u26130998/result/CoAEReport.md:32 ; D/1_zplane/table.md:32
-On real hard tiles, \texttt{xP2} consumes 0.217 [0.175, 0.267] of the margin against 0.514 [0.468, 0.560] for UNI2; its
-spread is 2.93 against 5.24, so the photo's $z$ is 2.29 against 2.55. \texttt{RPV2} keeps more spread (4.14, $z$ 2.99) at a
-higher consumed (0.278) (Fig.~\ref{fig:zplane}).
-% src: LocaScope/ExpAndVisualization/results/domaingap_analysis/D/1_zplane/table.md:36,40,41
-$P$ thus reduces the shift between scan and photo and also the spread between places; the trained ranker on top supplies
-the discrimination (we hypothesize; Section~\ref{sec:ablation-coae} measures the combinations).
-\begin{figure}[t]
-  \centering
-  \resultfig{0.95\linewidth}{../ExpAndVisualization/results/domaingap_analysis/B/1_arms_by_source/arms_by_source_realistic_hard.png}
-  \caption{R@100\textsubscript{lattice} by query domain for each feature (UNI2 and the \CoAE{} variants) under \slidewin{} (top)
-  and \WinViT{} (bottom), hard photos, realistic. Easy photos: \texttt{arms\_by\_source\_realistic\_easy.png}. \todo{final caption}}
-  \label{fig:arms}
-\end{figure}
-\begin{figure}[t]
-  \centering
-  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/domaingap_analysis/D/1_zplane/z_plane_raw.png}\caption{gap plane, realistic}\end{subfigure}
-  \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{../ExpAndVisualization/results/domaingap_analysis/D/2_offset/offset_hard.png}\caption{offset from the true place}\end{subfigure}
-  \caption{(a) $z$ of the scan against $z$ of the real photo at the true place, per feature. (b) $z$ and share within rank
-  100 as the true place moves 0--96 px from the window centre, for UNI2, \texttt{xV}, \texttt{xP2} and \texttt{RPV2}. \todo{final caption}}
-  \label{fig:zplane}
-\end{figure}
-
-\paragraph{Searching the signal directly (\phasetiles).}
-As a reference without learning, \phasetiles{} searches the local-phase signal itself: the WSI level is turned into a
-regional phase map once per slide; each photo tile is compared to WSI tiles by zero-normalised cross-correlation of the
-phase maps, with a search over shifts of $\pm96$ px that absorbs residual scale; window scores combine the tile scores.
-\todo{algorithm box from the phasetiles demos s03--s06}
-
-% ---------------------------------------------------------------------------------------------------------------
-\subsection{Stage 3: \StageThree{} (verification, \nccstop{} and \cascade)}
+\subsection{Stage 3: \StageThree{} (keypoint localization, \nccstop{} and \cascade)}
 \label{sec:stage3}
 Stage 3 outputs the photo's precise position: the homography $H$ and the photo's coordinates $(X, Y)$ in $W$ (Fig.~\ref{fig:stage3arch}).
-\begin{figure}[t]
+\begin{figure}[H]
   \centering
-  \resultfig{\linewidth}{figures/stage3.pdf}
-  \caption{Stage 3, \StageThree: verification of the listed windows. \todo{final caption; figure from the author (being drawn)}}
+  \resultfig{\linewidth}{figures/author/stage3}
+  \caption{Stage 3, \StageThree: the photo is localized in the listed windows. \todo{final caption; figure from the author (being drawn)}}
   \label{fig:stage3arch}
 \end{figure}
 For each listed window, SIFT~\cite{lowe2004distinctive} keypoints of the photo are matched to those of a WSI crop around the
 window, a homography is fitted with MAGSAC++~\cite{barath2020magsacpp} (OpenCV's \texttt{USAC\_MAGSAC}), and the NCC between the photo and the warped crop decides. With \nccstop, the search stops at the first
-window whose NCC reaches 0.6. The crop is read at a reduced resolution ($\times2$ or $\times4$); reading at $\times2$ does not
-move the answer (median 0 px, 90th percentile $\le1$ px) and is four times faster than $\times1$.
-% src: /work/u26130998/result/LocalizationReport.md:30,73,97
-Overlapping candidate windows are merged into boxes before checking (\texttt{nms}, \texttt{seed}). The \cascade{} runs a
+window whose NCC reaches 0.6. The crop is read at a reduced resolution ($\times2$ or $\times4$); on the screening subset, reading at
+$\times2$ finds 641 of the 729 photos against 640 at $\times1$, at 1.14 against 4.62\,s per photo (\Cref{app:stage3}).
+Overlapping candidate windows are merged into boxes before matching (\texttt{nms}, \texttt{seed}). The \cascade{} runs a
 fast first list (\texttt{nms-x4}: merged by non-maximum suppression, read at $\times4$) and, only for the photos it does not
-find, a second list (\texttt{seed-x2}).
-% src: /work/u26130998/result/LocalizationReport.md:30
-\todo{pseudocode box for cascade-list + ncc-stop}
+find, a second list (\texttt{seed-x2}; \Cref{alg:cascade}).
+\begin{algorithm}[H]
+  \caption{Stage 3 with the \cascade{} and \nccstop. Stage 2 hands one ranked list of windows; each pass merges it into
+  boxes and checks at most 100 of them, best first.}
+  \label{alg:cascade}
+  \small
+  \begin{algorithmic}[1]
+    \Require photo $Q$, stage 2 windows $w_1, \dots, w_{300}$ (best first)
+    \For{$(\textit{merge}, s)$ \textbf{in} $(\texttt{nms}, \times4), (\texttt{seed}, \times2)$}
+      \State $B \gets \textit{merge}(w_1, \dots, w_{300})$ \Comment{boxes, in the order of their best window}
+      \For{$b$ \textbf{in} the first 100 boxes of $B$}
+        \State $C \gets$ WSI crop of $b$ widened by 2 tiles, read at $\times s$
+        \State match SIFT keypoints of $Q$ and $C$; fit $H$ with MAGSAC++
+        \State $c \gets \mathrm{NCC}(Q, C \text{ warped by } H)$
+        \If{$c \ge 0.6$} \State \Return $H$, the photo's position in the WSI \Comment{\nccstop}
+        \EndIf
+      \EndFor
+    \EndFor
+    \State \Return not found
+  \end{algorithmic}
+\end{algorithm}
+\texttt{nms} keeps each window that is not next to a better one (within one tile) and drops its neighbours;
+\texttt{seed} joins the neighbours into the box of the better window and grows the box over them.
 
 \subsection{Reference: \FullScan}
 \label{sec:fullscan}
-\FullScan{} runs the same SIFT--MAGSAC--NCC verification with \nccstop{} on a grid of large crops covering the tissue
+\FullScan{} runs the same SIFT--MAGSAC--NCC localization with \nccstop{} on a grid of large crops covering the tissue
 (16384 level-0 px read at $ds$\,8, or 8192 px at $ds$\,4), over the tissue box, the one box that encloses all tissue bounding boxes of the slide (or over the tissue regions), and
 needs no stage 1 or 2.
-% src: LocaScope/ExpAndVisualization/story/tables/story01_fm_training.tsv:18-21
 \todo{state the crop overlap from the FullScan config}
