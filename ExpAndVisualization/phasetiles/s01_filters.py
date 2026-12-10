@@ -11,14 +11,18 @@ This script draws, for the recipe phasetiles runs (PHASETILES_RECIPES['localphas
     2 the log-Gabor radial response of each band, against frequency and wavelength
     3 the three filters of each band in the frequency plane
     4 their impulse responses in space (what one bright pixel turns into), with a profile through the centre
-    5 the taper in the frequency domain: the windows' spectra, a cosine's leakage with and without it, a tile's 2-D spectrum with and without it
+    5 the taper in the frequency domain: the windows' spectra, a cosine's leakage with and without it, and, for the real tile s02_maps draws
+      its signal figure for (the `main` photo's tile nearest the photo's centre), its 2-D spectrum and the f0 = 24 band's amplitude with
+      and without it
 and checks that the filters drawn here are the repo's: a test image through these filters gives the same unit vectors as the repo's
 `monogenic_signals` (max |difference| below CHECK_TOL), else it stops.
 
 The log-Gabor formula is one line inside `monogenic_signals` (a nested function), so it is written again here (LOG_GABOR below) and the
 check above is what ties it to the repo. Everything else is imported.
 
-Usage (a compute node; never the login node):  python s01_filters.py <out dir>
+Figure 5 needs s00_pick's outputs (demo.picks): run s00_pick first.
+
+Usage (a compute node; never the login node):  python -m ExpAndVisualization.phasetiles.s01_filters <out dir>
 """
 from __future__ import annotations
 
@@ -33,7 +37,10 @@ import numpy as np                                                              
 import torch                                                                         # noqa: E402
 
 from locascope.core.stage2_retrieval.RetrieverPhaseTiles import (PHASETILES_RECIPES, RetrieverPhaseTilesConfig,   # noqa: E402
-                                                                 _taper, monogenic_signals, windowed_spectrum)
+                                                                 _grey, _taper, monogenic_signals, windowed_spectrum)
+
+from ExpAndVisualization.phasetiles import demo                                          # noqa: E402
+from ExpAndVisualization.phasetiles.demo import Pick                                     # noqa: E402
 
 CFG: RetrieverPhaseTilesConfig = PHASETILES_RECIPES['localphase']
 SIDE: int = CFG.query_tile                       # 256: a query tile; the filters are the same for a region block (frequencies are per 256 px)
@@ -213,14 +220,12 @@ def log_spectrum(img: np.ndarray) -> np.ndarray:
 
 
 def fig_window_spectrum(out: Path) -> Path:
-    """5: WHY the taper: the frequency-domain problem it solves, as a chain.
+    """5: the taper in the frequency domain, as a chain.
     cause    the FFT takes the tile as periodic: its right end is followed by its left end; where they differ, it sees a JUMP
     problem  a jump holds every frequency: the spectrum LEAKS (multiplying by the tile's sharp-edged rectangle = smearing the spectrum by a
-             sinc with high side lobes) -> (a) the windows' spectra, (b) a cosine of 8.5 cycles / 256 px leaking, (c) a tile's 2-D spectrum: the cross
-    harm     the band-pass takes the leaked jump for a real edge: a ridge of false response along the tile's border -> (d) the f0 = 24 band's
-             amplitude without and with the taper, and the border / inside amplitude ratio
-    fix      the Tukey taper brings both ends smoothly to 0 (after the mean is taken off): no jump, no cross, no ridge; its price, a slightly
-             wider main lobe in (a) and (b), is small against log-Gabor bands two octaves wide."""
+             sinc with high side lobes) -> (a) the windows' spectra, (b) a cosine of 8.5 cycles / 256 px leaking, (c) a real tile's 2-D spectrum
+    harm     (d) the f0 = 24 band's amplitude on that tile without and with the taper, and the border / inside amplitude ratio
+    fix      the Tukey taper brings both ends smoothly to 0 (after the mean is taken off); its price, a slightly wider main lobe in (a) and (b)."""
     rect: np.ndarray = np.ones(SIDE)
     tuk: np.ndarray = _taper(SIDE, CFG.taper_px, torch.device('cpu')).numpy()
     f: np.ndarray = np.fft.fftshift(np.fft.fftfreq(SIDE * 16)) * SIDE                # cycles per 256 px (the tile is 256 px)
@@ -276,14 +281,14 @@ def fig_window_spectrum(out: Path) -> Path:
     ap.set(xlim=(0, SIDE - 1), ylim=(-1.15, 1.15), xlabel='px across the tile', ylabel='value',
            title=f'(b) the same cosine in space: the left end {cosine[0]:.2f} jumps to the right end {cosine[-1]:.2f} without the taper')
     ap.legend(fontsize=8, loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=3)           # below the plot: it covers no curve
-    g: torch.Generator = torch.Generator().manual_seed(SEED)
-    tex: torch.Tensor = torch.zeros(1, 1, SIDE, SIDE)
-    n: int
-    for n in (SIDE // 32, SIDE // 8):
-        tex += torch.nn.functional.interpolate(torch.randn(1, 1, n, n, generator=g), size=(SIDE, SIDE), mode='bilinear', align_corners=False)
-    ramp: torch.Tensor = torch.linspace(0.0, 1.5, SIDE)[None, :]                         # a brightness gradient: the left and right ends differ
-    img: np.ndarray = (tex[0, 0] + ramp).numpy()
-    img = img - img.mean()
+    pick: Pick = next(q for q in demo.picks(demo.results_of(out)) if q.role == 'main')
+    turned: np.ndarray = demo.turned(pick.photo, pick.rotation)
+    tl: np.ndarray = demo.tile_origins(int(turned.shape[0]), int(turned.shape[1]))
+    ti: int = demo.centre_tile(turned, tl)                                               # the tile s02_maps draws its signal figure for
+    ty: int = int(tl[ti, 0])
+    tx: int = int(tl[ti, 1])
+    grey: torch.Tensor = _grey(turned[ty:ty + SIDE, tx:tx + SIDE], demo.DEVICE)
+    img: np.ndarray = (grey - grey.mean()).numpy()                                       # what the repo feeds the FFT before the taper
     lim: float = float(SIDE // 2)
     j: int
     name: str
@@ -317,12 +322,12 @@ def fig_window_spectrum(out: Path) -> Path:
         axi = fig.add_subplot(gs[4, 2 * j])
         axi.imshow(src, cmap='gray', vmin=g_lo, vmax=g_hi)
         picture_axes(axi)
-        axi.set_title(f'(c) a DIFFERENT image, not the cosine: a textured tile\nwith a brightness gradient, {name}', fontsize=10)
+        axi.set_title(f'(c) a real tile: {pick.role}, tile {ti} of the photo (grey, mean off),\n{name}', fontsize=10)
         axi.set(xlabel='x (px)', ylabel='y (px)')
         ax = fig.add_subplot(gs[4, 2 * j + 1])
         im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
         picture_axes(ax)
-        ax.set_title(f'(c) its log |spectrum|, {name}' + (':\nthe cross = the jump leaking' if j == 0 else ':\nno cross'), fontsize=10)
+        ax.set_title(f'(c) log |spectrum|, {name}', fontsize=10)
         ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
         fig.colorbar(im, ax=ax, fraction=0.046)
     vmax: float = float(max(a.max() for a in amps))
@@ -332,13 +337,12 @@ def fig_window_spectrum(out: Path) -> Path:
         im = ax.imshow(amp, cmap='viridis', vmin=0, vmax=vmax)
         picture_axes(ax)
         ax.set_title(f'(d) the harm: the f0 = {CFG.freqs[-1]:g} band\'s amplitude, {name}\n'
-                     f'mean amplitude within {edge} px of the border / in the middle = {ratio:.2f}'
-                     + (' (a false ridge)' if j == 0 else ''), fontsize=10)
+                     f'mean amplitude within {edge} px of the border / in the middle = {ratio:.2f}', fontsize=10)
         ax.set(xlabel='x (px)', ylabel='y (px)')
         fig.colorbar(im, ax=ax, fraction=0.046)
         print(f'figure 5 (d): {name}: border / middle amplitude {ratio:.2f}', flush=True)
-    fig.suptitle('why the taper: the FFT takes the tile as periodic, its ends jump; the jump leaks over the spectrum (a-c)\n'
-                 'and the band-pass reads it as an edge along the border (d). The taper brings the ends to 0: no jump, no leak, no false edge.')
+    fig.suptitle('the taper: the FFT takes the tile as periodic, so its left and right ends are joined; the Tukey taper brings the ends to 0.\n'
+                 '(a, b) the windows and a cosine; (c) a real tile\'s spectrum; (d) the f0 band\'s amplitude on that tile, both without and with the taper.')
     path: Path = save_figure(fig, out / '5_window_spectrum')
     plt.close(fig)
     return path

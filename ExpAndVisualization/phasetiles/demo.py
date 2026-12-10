@@ -102,6 +102,13 @@ def tile_origins(h: int, w: int) -> np.ndarray:
     return np.array([(int(y), int(x)) for y in ys for x in xs])
 
 
+def centre_tile(img: np.ndarray, tl: np.ndarray) -> int:
+    """The index of the tile whose centre is nearest the image's centre."""
+    qt: int = CFG.query_tile
+    d: np.ndarray = np.hypot(tl[:, 0] + qt / 2.0 - img.shape[0] / 2.0, tl[:, 1] + qt / 2.0 - img.shape[1] / 2.0)
+    return int(np.argmin(d))
+
+
 def open_reader(p: Pick) -> SlideReader:
     """The reader of the pick's slide."""
     return open_slide(p.slide, DATASET)

@@ -59,13 +59,6 @@ def check_against_repo(p: Pick, tl: np.ndarray) -> float:
     return diff
 
 
-def centre_tile(img: np.ndarray, tl: np.ndarray) -> int:
-    """The index of the tile whose centre is nearest the image's centre."""
-    qt: int = CFG.query_tile
-    d: np.ndarray = np.hypot(tl[:, 0] + qt / 2.0 - img.shape[0] / 2.0, tl[:, 1] + qt / 2.0 - img.shape[1] / 2.0)
-    return int(np.argmin(d))
-
-
 def fig_tiles(out: Path, p: Pick, img: np.ndarray, tl: np.ndarray) -> Path:
     """1: the turned photo with its tiles."""
     qt: int = CFG.query_tile
@@ -97,7 +90,7 @@ def fig_tiles(out: Path, p: Pick, img: np.ndarray, tl: np.ndarray) -> Path:
 def fig_signal(out: Path, p: Pick, img: np.ndarray, tl: np.ndarray) -> Path:
     """2: the tile nearest the photo's centre, step by step into its map."""
     qt: int = CFG.query_tile
-    i: int = centre_tile(img, tl)
+    i: int = demo.centre_tile(img, tl)
     y: int = int(tl[i, 0])
     x: int = int(tl[i, 1])
     tile: np.ndarray = img[y:y + qt, x:x + qt]
@@ -141,7 +134,7 @@ def fig_signal(out: Path, p: Pick, img: np.ndarray, tl: np.ndarray) -> Path:
 def fig_photo_vs_scan(out: Path, p: Pick, img: np.ndarray, tl: np.ndarray, reader: SlideReader) -> Path:
     """3: the centre tile beside the scan where stage 3 put it, and both maps."""
     qt: int = CFG.query_tile
-    i: int = centre_tile(img, tl)
+    i: int = demo.centre_tile(img, tl)
     y: int = int(tl[i, 0])
     x: int = int(tl[i, 1])
     tile: np.ndarray = img[y:y + qt, x:x + qt]
