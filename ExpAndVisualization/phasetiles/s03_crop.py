@@ -52,6 +52,7 @@ PAD_CELLS: int = 8                               # cells kept round the +-pool_p
 THUMB_PX: int = 1536                             # the crop's thumbnail, its long side
 CHECK_TOL_C: float = 1e-4                        # CHECK C: the tiles' mean best against the window score
 CHECK_ROLE: str = 'main'                         # the role CHECK M applies to
+CFG_TILE_PX: int = demo.CFG.tile_size            # level px: one tile, the list's "at the true place"
 
 
 @dataclasses.dataclass
@@ -234,9 +235,12 @@ def run_pick(out: Path, p: Pick, reader: SlideReader, c: BlockMapCells, s: Slide
     if not f.cands:
         raise SystemExit(f'{p.role}: the search listed no window')
     rows: List[Tuple[Any, ...]] = list_rows(p, f)
-    crop_rank: Optional[int] = next((int(r[0]) for r in rows if r[10] <= demo.TOL_PX), None)
+    # a listed window is at the true place within one tile at the photo's level (the repo's stage 2 hit rule,
+    # `analyze_locascope.evaluate`): the list's windows sit on a lattice, so the stage 3 centre tolerance is too tight here
+    list_tol: float = CFG_TILE_PX * p.ds
+    crop_rank: Optional[int] = next((int(r[0]) for r in rows if r[10] <= list_tol), None)
     top: Candidate = f.cands[0]
-    if p.role == CHECK_ROLE and not (rows[0][10] <= demo.TOL_PX and top.rotation == p.rotation):
+    if p.role == CHECK_ROLE and not (rows[0][10] <= list_tol and top.rotation == p.rotation):
         raise SystemExit(f'CHECK M failed, {p.role}: rank 1 at ({rows[0][8]:.0f}, {rows[0][9]:.0f}) rotation {top.rotation} score {top.score:.4f}, '
                          f'{rows[0][10]:.0f} px from the confirmed place (rotation {p.rotation}); crop_rank {crop_rank}')
     # the tiles of two windows: the true one, and the list's rank 1

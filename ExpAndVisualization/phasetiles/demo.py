@@ -23,7 +23,7 @@ from locascope.core.stage2_retrieval.RetrieverSlidingWinSimRot import BlockMapCe
 from locascope.core.tiles.PatchingLib import PatchGrid, region_grids
 from locascope.core.tiles.TissueMask import TissueRegion
 
-from ExpAndVisualization.core.slides.homographies import CHECKLIST_TOL_PX, stage3_h_l0, stage3_rows
+from ExpAndVisualization.core.slides.homographies import stage3_h_l0, stage3_rows
 from ExpAndVisualization.core.slides.reading import open_slide
 from ExpAndVisualization.phasetiles.s00_pick import STAGE3_ID
 
@@ -33,7 +33,6 @@ SELECTED: Dict[str, Tuple[str, int]] = {'main': ('S1151088,G7E,111220', 150), 'c
 DATASET: str = 'ki67_with_photo'
 DEVICE: torch.device = torch.device('cpu')
 WALK_STEP: str = 's03_crop'                      # the step directory the walk files are in
-TOL_PX: float = CHECKLIST_TOL_PX                 # level-0 px: "at that place"
 #: the columns of a walk's `list` rows
 LIST_COLUMNS: Tuple[str, ...] = ('rank', 'lattice', 'row', 'col', 'rotation', 'score', 'dx', 'dy', 'centre_x', 'centre_y', 'd')
 #: one dark colour a rotation, and one a kind of window, the same in every figure
