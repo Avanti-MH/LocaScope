@@ -36,7 +36,7 @@ from ExpAndVisualization.phasetiles.s00_pick import STAGE3_ID, det_of
 
 CFG: RetrieverPhaseTilesConfig = PHASETILES_RECIPES['localphase']
 #: the only place the two photos are named: role -> (slide, photo index)
-SELECTED: Dict[str, Tuple[str, int]] = {'main': ('S1151088,G7E,111220', 150), 'contrast': ('S1103627,G7E,110127', 88)}
+SELECTED: Dict[str, Tuple[str, int]] = {'main': ('S1151088,G7E,111220', 150), 'contrast': ('S1104233,G7E,110208', 20)}
 DATASET: str = 'ki67_with_photo'
 DEVICE: torch.device = torch.device('cpu')
 WALK_STEP: str = 's03_crop'                      # the step directory the walk files are in
