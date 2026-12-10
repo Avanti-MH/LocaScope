@@ -3,6 +3,7 @@ query. One module for both: the error axes (`AXES`), the panels, the query sourc
 only in their panels."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
@@ -13,20 +14,19 @@ import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg,
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
-from matplotlib.legend import Legend     # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.tables import ALL, TableSpec                           # noqa: E402
 from ExpAndVisualization.core.evalsets.domains import IMAGING_LEVELS                                            # noqa: E402
 from ExpAndVisualization.core.evalsets.queries import back_source, grid_source                                  # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                      # noqa: E402
-from locascope.core.FigureFile import save_figure                                                      # noqa: E402
-from ExpAndVisualization.core.figures import (CURVE_MARKER_PX, CURVE_RING_PX, INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, PX, REFERENCE, FigureSpec,   # noqa: E402
-                                              domain_label, feature_label, figure, flush_headers, mark, style_axes, wrapped_suptitle)
+from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
+from ExpAndVisualization.core.figures import (CURVE_MARKER_PX, INK_SOFT, LEGEND_COLUMNS, MARKER_PX, PX, REFERENCE, FigureSpec,   # noqa: E402
+                                              domain_label, feature_label, figure, mark, marker_style)
 from ExpAndVisualization.core.registry import register                                                          # noqa: E402
 from ExpAndVisualization.core.slides.photos import SCALES, TURNS                                                # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                     # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, ink_of, red_lines     # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, ink_of     # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.signals import KNOWN, P_GROUP, PHASE_SIGNALS, REAL, row_of         # noqa: E402
 
 EVALSET: str = 'tile256'
@@ -75,7 +75,7 @@ def imaging_source(domain: str, k: float) -> str:
 @dataclass(frozen=True)
 class Axis:
     key: str                                            # 'scale' | 'turn' | 'imaging'
-    title: str                                          # the panel title head
+    short: str                                          # the panel title head
     xlabel: str
     values: Tuple[float, ...]                           # the error values; `zero` is the aligned query
     zero: float
@@ -85,11 +85,11 @@ class Axis:
 
 
 AXES: Dict[str, Axis] = {}
-register(AXES, 'scale')(Axis('scale', 'scale error', 'scale error (%): the aligned query magnified by f', SCALE_VALUES, 1.0, lambda f: 100.0 * (f - 1.0), scale_source,
+register(AXES, 'scale')(Axis('scale', 'scale', 'scale error (%)', SCALE_VALUES, 1.0, lambda f: 100.0 * (f - 1.0), scale_source,
                              lambda q: float(np.median(100.0 * (1.0 / q['s'].to_numpy() - 1.0)))))
-register(AXES, 'turn')(Axis('turn', 'turn error', 'turn error (degrees)', TURN_VALUES, 0.0, lambda d: d, turn_source,
+register(AXES, 'turn')(Axis('turn', 'turn', 'turn error (deg)', TURN_VALUES, 0.0, lambda d: d, turn_source,
                             lambda q: float(np.median(np.abs(q['phi'].to_numpy())))))
-register(AXES, 'imaging')(Axis('imaging', 'imaging strength (blur + colour + noise)', 'imaging strength (1 = lab + strong)', IMAGING_VALUES, 0.0, lambda k: k / 3.0,
+register(AXES, 'imaging')(Axis('imaging', 'imaging', 'imaging strength', IMAGING_VALUES, 0.0, lambda k: k / 3.0,
                                imaging_source, None))
 
 
@@ -215,18 +215,22 @@ def photo_experiment() -> Experiment:
 
 @figure('tolerance')
 def tolerance_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """A column a panel of spec.panels (one row); x = the error (`Axis.x`), y = R@100_lattice of `rank [spec.recipe]` (long.tsv, the common frame) with its
-    95 % interval over slides; a line a signal of LINES (`ink_of`), the points dodged by DODGE of the x span; the raw point (a triangle) of each signal at the median error of the
-    photos (`Axis.raw_x` on the common queries) with a dotted line there. One y range (0, 1.02) for every panel. A missing row is named in red (`red_lines`), not drawn.
-    Nothing is computed here but the raw x."""
+    """How to read it: a column a panel of spec.panels (one row); x = the error added to the aligned query (`Axis.x`; scale: the query magnified by f, in %; turn: degrees;
+    imaging: 1 = lab + strong, blur + colour + noise), y = R@100_lattice of `rank [spec.recipe]` (long.tsv, the common frame) with its 95 % interval over slides; a line a signal of
+    LINES (`ink_of`), the points dodged by DODGE of the x span; the raw point (a triangle) of each signal is the query at its own scale and turn (`spec.recipe`, the four quarter
+    turns are candidates), placed at the median error of the photos (`Axis.raw_x` on the common queries) with a dotted line there. One y range (0, 1.02) for every panel; the
+    panel title adds the domain when the panels' domains differ. A missing row is not drawn and is named in the red note under the figure. The number of common queries is
+    printed in the log. Nothing is computed here but the raw x."""
     from ExpAndVisualization.core.evalsets.sets import EvalSet                      # noqa: PLC0415
     from ExpAndVisualization.core.paths import EVALSET_ROOT                         # noqa: PLC0415
     rank: pd.DataFrame = long_rows(out, 'rank', spec.recipe)
     labels: Dict[str, str] = dict(spec.labels)
     queries: pd.DataFrame = EvalSet.load(EVALSET_ROOT / EVALSET).queries
+    raws: List[str] = list(dict.fromkeys(s for s in (raw_source(p) for p in spec.panels) if s is not None))
+    n_entries: int = len(LINES) + 1 + len(raws)
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(1, len(spec.panels), figsize=(4.2 * len(spec.panels), 3.4), squeeze=False, sharey=True)
+    axes: List[List[plt.Axes]]
+    fig, axes = page.new_figure('full', page.plot_height(1, math.ceil(n_entries / LEGEND_COLUMNS)), nrows=1, ncols=len(spec.panels), sharey=True)
     missing: List[str] = []
     q_st: pd.DataFrame = queries[queries['qid'].isin(set(pq['qid']))]
     c: int
@@ -255,7 +259,7 @@ def tolerance_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                     continue
                 y: float = float(hit['R@100_lattice'].iloc[0])
                 err: Tuple[float, float] = (y - float(hit['R@100_lattice_lo'].iloc[0]), float(hit['R@100_lattice_hi'].iloc[0]) - y)
-                mark(ax, x + dx, y, 'o', ink_of(f), yerr=err, capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+                mark(ax, x + dx, y, 'o', ink_of(f), yerr=err, capsize=1.5, size=CURVE_MARKER_PX)
                 xs.append(x + dx)
                 ys.append(y)
             ax.plot(xs, ys, color=ink_of(f), lw=1.2, zorder=1)
@@ -272,28 +276,21 @@ def tolerance_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         ax.set_xticks([x for _, x, _ in pts])
         ax.set_xticklabels([f'{x:g}' for _, x, _ in pts])
         ax.set_ylim(0.0, 1.02)
-        style_axes(ax)
-        ax.set_title(f'{axis.title} ({domain_label(domain)})', fontsize=9)
-        ax.set_xlabel(axis.xlabel, fontsize=8)
+        ax.set_xlabel(axis.xlabel)
+        page.percent_axis(ax)
         if c == 0:
-            ax.set_ylabel('R@100 (lattice)', fontsize=8)
-    head_colour: str = 'colour = signal'
-    head_shape: str = 'shape = query'
-    raws: List[str] = list(dict.fromkeys(s for s in (raw_source(p) for p in spec.panels) if s is not None))
-    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
-    handles += [Line2D([], [], marker='o', color=ink_of(f), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=feature_label(f, labels)) for f in LINES]
-    handles += [Line2D([], [], ls='', label=head_shape),
-                Line2D([], [], marker='o', color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label='aligned by H, then the error added'),
-                Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white',
-                       label=f'{", ".join(raws)}: own scale and turn ({spec.recipe}), at the photos\' median error')]
-    leg: Legend = axes[0][-1].legend(handles=handles, fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0, labelspacing=1.0)
-    leg._legend_box.align = 'left'
-    plt.setp(leg.get_texts(), color=INK)
-    flush_headers(leg, [head_colour, head_shape])
-    if missing:
-        red_lines(fig, ['NOT DRAWN (no rank row): ' + ', '.join(missing)])
-    wrapped_suptitle(fig, f'Tolerance: R@100 of each signal (band 8 + 24), the P group (report only) and uni2 against an error added to the aligned query; {spec.recipe} (the four quarter turns are '
-                          f'candidates); 95 % interval over slides; the {pq["qid"].nunique()} queries that have every point', 9)
-    path: Path = save_figure(fig, out / f'tolerance_{spec.recipe}', note=spec.notes)
+            ax.set_ylabel('R@100 (%)')
+    domains: List[str] = [parse_panel(p)[1] for p in spec.panels]
+    mixed: bool = len(set(domains)) > 1
+    page.panel_titles([axes[0][c] for c in range(len(spec.panels))],
+                      [parse_panel(p)[0].short + (f', {domain_label(parse_panel(p)[1])}' if mixed else '') for p in spec.panels])
+    handles: List[Line2D] = [Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, **marker_style(ink_of(f), True), label=feature_label(f, labels)) for f in LINES]
+    handles.append(Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, True), label='aligned + error'))
+    if raws:
+        handles.append(Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, True), label='raw'))
+    page.legend_below(fig, handles, ncol=min(LEGEND_COLUMNS, len(handles)))
+    page.log_values(f'tolerance_{spec.recipe}', {'queries': int(pq['qid'].nunique())})
+    notes: List[str] = list(spec.notes) + (['NOT DRAWN (no rank row): ' + ', '.join(missing)] if missing else [])
+    path: Path = figure_check.save_checked(fig, out / f'tolerance_{spec.recipe}', note=notes)
     plt.close(fig)
     return path

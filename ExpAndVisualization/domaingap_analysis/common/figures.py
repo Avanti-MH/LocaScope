@@ -15,18 +15,18 @@ import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.boot import Boot, Z95                                                         # noqa: E402
-from ExpAndVisualization.core.card.cells import row_id, row_parts                                                # noqa: E402
+from ExpAndVisualization.core.card.cells import row_id                                             # noqa: E402
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
 from ExpAndVisualization.core.card.tables import ALL, TableSpec, population_arrays, population_side, select_rows, table_name     # noqa: E402
-from locascope.core.FigureFile import save_figure                                                      # noqa: E402
 from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
-from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT,   # noqa: E402
-                                              LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, feature_label, feature_of, figure, legends, mark,
-                                              source_colour, source_label, source_of, style_axes, wrapped_suptitle)
+from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT,   # noqa: E402
+                                              LEGEND_COLUMNS, MARKER_PX, MARKERS, PX, marker_style, REFERENCE, FigureSpec, feature_label, feature_of, figure, legends, mark,
+                                              source_colour, source_label, source_of)
 
 
 E30_K: int = 30          # the K of the e_K figures
 ARMS_DODGE: float = 0.12     # arms_by_source: x distance between the features at one source (the sources are 1 apart), so their error bars do not cover one another
+ARMS_TICK_ROOM_IN: float = 0.4     # arms_by_source: the room the rotated source names take under the axes
 
 
 def population_e30(f: pd.DataFrame, w: np.ndarray, boot: Boot, s_pos: np.ndarray | None = None) -> Tuple[Dict[str, float], Dict[str, np.ndarray]]:
@@ -77,18 +77,30 @@ def e30_curve(f: pd.DataFrame, w: np.ndarray, radii: List[int]) -> Tuple[List[fl
     return ys, los, his
 
 
+def curve_marks(width: str) -> Tuple[float, float, float]:
+    """(marker diameter in px, error bar line width in px, cap length in pt) of the points of a curve on a figure of the width class `width`: the points of a half-width plot are smaller."""
+    return (page.HALF_MARKER_PX, page.HALF_ERROR_PX, page.HALF_CAP_PT) if width == 'half' else (CURVE_MARKER_PX, ERROR_PX, 1.5)
+
+
 @figure('shift')
 def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The population e30 (`stat` e30, with its interval) or the share of the soft positives within the top K (`stat` hit30 / hit100) against their radius, one line a row
-    (shape = model, colour = query domain); with `by_source` one panel a source, all on one y range."""
+    """How to read it: the population e30 (`stat` e30, with its interval) or the share of the soft positives within the top K (`stat` hit30 / hit100) against the radius of
+    their shift in level px, when the positive is replaced by one soft positive shifted by that many px (the other soft positives are not candidates); one line a row (shape =
+    model, colour = query domain), the neutral dashed line at e30 = 0 is the top-30 boundary. With `by_source` one panel a source (full width, all on one y range, the column
+    title is the source), else one half-width panel."""
     sub: pd.DataFrame = derived(pq[pq['recipe'] == spec.recipe])
     radii: List[int] = sorted(int(c[3:]) for c in sub.columns if c.startswith('z_r') and c[3:].isdigit())
     labels: Dict[str, str] = dict(spec.labels)
     rids: List[str] = select_rows(sub, TableSpec('rank', spec.recipe, spec.rows))
     panels: List[str] = list(dict.fromkeys(r.rpartition('|')[2] for r in rids)) if spec.by_source else ['']
+    width: str = 'full' if spec.by_source else 'half'
+    size_px: float
+    error_px: float
+    cap_pt: float
+    size_px, error_px, cap_pt = curve_marks(width)
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(1, len(panels), figsize=(6 * len(panels), 4), squeeze=False, sharey=spec.by_source)
+    axes: List[List[plt.Axes]]
+    fig, axes = page.new_figure(width, page.plot_height(1, 2), nrows=1, ncols=len(panels), sharey=spec.by_source)
     rid: str
     k: int
     for k, rid in enumerate(rids):
@@ -110,23 +122,24 @@ def shift_curve(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         else:
             ys = curve_of(f, radii, spec.stat)
             errs = [None] * len(ys)
-        ax.plot(xs, ys, color=colour, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+        ax.plot(xs, ys, color=colour, lw=error_px * PX, alpha=ERROR_ALPHA, zorder=1)
         i: int
         for i in range(len(xs)):
-            mark(ax, xs[i], ys[i], marker, colour, None, errs[i], capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
-    ylabel: str = 'e30' if spec.stat == 'e30' else f'R@{spec.stat[len("hit"):]}'
+            mark(ax, xs[i], ys[i], marker, colour, None, errs[i], capsize=cap_pt, size=size_px, error_px=error_px)
+    ylabel: str = r'$e_{30}$' if spec.stat == 'e30' else f'R@{spec.stat[len("hit"):]} (%)'
     p: int
-    for p, name in enumerate(panels):
-        axes[0][p].set_xlabel('shift (level px)')
-        axes[0][p].set_ylabel(ylabel)
+    for p in range(len(panels)):
+        axes[0][p].set_xlabel('shift (px)')
+        if spec.stat != 'e30':
+            page.percent_axis(axes[0][p])
+        if p == 0:
+            axes[0][p].set_ylabel(ylabel)
         if spec.stat == 'e30':
             axes[0][p].axhline(0.0, color=REFERENCE, lw=1.0, ls='--', zorder=1)        # e30 = 0: the top-30 boundary
-        if name:
-            axes[0][p].set_title(source_label(name), fontsize=9)
-        style_axes(axes[0][p])
-    wrapped_suptitle(fig, f'{ylabel} when the positive is replaced by one soft positive shifted by x px (the other soft positives are not candidates): model = shape, query domain = colour [{spec.recipe}]', 10)
-    legends(axes[0][-1], list(dict.fromkeys(feature_of(r) for r in rids)), list(dict.fromkeys(source_of(r) for r in rids)), labels, 'e30 = 0 (the top-30 boundary)' if spec.stat == 'e30' else '')
-    path: Path = save_figure(fig, out / f'shift{spec.tag}_{spec.stat}_{spec.recipe}', note=spec.notes)
+    if spec.by_source:
+        page.grid_headers(axes, [source_label(name) for name in panels], [])
+    legends(fig, list(dict.fromkeys(feature_of(r) for r in rids)), list(dict.fromkeys(source_of(r) for r in rids)), labels, r'$e_{30} = 0$' if spec.stat == 'e30' else '')
+    path: Path = figure_check.save_checked(fig, out / f'shift{spec.tag}_{spec.stat}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path
 
@@ -146,14 +159,15 @@ def arm_k(spec: FigureSpec) -> int:
 
 
 def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The grid of `arms_by_source`: a row per tuple of `spec.cells`, a cell per feature spec in it, x = the sources of `spec.x_order`, y = R@K_lattice with its interval;
-    a cell is one model, so every point is a circle and the colour is the source; one file (`arms_by_source<tag>_<recipe>.png`)."""
+    """How to read it: the grid of `arms_by_source`: a row per tuple of `spec.cells`, a cell per feature spec in it (the cell's title; in the title colour MARK_INK for a model of
+    `spec.marked`), x = the sources of `spec.x_order`, y = R@K_lattice (the positive at a uniform offset from the nearest candidate window) with its interval; a cell is one
+    model, so every point is a circle and the colour is the source; one file (`arms_by_source<tag>_<recipe>.png`)."""
     k: int = arm_k(spec)
     labels: Dict[str, str] = dict(spec.labels)
     n_cols: int = max(len(r) for r in spec.cells)
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(spec.cells), n_cols, figsize=(2.6 * n_cols + 2.5, 2.8 * len(spec.cells)), squeeze=False, sharey=True)
+    axes: List[List[plt.Axes]]
+    fig, axes = page.new_figure('full', page.plot_height(len(spec.cells), 1), nrows=len(spec.cells), ncols=n_cols, sharey=True)
     ri: int
     row_cells: Tuple[str, ...]
     for ri, row_cells in enumerate(spec.cells):
@@ -175,35 +189,39 @@ def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             ax.plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
             j: int
             for j, source in enumerate(spec.x_order):
-                mark(ax, float(x[j]), float(y[j]), 'o', source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+                mark(ax, float(x[j]), float(y[j]), 'o', source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX)
             ax.set_xticks(x)
-            ax.set_xticklabels([source_label(s) for s in spec.x_order] if ri == len(spec.cells) - 1 else [], rotation=40, ha='right', fontsize=6)
+            ax.set_xticklabels([source_label(s) for s in spec.x_order] if ri == len(spec.cells) - 1 else [], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
             ax.set_ylim(0.0, 1.02)
-            ax.set_title(feature_label(feature, labels), fontsize=8, color=MARK_INK if feature in spec.marked else INK)
+            ax.set_title(feature_label(feature, labels), loc='center', color=MARK_INK if feature in spec.marked else INK)
+            page.percent_axis(ax)
             if ci == 0:
-                ax.set_ylabel(f'R@{k}')
-            style_axes(ax)
-    wrapped_suptitle(fig, f'R@{k} (the positive at a uniform offset from the nearest candidate window) on each query domain, a cell a model; blue title = marked models [{spec.recipe}]',
-                     9)
-    handles: List[Line2D] = [Line2D([], [], marker='o', color=source_colour(s), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=source_label(s)) for s in spec.x_order]
-    fig.legend(handles=handles, title='query domain', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left')
-    path: Path = save_figure(fig, out / f'arms_by_source{spec.tag}_{spec.recipe}', note=spec.notes)
+                ax.set_ylabel(f'R@{k} (%)')
+    handles: List[Line2D] = [Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, **marker_style(source_colour(s), True), label=source_label(s)) for s in spec.x_order]
+    page.legend_below(fig, handles, ncol=min(LEGEND_COLUMNS, len(handles)))
+    path: Path = figure_check.save_checked(fig, out / f'arms_by_source{spec.tag}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path
 
 
 @figure('arms_by_source')
 def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = the source (`spec.x_order`, a fixed list, not sorted by value), y = R@30_lattice with its interval, a line a feature (the features side by side at each source); with `spec.cells` a grid of one cell a model, y = R@K_lattice (K from `stat`; `arms_grid`). The values and intervals are read from the `rank` table the report wrote (`long.tsv`); nothing is computed here."""
+    """How to read it: x = the source (`spec.x_order`, a fixed list, not sorted by value), y = R@30_lattice (the positive at a uniform offset from the nearest lattice window: the
+    search grid) with its interval, a line a feature (the features side by side at each source; shape = model, colour = query domain); with `spec.cells` a grid of one cell a model,
+    y = R@K_lattice (K from `stat`; `arms_grid`). The values and intervals are read from the `rank` table the report wrote (`long.tsv`); nothing is computed here."""
     rank: pd.DataFrame = long_rows(out, 'rank', spec.recipe)
     if spec.cells:
         return arms_grid(rank, spec, out)
     labels: Dict[str, str] = dict(spec.labels)
     rids: List[str] = select_rows(rank, TableSpec('rank', spec.recipe, spec.rows))
     features: List[str] = list(dict.fromkeys(r.partition('|')[0] for r in rids))
+    size_px: float
+    error_px: float
+    cap_pt: float
+    size_px, error_px, cap_pt = curve_marks('half')
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(1, 1, figsize=(6.5, 4), squeeze=False)
+    axes: List[List[plt.Axes]]
+    fig, axes = page.new_figure('half', page.plot_height(1, 2) + ARMS_TICK_ROOM_IN)
     ax: plt.Axes = axes[0][0]
     n: int
     feature: str
@@ -221,17 +239,16 @@ def arms_by_source(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             hi.append(float(hit['R@30_lattice_hi'].iloc[0]) if len(hit) else float('nan'))
         x: np.ndarray = np.arange(len(spec.x_order)) + (n - (len(features) - 1) / 2.0) * ARMS_DODGE
         y: np.ndarray = np.array(ys)
-        ax.plot(x, y, color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
+        ax.plot(x, y, color=INK_SOFT, lw=error_px * PX, alpha=ERROR_ALPHA, zorder=1)
         j: int
         for j, source in enumerate(spec.x_order):
-            mark(ax, float(x[j]), float(y[j]), MARKERS.of(feature), source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+            mark(ax, float(x[j]), float(y[j]), MARKERS.of(feature), source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=cap_pt, size=size_px, error_px=error_px)
     ax.set_xticks(np.arange(len(spec.x_order)))
-    ax.set_xticklabels([source_label(s) for s in spec.x_order], rotation=30, ha='right', fontsize=8)
-    ax.set_ylabel('R@30')
-    style_axes(ax)
-    wrapped_suptitle(fig, f'R@30 (the positive at a uniform offset from the nearest lattice window: the search grid) of each model (shape) on each query domain (colour) [{spec.recipe}]', 10)
-    legends(ax, features, list(spec.x_order), labels)
-    path: Path = save_figure(fig, out / f'arms_by_source{spec.tag}_{spec.recipe}', note=spec.notes)
+    ax.set_xticklabels([source_label(s) for s in spec.x_order], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
+    ax.set_ylabel('R@30 (%)')
+    page.percent_axis(ax)
+    legends(fig, features, list(spec.x_order), labels)
+    path: Path = figure_check.save_checked(fig, out / f'arms_by_source{spec.tag}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path
 
@@ -311,12 +328,13 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 lo: float
                 hi: float
                 m, lo, hi = values[(i, source)]
-                mark(ax, float(xs[source]), m, MARKERS.of(winvit), source_colour(source), None, (m - lo, hi - m), capsize=1.5, size=CURVE_MARKER_PX, ring=CURVE_RING_PX)
+                mark(ax, float(xs[source]), m, MARKERS.of(winvit), source_colour(source), None, (m - lo, hi - m), capsize=1.5, size=CURVE_MARKER_PX)
         ax.set_xlim(-0.6, len(present) - 0.4)
         ax.set_ylim(ylim)
         ax.set_xticks(np.arange(len(present)))
         ax.set_xticklabels([source_label(s) for s in present] if i == len(spec.pairs) - 1 else [], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
-        ax.set_ylabel(rf'$\Delta$R@{GAIN_K}')
+        ax.set_ylabel(rf'$\Delta$R@{GAIN_K} (pp)')
+        page.percent_axis(ax)
     if len(spec.pairs) > 1:
         page.panel_titles([axes[i][0] for i in range(len(spec.pairs))], [feature_label(winvit, labels) for winvit, _ in spec.pairs])
     path: Path = figure_check.save_checked(fig, out / f'gain_by_domain_{spec.recipe}', note=spec.notes)
@@ -330,9 +348,10 @@ TRUE_PLACE_LW: float = 1.2
 
 @figure('true_place')
 def true_place(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """The weighted ECDF of s_pos of each row of `spec.rows` (in that order) under `spec.recipe`, one colour a source (`source_colour`), the reference row of the card's
-    `true_place` table thicker; the legend (right of the axes) gives each row's p50 [p10, p90] and, for the others, the overlap with the reference [interval], read from
-    long.tsv (`long_rows`): nothing is computed here but the drawn ECDF. A dashed line at the reference's p50."""
+    """How to read it: the weighted ECDF of s_pos (the score at the true place: FM cosine, tile mean) of each row of `spec.rows` (in that order) under `spec.recipe`, one colour a
+    source (`source_colour`), the reference row of the card's `true_place` table (the real photo) thicker, a dashed line at the reference's p50. Each row's p50, p10, p90 and, for
+    the others, the overlap with the reference and its interval are read from long.tsv (`long_rows`) and printed in the log (`figure true_place...`): nothing is computed here
+    but the drawn ECDF."""
     tab: pd.DataFrame = long_rows(out, 'true_place', spec.recipe)
     tab = tab[tab['col'] == ALL]
     if tab.empty:
@@ -342,8 +361,10 @@ def true_place(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     present: List[str] = list(dict.fromkeys(sub['row']))
     ids: List[str] = list(dict.fromkeys(r for p in spec.rows for r in present if fnmatch.fnmatchcase(r, p)))
     fig: plt.Figure
-    ax: plt.Axes
-    fig, ax = plt.subplots(figsize=(5.0, 3.4))
+    grid: List[List[plt.Axes]]
+    fig, grid = page.new_figure('half', page.plot_height(1, 2))
+    ax: plt.Axes = grid[0][0]
+    handles: List[Line2D] = []
     rid: str
     for rid in ids:
         f: pd.DataFrame = sub[sub['row'] == rid]
@@ -355,17 +376,19 @@ def true_place(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         cw: np.ndarray = np.cumsum(w[ok][order]) / w[ok].sum()
         t: pd.Series = tab[tab['row'] == rid].iloc[0]
         src: str = source_of(rid)
-        text: str = f'{source_label(src)}: {t["p50"]:.3f} [{t["p10"]:.3f}, {t["p90"]:.3f}]'
+        width_pt: float = TRUE_PLACE_REF_LW if rid == ref else TRUE_PLACE_LW
+        ax.step(xs, cw, where='post', color=source_colour(src), lw=width_pt)
+        handles.append(Line2D([], [], color=source_colour(src), lw=width_pt, label=source_label(src)))
+        values: Dict[str, object] = {'row': rid, 'p50': f'{t["p50"]:.3f}', 'p10': f'{t["p10"]:.3f}', 'p90': f'{t["p90"]:.3f}'}
         if rid != ref:
-            text += f'; overlap {t["overlap"]:.2f} [{t["overlap_lo"]:.2f}, {t["overlap_hi"]:.2f}]'
-        ax.step(xs, cw, where='post', color=source_colour(src), lw=TRUE_PLACE_REF_LW if rid == ref else TRUE_PLACE_LW, label=text)
+            values.update({'overlap': f'{t["overlap"]:.2f}', 'overlap_lo': f'{t["overlap_lo"]:.2f}', 'overlap_hi': f'{t["overlap_hi"]:.2f}'})
+        page.log_values(f'true_place{spec.tag}_{spec.recipe}', values)
     ax.axvline(float(tab.loc[tab['row'] == ref, 'p50'].iloc[0]), color=REFERENCE, ls='--', lw=0.8)
     ax.set_ylim(0.0, 1.0)
-    ax.set_xlabel(f'score at the true place ({feature_label(row_parts(ref)[0], dict(spec.labels))}: FM cosine, tile mean)')
-    ax.set_ylabel('share of the queries')
-    style_axes(ax)
-    ax.legend(loc='upper left', bbox_to_anchor=LEGEND_OUTSIDE, fontsize=LEGEND_FONT, frameon=False, title='median [p10, p90]', title_fontsize=LEGEND_FONT)
-    wrapped_suptitle(fig, f'The score at the true place by query domain, against the real photo ({source_label(source_of(ref))}) [{spec.recipe}]', 9)
-    path: Path = save_figure(fig, out / f'true_place{spec.tag}_{spec.recipe}', note=spec.notes)
+    ax.set_xlabel('score at true place')
+    ax.set_ylabel('share of queries (%)')
+    page.percent_axis(ax)
+    page.legend_below(fig, handles, ncol=min(LEGEND_COLUMNS, len(handles)))
+    path: Path = figure_check.save_checked(fig, out / f'true_place{spec.tag}_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path

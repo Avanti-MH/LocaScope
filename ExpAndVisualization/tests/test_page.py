@@ -252,6 +252,9 @@ def grid_checks(ck: Checks) -> None:
     ck.ok(raises_value_error(lambda: picture_grid('half', [[1]] * 4, [['x']] * 4, [0.0] * 4)), 'picture_grid: a grid over MAX_HEIGHT_IN raises')
     ck.ok(raises_value_error(lambda: picture_grid('half', [[1, 1]], [['x']], [0.0])), 'picture_grid: titles that do not match the rows raise')
     ck.ok(raises_value_error(lambda: picture_grid('nope', [[1]], [['x']], [0.0])), 'picture_grid: an unknown width raises')
+    ck.ok(raises_value_error(lambda: picture_grid('half', [[1]], [['x']], [0.0], title_loc='right')), 'picture_grid: an unknown title_loc raises')
+    centred: PictureGrid = picture_grid('half', [[1]], [['x']], [0.0], title_loc='center')
+    ck.ok(centred.axes[0][0].get_title(loc='center') == 'x', 'picture_grid: title_loc center puts the title in the centre')
     ck.ok(layout_report(plain.fig) == [], f'layout_report: a synthetic grid has no problem ({layout_report(plain.fig)})')
 
 
@@ -286,6 +289,11 @@ def scale_checks(ck: Checks) -> None:
     page.scale_bar(ax, 1.0, 'px')
     ck.ok(any(t.get_text() == '200 px' for t in ax.texts), f'scale_bar: the label reads 200 px ({[t.get_text() for t in ax.texts]})')
     ck.ok(ax.get_xlim() == (-0.5, 999.5), f'scale_bar: the limits stay ({ax.get_xlim()})')
+    other: Axes = page.new_figure('half', 2.0)[1][0][0]
+    other.imshow(np.zeros((10, 1000)))
+    page.picture(other)
+    page.scale_bar(other, 1.0, 'px', length=64.0)
+    ck.ok(any(t.get_text() == '64 px' for t in other.texts), f'scale_bar: a given length is the label ({[t.get_text() for t in other.texts]})')
 
 
 def log_checks(ck: Checks) -> None:

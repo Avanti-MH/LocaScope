@@ -35,7 +35,7 @@ from matplotlib.lines import Line2D      # noqa: E402
 from ExpAndVisualization.core.card.tables import ALL, TableSpec                                                # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                   # noqa: E402
 from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
-from ExpAndVisualization.core.figures import INK_SOFT, MARKER_PX, PX, FigureSpec, feature_label, figure, mark   # noqa: E402
+from ExpAndVisualization.core.figures import INK_SOFT, MARKER_PX, PX, FigureSpec, feature_label, figure, mark, marker_style   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                          # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.confusion_figures import CONFUSERS, PAIRS, SCORE_DIST     # noqa: E402  (the import registers the three figures)
 from ExpAndVisualization.domaingap_analysis.common.examples import Place, domain_picture, write_examples      # noqa: E402
@@ -199,19 +199,15 @@ def signal_r100(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             x: float = i + (-R100_DODGE if key == R100_CEILING else R100_DODGE)
             y: float = float(hit[R100_COLUMN].iloc[0])
             err: Tuple[float, float] = (y - float(hit[f'{R100_COLUMN}_lo'].iloc[0]), float(hit[f'{R100_COLUMN}_hi'].iloc[0]) - y)
-            if key == R100_REAL:
-                mark(ax, x, y, PHOTO_MARKER, colour, yerr=err, capsize=2.0, size=PHOTO_PX)
-            else:
-                ax.errorbar([x], [y], yerr=[[err[0]], [err[1]]], fmt='none', ecolor=colour, capsize=2.0, zorder=2)
-                ax.plot([x], [y], marker=PHOTO_MARKER, ls='', markersize=PHOTO_PX * PX, markerfacecolor='white', markeredgecolor=colour, markeredgewidth=1.2, zorder=3)
+            mark(ax, x, y, PHOTO_MARKER, colour, yerr=err, capsize=2.0, size=PHOTO_PX, filled=key == R100_REAL)
     ax.set_xlim(-0.6, len(R100_ORDER) - 0.4)
     ax.set_ylim(0.0, 1.02)
     ax.set_xticks(np.arange(len(R100_ORDER)))
     ax.set_xticklabels([feature_label(f, labels) for f in R100_ORDER], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
-    ax.set_ylabel('R@100')
-    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label='raw'),
-                             Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2,
-                                    label='aligned')]
+    ax.set_ylabel('R@100 (%)')
+    page.percent_axis(ax)
+    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, True), label='raw'),
+                             Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, False), label='aligned')]
     page.legend_below(fig, handles, ncol=2)
     notes: List[str] = list(spec.notes) + (['NOT DRAWN (no rank row): ' + ', '.join(missing)] if missing else [])
     path: Path = figure_check.save_checked(fig, out / 'signal_r100', note=notes)

@@ -16,8 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
-from locascope.core.FigureFile import save_figure  # noqa: E402
+from locascope.core.PlotStyle import style_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
 import matplotlib.pyplot as plt                                                      # noqa: E402
 from matplotlib.axes import Axes                                                     # noqa: E402
 from matplotlib.figure import Figure                                                 # noqa: E402
@@ -25,10 +24,15 @@ from matplotlib.lines import Line2D                                             
 from matplotlib.patches import Rectangle                                             # noqa: E402
 import numpy as np                                                                   # noqa: E402
 
+from ExpAndVisualization.core.figures import marker_style                              # noqa: E402
+from ExpAndVisualization.core import figure_check, page                              # noqa: E402
+from ExpAndVisualization.core.picture_grid import LABEL_IN, TICK_IN, PictureGrid, picture_grid   # noqa: E402
 from ExpAndVisualization.phasetiles import demo                                      # noqa: E402
 from ExpAndVisualization.phasetiles.demo import CFG, Pick                            # noqa: E402
 
 CHECK_TOL: float = 1e-6                          # the largest gap allowed between the best found here and the saved best
+LEGEND_BAND_IN: float = 0.25                     # the band under a picture grid that holds the figure legend
+MOVE_GAP_IN: float = 0.6                         # figure 2: the room between its two panels, for the plot's y tick labels and label
 
 
 class TileMoves:
@@ -65,90 +69,102 @@ class TileMoves:
 
 
 def fig_tile_zncc(out: Path, p: Pick, t: TileMoves, rows: int, cols: int) -> Path:
-    """1: the tiles' ZNCC maps, one colour scale."""
+    """1: the tiles' ZNCC maps, one colour scale. How to read it: one panel a tile, in the photo's layout: the tile's ZNCC with the crop's map in the true window, +-`t.r` cells
+    (`cell` px each) round the tile's rigid position (the tile where it is if the window is not scaled). Black plus = the rigid position, blue box = the +-pool_px box the tile may
+    move in, green dot = the best place in the box, red triangle = where stage 3's homography puts the tile. Each tile's ZNCC at the rigid position and at the best place is in the log."""
     cell: int = CFG.cell
     lo: float = float(np.nanmin(t.zncc))
     hi: float = float(np.nanmax(t.zncc))
-    panel_in: float = 2.7
-    ncol_legend: int = 4 if panel_in * cols >= 10.0 else 2
-    g: demo.PictureGrid = demo.picture_grid(
-        [[1] * min(cols, t.n - r * cols) for r in range(rows)], panel_in, 0.15, 0.1,
-        f'{p.role}: every tile\'s ZNCC with the crop\'s map in the true window ({CFG.cell} px cells; each panel +-{t.r} cells round the rigid '
-        f'position); panel titles: tile, ZNCC at the rigid position / best in the box',
-        [[f'tile {i}: {t.rigid_v[i]:.2f} / {t.best_v[i]:.2f}' for i in range(r * cols, min((r + 1) * cols, t.n))] for r in range(rows)],
-        [0.05] * rows, cbar=True, legend_in=0.3 * (4 // ncol_legend) + 0.1, title_size=9.0)
+    g: PictureGrid = picture_grid('full', [[1] * min(cols, t.n - r * cols) for r in range(rows)],
+                                  [[f'tile {i}' for i in range(r * cols, min((r + 1) * cols, t.n))] for r in range(rows)], [0.0] * rows, cbar=True, legend_in=LEGEND_BAND_IN, title_loc='center')
     fig: Figure = g.fig
     ax: List[List[Axes]] = g.axes
     im = None
+    values: Dict[str, object] = {}
     i: int
     for i in range(t.n):
         a: Axes = ax[i // cols][i % cols]
         im = a.imshow(t.zncc[i], cmap='viridis', vmin=lo, vmax=hi)
-        picture_axes(a)
-        demo.bare(a)
-        a.plot(t.r, t.r, '+', color=demo.C_RIGID, ms=14, mew=2)
-        a.add_patch(Rectangle((t.r - t.pr - 0.5, t.r - t.pr - 0.5), 2 * t.pr + 1, 2 * t.pr + 1, fill=False, ec=demo.C_TOP, lw=2))
-        a.plot(t.r + t.found_move[i, 0] / cell, t.r + t.found_move[i, 1] / cell, 'o', color=demo.C_FOUND, ms=8, mec='white')
-        a.plot(t.r + t.true_move[i, 0] / cell, t.r + t.true_move[i, 1] / cell, '^', color=demo.C_TRUE, ms=9, mec='white')
-    handles: List[Line2D] = [Line2D([], [], color=demo.C_RIGID, marker='+', ls='', ms=12, label='rigid position (window not scaled)'),
-                             Line2D([], [], color=demo.C_TOP, lw=2, label=f'+-pool_px = {CFG.pool_px} px box'),
-                             Line2D([], [], color=demo.C_FOUND, marker='o', ls='', label='best place in the box'),
-                             Line2D([], [], color=demo.C_TRUE, marker='^', ls='', label='where stage 3\'s homography puts the tile')]
-    fig.legend(handles=handles, loc='lower center', ncol=ncol_legend, fontsize=9, bbox_to_anchor=(0.5, 0.0))
-    fig.colorbar(im, cax=g.cbar, label='ZNCC')
-    path: Path = demo.save_checked(fig, out / f'1_{p.role}_tile_zncc')
+        page.picture(a)
+        a.plot(t.r, t.r, '+', ms=8, **marker_style(demo.C_RIGID, True))
+        a.add_patch(Rectangle((t.r - t.pr - 0.5, t.r - t.pr - 0.5), 2 * t.pr + 1, 2 * t.pr + 1, fill=False, ec=demo.C_TOP, lw=1.2))
+        a.plot(t.r + t.found_move[i, 0] / cell, t.r + t.found_move[i, 1] / cell, 'o', ms=4, **marker_style(demo.C_FOUND, True))
+        a.plot(t.r + t.true_move[i, 0] / cell, t.r + t.true_move[i, 1] / cell, '^', ms=4, **marker_style(demo.C_TRUE, True))
+        values[f'tile_{i}'] = f'rigid {t.rigid_v[i]:.2f}, best in the box {t.best_v[i]:.2f}'
+    handles: List[Line2D] = [Line2D([], [], marker='+', ls='', label='rigid', **marker_style(demo.C_RIGID, True)),
+                             Line2D([], [], color=demo.C_TOP, label='search box'),
+                             Line2D([], [], marker='o', ls='', label='box maximum', **marker_style(demo.C_FOUND, True)),
+                             Line2D([], [], marker='^', ls='', label='homography', **marker_style(demo.C_TRUE, True))]
+    fig.legend(handles=handles, loc='lower center', ncol=len(handles), bbox_to_anchor=(0.5, 0.0), frameon=False)
+    assert g.cbar is not None
+    page.colourbar(fig, im, g.cbar, 'ZNCC')
+    values['pool_px'] = CFG.pool_px
+    page.log_values(f'1_{p.role}_tile_zncc', values)
+    path: Path = figure_check.save_checked(fig, out / f'1_{p.role}_tile_zncc')
     plt.close(fig)
     return path
 
 
 def fig_tile_moves(out: Path, p: Pick, t: TileMoves) -> Path:
-    """2: the moves on the photo, and against the distance from its centre."""
+    """2: the moves on the photo, and against the distance from its centre. How to read it: (a) the turned photo, every tile's move from its rigid place drawn at its own length
+    (green arrow = the best place in the box, red arrow = the move by stage 3's homography, level px, black dot = the tile centre); (b) the length of each move against the distance
+    of the tile's centre from the photo's centre, the dashed line the radius of the box a tile may move in (`pool_px`)."""
     img: np.ndarray = demo.turned(p.photo, p.rotation)
     aspect: float = float(img.shape[0]) / float(img.shape[1])                      # the photo panel's height over its width
-    g: demo.PictureGrid = demo.picture_grid(
-        [[1, 1]], min(6.0, 7.0 / aspect), 0.95, demo.YAXIS_IN, f'{p.role}: tile moves',
-        [['each tile\'s move from its rigid place, drawn at its own length', 'move against distance of the tile\'s centre from the photo\'s centre']],
-        [demo.TICK_IN + demo.LABEL_IN], aspects=[[aspect, None]], legend_in=0.4)
+    g: PictureGrid = picture_grid('full', [[1, 1]], [['(a) tile moves', '(b) move by distance']], [TICK_IN + LABEL_IN], gap_in=MOVE_GAP_IN, aspects=[[aspect, None]],
+                                  legend_in=LEGEND_BAND_IN)
     fig: Figure = g.fig
     ax: List[Axes] = g.axes[0]
     ax[0].imshow(img)
-    picture_axes(ax[0])
+    page.picture(ax[0])
+    page.scale_bar(ax[0], 1.0, 'px')
     ax[0].quiver(t.centre[:, 0], t.centre[:, 1], t.found_move[:, 0], t.found_move[:, 1], angles='xy', scale_units='xy', scale=1, color=demo.C_FOUND, width=0.004)
     ax[0].quiver(t.centre[:, 0], t.centre[:, 1], t.true_move[:, 0], t.true_move[:, 1], angles='xy', scale_units='xy', scale=1, color=demo.C_TRUE, width=0.004)
-    ax[0].plot(t.centre[:, 0], t.centre[:, 1], '.', color=demo.C_RIGID, ms=5)
-    fig.legend(handles=[Line2D([], [], color=demo.C_FOUND, lw=3, label='found move (best place in the box, level px)'),
-                        Line2D([], [], color=demo.C_TRUE, lw=3, label='move by stage 3\'s homography (level px)'),
-                        Line2D([], [], color=demo.C_RIGID, marker='.', ls='', label='tile centre (rigid)')], fontsize=8, loc='lower center', ncol=3, bbox_to_anchor=(0.5, 0.0))
-    ax[0].set(xlabel='x (px)', ylabel='y (px)')
-    ax[1].plot(t.distance, np.hypot(*t.found_move.T), 'o', color=demo.C_FOUND, label='found move')
-    ax[1].plot(t.distance, np.hypot(*t.true_move.T), '^', color=demo.C_TRUE, label='homography\'s move')
-    ax[1].axhline(CFG.pool_px, color=demo.C_TOP, ls='--', label=f'pool_px = {CFG.pool_px} px')
-    ax[1].set(xlabel='distance from the photo\'s centre (px)', ylabel='|move| (level px)')
-    ax[1].legend(fontsize=8)
-    path: Path = demo.save_checked(fig, out / f'2_{p.role}_tile_moves')
+    ax[0].plot(t.centre[:, 0], t.centre[:, 1], '.', ms=4, **marker_style(demo.C_RIGID, True))
+    style_axes(ax[1])
+    ax[1].plot(t.distance, np.hypot(*t.found_move.T), 'o', ms=4, **marker_style(demo.C_FOUND, True))
+    ax[1].plot(t.distance, np.hypot(*t.true_move.T), '^', ms=4, **marker_style(demo.C_TRUE, True))
+    ax[1].axhline(CFG.pool_px, color=demo.C_TOP, ls='--')
+    ax[1].set(xlabel='distance from centre (px)', ylabel='move (px)')
+    fig.legend(handles=[Line2D([], [], color=demo.C_FOUND, marker='o', ms=4, label='found', **marker_style(demo.C_FOUND, True)),
+                        Line2D([], [], color=demo.C_TRUE, marker='^', ms=4, label='homography', **marker_style(demo.C_TRUE, True)),
+                        Line2D([], [], marker='.', ls='', label='tile centre', **marker_style(demo.C_RIGID, True)),
+                        Line2D([], [], color=demo.C_TOP, ls='--', label='pool radius')], loc='lower center', ncol=4, bbox_to_anchor=(0.5, 0.0), frameon=False)
+    page.log_values(f'2_{p.role}_tile_moves', {'pool_px': CFG.pool_px, 'tiles': t.n})
+    path: Path = figure_check.save_checked(fig, out / f'2_{p.role}_tile_moves')
     plt.close(fig)
     return path
 
 
 def fig_tile_best(out: Path, p: Pick, t: TileMoves, w: Dict[str, Any]) -> Path:
-    """3: each tile's rigid value, best value, and the same tile in the list's rank 1 window."""
+    """3: each tile's rigid value, best value, and the same tile in the list's rank 1 window. How to read it: one group of bars a tile (row-major): the ZNCC at the rigid
+    position, the best within +-pool_px in the true window (the number the window score averages) and, when the list's rank 1 is another window, the same tile's best in it;
+    the dashed lines are the bars' means (their values are in the log)."""
     x: np.ndarray = np.arange(t.n)
-    fig, ax = plt.subplots(figsize=(max(9, 0.7 * t.n), 6.2), layout='constrained')
-    bars: List[Tuple[str, np.ndarray, str]] = [('rigid position', t.rigid_v, demo.C_RIGID), ('best within +-pool_px (true window)', t.best_v, demo.C_FOUND)]
+    fig: Figure
+    grid: List[List[Axes]]
+    fig, grid = page.new_figure('full', page.plot_height(1, 1))
+    ax: Axes = grid[0][0]
+    bars: List[Tuple[str, np.ndarray, str]] = [('rigid', t.rigid_v, demo.C_RIGID), ('true window', t.best_v, demo.C_FOUND)]
     if tuple(w['tile_window']['top']) != tuple(w['tile_window']['true']):
-        bars.append((f'best within +-pool_px (rank 1 window, rotation {w["tile_window"]["top"][0]})', w['tile_moved']['top'].numpy()[:, t.r, t.r], demo.C_TOP))
+        bars.append(('rank 1 window', w['tile_moved']['top'].numpy()[:, t.r, t.r], demo.C_TOP))
     width: float = 0.8 / len(bars)
+    values: Dict[str, object] = {}
     k: int
     label: str
     v: np.ndarray
     colour: str
     for k, (label, v, colour) in enumerate(bars):
-        ax.bar(x + (k - (len(bars) - 1) / 2) * width, v, width, color=colour, label=f'{label}; mean {float(np.nanmean(v)):.3f}')
-        ax.axhline(float(np.nanmean(v)), color=colour, ls='--', lw=1.5)
-    ax.set(xticks=x, xlabel='tile (row-major)', ylabel='ZNCC')
-    fig.legend(*ax.get_legend_handles_labels(), fontsize=8, loc='outside lower center', ncol=1 if len(bars) > 2 else 2)
-    demo.suptitle(fig, f'{p.role}: each tile\'s ZNCC; the dashed line is the mean (the window score for the best bars)')
-    path: Path = demo.save_checked(fig, out / f'3_{p.role}_tile_best')
+        ax.bar(x + (k - (len(bars) - 1) / 2) * width, v, width, color=colour, label=label)
+        ax.axhline(float(np.nanmean(v)), color=colour, ls='--', lw=1.0)
+        values[f'mean_{label}'] = f'{float(np.nanmean(v)):.3f}'
+    if len(bars) > 2:
+        values['rank_1_window_rotation'] = w['tile_window']['top'][0]
+    ax.set(xticks=x, xlabel='tile', ylabel='ZNCC')
+    ax.tick_params(axis='x', labelsize=page.SMALL_PT)
+    page.legend_below(fig, ax.get_legend_handles_labels()[0], ncol=len(bars))
+    page.log_values(f'3_{p.role}_tile_best', values)
+    path: Path = figure_check.save_checked(fig, out / f'3_{p.role}_tile_best')
     plt.close(fig)
     return path
 

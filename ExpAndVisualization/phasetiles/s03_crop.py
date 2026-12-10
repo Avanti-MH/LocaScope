@@ -25,9 +25,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
-from locascope.core.FigureFile import save_figure  # noqa: E402
-import cv2                                                                           # noqa: E402
+import locascope.core.PlotStyle  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
+import cv2                                                                          # noqa: E402
 import matplotlib.pyplot as plt                                                      # noqa: E402
 from matplotlib.axes import Axes                                                     # noqa: E402
 from matplotlib.figure import Figure                                                 # noqa: E402
@@ -46,7 +45,9 @@ from locascope.core.stage2_retrieval.StageInterface import ROTATIONS, Candidate,
 from locascope.core.tiles.PatchingLib import PatchGrid                               # noqa: E402
 from locascope.core.tiles.TissueMask import TissueMask, TissueRegion                 # noqa: E402
 
+from ExpAndVisualization.core import figure_check, page                              # noqa: E402
 from ExpAndVisualization.core.evalsets.sets import EvalSetConfig, load_mask          # noqa: E402
+from ExpAndVisualization.core.picture_grid import PictureGrid, picture_grid   # noqa: E402
 
 from ExpAndVisualization.phasetiles import cropbox, demo                             # noqa: E402
 from ExpAndVisualization.phasetiles.demo import CFG, Pick                            # noqa: E402
@@ -57,6 +58,7 @@ REGION_PX: int = 1200                            # the picture of the regions' b
 CHECK_TOL_C: float = 1e-4                        # CHECK C: the tiles' mean best against the window score
 CFG_TILE_PX: int = demo.CFG.tile_size            # level px: one tile, the list's "at the true place"
 C_REGION: str = '#555555'                        # the outline of a stage 2 tissue region in figure 1
+LEGEND_BAND_IN: float = 0.25                     # the band under a picture grid that holds the figure legend
 
 
 @dataclasses.dataclass
@@ -191,8 +193,9 @@ def region_thumb(reader: SlideReader, rg: TissueRegion) -> Tuple[np.ndarray, flo
 
 def fig_crop(out: Path, p: Pick, reader: SlideReader, regions: List[TissueRegion], thumb: np.ndarray, sf: float, crop_l0: Tuple[int, int, float, float],
              cw: int, ch: int) -> Path:
-    """1: the box that holds the crop and every stage 2 tissue region it meets (their outlines numbered by index), with the crop, the true window and the
-    photo's footprint (left); the crop as read, with the photo's footprint and the true window (right)."""
+    """1: where the crop is. How to read it: (a) the box that holds the crop and every stage 2 tissue region it meets (outlined grey, numbered by index), with the crop (solid
+    blue), the true window (dashed blue, the photo's size unscaled) and the photo's footprint by stage 3's homography (red); (b) the crop as read, with the photo's footprint and the
+    true window. Each panel has its own scale bar, in level-0 px."""
     x0, y0, w0, h0 = crop_l0
     meets: List[Tuple[int, TissueRegion]] = [(k, r) for k, r in enumerate(regions)
                                              if r.x < x0 + w0 and r.x + r.w > x0 and r.y < y0 + h0 and r.y + r.h > y0]
@@ -207,13 +210,7 @@ def fig_crop(out: Path, p: Pick, reader: SlideReader, regions: List[TissueRegion
     img: np.ndarray = demo.turned(p.photo, p.rotation)
     ht, wt = int(img.shape[0]), int(img.shape[1])
     aspects: List[float] = [float(reg.shape[0]) / float(reg.shape[1]), float(thumb.shape[0]) / float(thumb.shape[1])]   # each panel is as tall as its picture
-    n_reg: int = len(meets)
-    g: demo.PictureGrid = demo.picture_grid(
-        [[1, 1]], min(6.5, 7.5 / max(aspects)), 0.2, 0.1,
-        f'{p.role}: {p.slide} index {p.index}; the crop is {cw} x {ch} px = {cw // CFG.cell} x {ch // CFG.cell} cells, margin {cropbox.MARGIN_PX} px',
-        [[f'the crop spans {n_reg} stage 2 tissue region{"" if n_reg == 1 else "s"} (outlined, numbered by index): the shown box is {shown.w:.0f} x {shown.h:.0f} '
-          f'level-0 px, at {1.0 / rf:.3g} level-0 px per pixel', f'the crop as read: level {p.level}, ds {p.ds:g}']],
-        [0.05], aspects=[aspects], legend_in=0.65)
+    g: PictureGrid = picture_grid('full', [[1, 1]], [['(a) tissue regions', '(b) crop']], [0.0], aspects=[aspects], legend_in=LEGEND_BAND_IN)
     fig: Figure = g.fig
     ax: List[Axes] = g.axes[0]
     ax[0].imshow(reg)
@@ -221,51 +218,54 @@ def fig_crop(out: Path, p: Pick, reader: SlideReader, regions: List[TissueRegion
     r: TissueRegion
     for k, r in meets:
         ax[0].add_patch(Rectangle(((r.x - origin[0]) * rf, (r.y - origin[1]) * rf), r.w * rf, r.h * rf, fill=False, ec=C_REGION, lw=1))
-        ax[0].text((r.x - origin[0]) * rf + 6, (r.y - origin[1]) * rf + 6, str(k), color=C_REGION, fontsize=10, va='top', clip_on=True)
-    ax[0].add_patch(Polygon((demo.box_corners(x0, y0, w0, h0) - origin) * rf, closed=True, fill=False, ec=demo.C_TOP, lw=2))
-    ax[0].add_patch(Polygon((foot_l0 - origin) * rf, closed=True, fill=False, ec=demo.C_TRUE, lw=2))
+        ax[0].text((r.x - origin[0]) * rf + 6, (r.y - origin[1]) * rf + 6, str(k), color=C_REGION, va='top', clip_on=True)
+    ax[0].add_patch(Polygon((demo.box_corners(x0, y0, w0, h0) - origin) * rf, closed=True, fill=False, ec=demo.C_TOP, lw=1.5))
+    ax[0].add_patch(Polygon((foot_l0 - origin) * rf, closed=True, fill=False, ec=demo.C_TRUE, lw=1.5))
     tw: float = wt * p.ds                                                         # the true window's size, level-0 px
     th: float = ht * p.ds
     ax[0].add_patch(Rectangle(((p.centre_l0[0] - tw / 2 - origin[0]) * rf, (p.centre_l0[1] - th / 2 - origin[1]) * rf), tw * rf, th * rf, fill=False,
-                              ec=demo.C_TOP, lw=2, ls='--'))
+                              ec=demo.C_TOP, lw=1.5, ls='--'))
     ax[1].imshow(thumb)
-    ax[1].add_patch(Polygon(demo.crop_px(foot_l0, x0, y0, p.ds) * sf, closed=True, fill=False, ec=demo.C_TRUE, lw=2))
+    ax[1].add_patch(Polygon(demo.crop_px(foot_l0, x0, y0, p.ds) * sf, closed=True, fill=False, ec=demo.C_TRUE, lw=1.5))
     c: np.ndarray = demo.crop_px(np.array([p.centre_l0]), x0, y0, p.ds)[0]
-    ax[1].add_patch(Rectangle(((c[0] - wt / 2) * sf, (c[1] - ht / 2) * sf), wt * sf, ht * sf, fill=False, ec=demo.C_TOP, lw=2, ls='--'))
-    handles: List[Line2D] = [Line2D([], [], color=C_REGION, lw=1, label='the stage 2 tissue regions the crop meets (index)'),
-                             Line2D([], [], color=demo.C_TOP, lw=2, label='the crop (solid); the true window, the photo\'s size unscaled (dashed)'),
-                             Line2D([], [], color=demo.C_TRUE, lw=2, label='the photo\'s footprint by stage 3\'s homography')]
-    fig.legend(handles=handles, fontsize=8, loc='lower center', ncol=2, bbox_to_anchor=(0.5, 0.0))
+    ax[1].add_patch(Rectangle(((c[0] - wt / 2) * sf, (c[1] - ht / 2) * sf), wt * sf, ht * sf, fill=False, ec=demo.C_TOP, lw=1.5, ls='--'))
+    handles: List[Line2D] = [Line2D([], [], color=C_REGION, lw=1, label='tissue regions'),
+                             Line2D([], [], color=demo.C_TOP, lw=1.5, label='crop'),
+                             Line2D([], [], color=demo.C_TOP, lw=1.5, ls='--', label='true window'),
+                             Line2D([], [], color=demo.C_TRUE, lw=1.5, label='photo footprint')]
+    fig.legend(handles=handles, loc='lower center', ncol=len(handles), bbox_to_anchor=(0.5, 0.0), frameon=False)
+    a: Axes
     for a in ax:
-        picture_axes(a)
-        demo.bare(a)
-    path: Path = demo.save_checked(fig, out / f'1_{p.role}_crop')
+        page.picture(a)
+    page.scale_bar(ax[0], 1.0 / rf, 'level-0 px')
+    page.scale_bar(ax[1], p.ds / sf, 'level-0 px')
+    page.log_values(f'1_{p.role}_crop', {'slide': p.slide, 'index': p.index, 'crop_px': f'{cw} x {ch}', 'crop_cells': f'{cw // CFG.cell} x {ch // CFG.cell}',
+                                         'margin_px': cropbox.MARGIN_PX, 'regions_met': len(meets), 'shown_box_level0_px': f'{shown.w:.0f} x {shown.h:.0f}',
+                                         'level0_px_per_pixel_left': f'{1.0 / rf:.3g}', 'level': p.level, 'ds': f'{p.ds:g}'})
+    path: Path = figure_check.save_checked(fig, out / f'1_{p.role}_crop')
     plt.close(fig)
     return path
 
 
 def fig_crop_map(out: Path, p: Pick, sheet: torch.Tensor, true_win: Tuple[int, int], hw: Tuple[int, int]) -> Path:
-    """2: the crop's phase map, one block: the three channels of each band as RGB, the true window drawn on it."""
+    """2: the crop's phase map, one block. How to read it: the three channels of each band as RGB ((v + 1) / 2), the true window (the photo's size) drawn on it in red; the scale
+    bar is in level px."""
     cell: int = CFG.cell
     ratio: float = float(sheet.shape[2]) / float(sheet.shape[1])
-    g: demo.PictureGrid = demo.picture_grid(
-        [[1] * len(CFG.freqs)], min(6.5, 7.5 * ratio), 0.2, demo.YAXIS_IN,
-        f'{p.role}: {p.slide} index {p.index}; phase map of the crop, one block (channels as RGB, (v + 1) / 2)',
-        [[f'f0={f0:g}' for f0 in CFG.freqs]], [demo.TICK_IN + demo.LABEL_IN], aspects=[[1.0 / ratio] * len(CFG.freqs)], legend_in=0.4)
+    g: PictureGrid = picture_grid('full', [[1] * len(CFG.freqs)], [[rf'$f_0 = {f0:g}$' for f0 in CFG.freqs]], [0.0], aspects=[[1.0 / ratio] * len(CFG.freqs)],
+                                  legend_in=LEGEND_BAND_IN, title_loc='center')
     fig: Figure = g.fig
     ax: List[Axes] = g.axes[0]
     b: int
     f0: float
     for b, f0 in enumerate(CFG.freqs):
         ax[b].imshow(demo.phase_rgb(sheet, b), extent=[0, sheet.shape[2] * cell, sheet.shape[1] * cell, 0])
-        ax[b].add_patch(Rectangle((true_win[1] * cell, true_win[0] * cell), hw[1], hw[0], fill=False, ec=demo.C_TRUE, lw=2))
-        ax[b].set_xlabel('x (level px)')
-        picture_axes(ax[b])
-    ax[0].set_ylabel('y (level px)')
-    ax[1].set_yticks([])
-    fig.legend(handles=[Line2D([], [], color=demo.C_TRUE, lw=2, label='the true window (the photo\'s size)')], fontsize=8, loc='lower center',
-               bbox_to_anchor=(0.5, 0.0))
-    path: Path = demo.save_checked(fig, out / f'2_{p.role}_crop_map')
+        ax[b].add_patch(Rectangle((true_win[1] * cell, true_win[0] * cell), hw[1], hw[0], fill=False, ec=demo.C_TRUE, lw=1.5))
+        page.picture(ax[b])
+    page.scale_bar(ax[0], 1.0, 'level px')
+    fig.legend(handles=[Line2D([], [], color=demo.C_TRUE, lw=1.5, label='true window')], loc='lower center', bbox_to_anchor=(0.5, 0.0), frameon=False)
+    page.log_values(f'2_{p.role}_crop_map', {'slide': p.slide, 'index': p.index, 'map_cells': f'{sheet.shape[2]} x {sheet.shape[1]}', 'cell_px': cell})
+    path: Path = figure_check.save_checked(fig, out / f'2_{p.role}_crop_map')
     plt.close(fig)
     return path
 

@@ -31,7 +31,7 @@ NET_COLS: Dict[str, str] = {'gpu_net': 'gpu_net_gb', 'host_net': 'host_net_gb'}
 METRICS: Tuple[str, ...] = ('time', 'gpu_net', 'host_net', f'accuracy:{CRITERION}')
 #: regime -> (x tick label of step k, x axis label): fixed size shrinks the box by 2^k, 1:1 grows the image to 896 x 2^k px
 HEAD_X: Dict[str, Tuple[Callable[[int], str], str]] = {
-    'fixedpx-own': (lambda k: f'{2 ** k}×', 'shrink of the box to 896 px (×)'), '1to1': (lambda k: f'{896 * 2 ** k}', 'box side = image side the matcher took (px)')}
+    'fixedpx-own': (lambda k: f'{2 ** k}', r'shrink ($\times$)'), '1to1': (lambda k: f'{896 * 2 ** k}', 'box side (px)')}
 REASON_SHORT: Dict[str, str] = {'mem': 'mem', 'index32': 'index32', 'time': 'time', 'slide': 'slide', 'cap': 'cap', 'error': 'error', 'read': 'read'}
 #: the meaning of each stop tag written at a line's end (`pred` is a `mem` whose box was not tried: the host memory was predicted over the cap)
 REASON_TEXT: Dict[str, str] = {

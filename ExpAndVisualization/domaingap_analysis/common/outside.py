@@ -11,7 +11,6 @@ farthest of 9 with probability 1/9 (`NULL_RATE`).
 from __future__ import annotations
 
 import re
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
@@ -30,7 +29,7 @@ from ExpAndVisualization.core.card.stats import nanmean, per_query, per_twin, tw
 from ExpAndVisualization.core.card.tables import ALL, TableSpec, counts_columns, population_arrays, population_gap, population_side, table   # noqa: E402
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
 from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
-from ExpAndVisualization.core.figures import INK_SOFT, MARKER_PX, MISSING_INK, PX, REFERENCE, FigureSpec, feature_label, figure, mark, marker_style   # noqa: E402
+from ExpAndVisualization.core.figures import INK_SOFT, MARKER_PX, PX, REFERENCE, FigureSpec, feature_label, figure, mark, marker_style   # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                              # noqa: E402
 from ExpAndVisualization.core.scorecache import MADE_BY                                                              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import interval_of, long_rows                            # noqa: E402
@@ -601,13 +600,6 @@ def frame_check(kind: str, spec: FigureSpec, fig: plt.Figure, marks: List[Tuple[
     if outside:
         plt.close(fig)
         raise ValueError(f'{kind}{spec.tag} [{spec.recipe}]: values outside the frame x {x0} .. {x1}, y {y0} .. {y1}: {"; ".join(outside)}')
-
-
-def red_lines(fig: plt.Figure, lines: List[str]) -> None:
-    """The lines that name what is not drawn, under the title in MISSING_INK; the top margin moves down for each wrapped line."""
-    text: str = '\n'.join(textwrap.fill(line, 160) for line in lines)
-    fig.subplots_adjust(top=0.87 - 0.025 * text.count('\n'))                     # room under the title for the red line(s)
-    fig.text(0.07, 0.952, text, ha='left', va='top', fontsize=8, color=MISSING_INK)
 
 
 @figure('z_plane')

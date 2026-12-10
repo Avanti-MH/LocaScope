@@ -3,7 +3,6 @@
 no statistic."""
 from __future__ import annotations
 
-import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -15,47 +14,46 @@ import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
+from ExpAndVisualization.core import figure_check, page                                                                      # noqa: E402
 from ExpAndVisualization.core.card.cells import row_parts                                                                    # noqa: E402
 from ExpAndVisualization.core.card.tables import ALL                                                                         # noqa: E402
 from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, HIT_K, SELECTIONS, TOP, Selection,   # noqa: E402
                                                      outcome_label)
-from locascope.core.FigureFile import save_figure                                                      # noqa: E402
-from ExpAndVisualization.core.figures import (INK, INK_SOFT, LEGEND_FONT, REFERENCE, FigureSpec, feature_label, figure, style_axes,   # noqa: E402
-                                              wrapped_suptitle)
+from ExpAndVisualization.core.figures import INK, REFERENCE, FigureSpec, feature_label, figure, font_safe, marker_style, source_label   # noqa: E402
+from ExpAndVisualization.core.picture_grid import EDGE_IN, GAP_IN, LINE_EM, ROW_GAP_IN, TITLE_PAD_IN, PictureGrid, picture_grid   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                                  # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.outside import ink_of, red_lines                                          # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.outside import ink_of                                                     # noqa: E402
 
 SCORE_DIST: str = 'score_dist'
 CONFUSERS: str = 'confusers'
 PAIRS: str = 'pairs'
 PAIR_FOUND: float = 0.5                         # a dot of the pairs figure is filled when the marking row's hit<DIST_K>_lattice is at least this
-PAIRS_IN: Tuple[float, float] = (8.2, 3.2)    # width of the three panels and height of a pair's row, inches
+PAIRS_ROW_IN: float = 1.90                      # the height of a pair's row, inches
+SCORE_ROW_IN: float = 1.30                      # the height of a feature's row of the distributions, inches
 PAIRS_DOT: float = 9.0                          # area of a dot of the pairs figure
 PAIRS_BINS: int = 20                            # bins of the neg_corr and top_overlap histograms
 PAIRS_HIST_ALPHA: float = 0.35                  # both histograms in INK at this alpha (neutral: they are not a feature's)
-PAIRS_TEXT_Y: float = -0.32                     # the quadrant counts below a scatter panel (axes fraction, under the x label), one a line
-PAIRS_TEXT_STEP: float = 0.11
 Y_FLOOR: float = 1e-6
 X_PAD: float = 0.5
 CONFUSER_INK: str = '#8c8c8c'
 FILL_ALPHA: float = 0.35
-PANEL_IN: Tuple[float, float] = (5.6, 2.3)      # width and height of a panel of the distributions, inches
-TILE_IN: float = 1.55                           # inches a tile in the examples figure
-TITLE_IN: float = 0.75                          # inches above a tile for its title
 UNREAD_GREY: int = 200                          # the grey of a tile that does not read
-TITLE_CHARS: int = 28                           # characters a line of a tile's title
-LABEL_TEXT: Dict[str, str] = {'true': 'true place', 'pool': 'pool', 'pool_wrong': 'pool, query turned {k}x90', 'pos_wrong': 'TRUE place, query turned {k}x90',
-                              'other_pos': "another photo's place", 'other_soft': "near another photo's place"}
+LABEL_TEXT: Dict[str, str] = {'true': 'true place', 'pool': 'pool', 'pool_wrong': 'pool, turned', 'pos_wrong': 'true place, turned',
+                              'other_pos': 'other photo', 'other_soft': 'near other photo'}
 #: (recipe, source) of a column of the distributions -> its title
-COLUMN_TITLES: Dict[Tuple[str, str], str] = {('turn-known', 'photo:H'): 'photo:H, turn-known: CEILING (aligned by H, turn known)',
-                                             ('realistic', 'photo:raw'): 'photo:raw, realistic: the conclusion (scale and turn unknown)'}
+COLUMN_TITLES: Dict[Tuple[str, str], str] = {('turn-known', 'photo:H'): 'aligned', ('realistic', 'photo:raw'): 'raw'}
 
 
 @figure(SCORE_DIST)
 def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file, `score_dist.png`: a row per feature of `spec.rows` (in the order of appearance), a column per (recipe, source) of
-    `spec.columns`; each panel the shares of the true place (the feature's colour) and of the confusers (grey) over z, log y, the rank-DIST_K line (median over queries, band =
-    quartiles) and R@DIST_K_lattice read from the rank tables of long.tsv. A (feature, column) without rows is not drawn and is named in red."""
+    """How to read it: one file, `score_dist.png`, a row per feature of `spec.rows` (in the order of appearance, the row's y label), a column per (recipe, source) of
+    `spec.columns` (`aligned` = the photo aligned by H, turn known, the ceiling: the geometry removed; `raw` = the photo as it is, scale and turn unknown); each panel the shares
+    of the true place (the feature's colour) and of the confusers (grey) over z = (s - mu_q) / sd_q against the query's own negatives (the recipe's weighted mean and sd), y = the
+    share of a query's mass (each query 1; the true place weighted as R@DIST_K_lattice), log; the dashed line is the rank-DIST_K line (the median over queries of each query's own
+    line; the band = the quartiles). A true place with z at or above its query's own rank-DIST_K line ranks within about DIST_K (with non-whole weights the line is off by the weight of
+    one pool tile); z outside the end of DIST_EDGES is counted in the end bins; shares below Y_FLOOR are not visible. R@DIST_K_lattice (read from the rank tables of long.tsv, with
+    its interval) and the number of queries of each panel are printed in the log. More rows than a page holds go to further pages, `score_dist_p2.png` ... A (feature, column)
+    without rows is not drawn and is named in the red note under the figure."""
     labels: Dict[str, str] = dict(spec.labels)
     features: List[str] = list(dict.fromkeys(row_parts(r)[0] for r in spec.rows))
     rid_of: Dict[Tuple[str, str], str] = {(row_parts(r)[0], row_parts(r)[2]): r for r in spec.rows}
@@ -65,160 +63,157 @@ def score_dist_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     shown: pd.DataFrame = sub[sub['share'] > 0]
     x0: float = float(shown['bin_lo'].min()) - X_PAD if len(shown) else float(DIST_EDGES[0])
     x1: float = float(shown['bin_hi'].max()) + X_PAD if len(shown) else float(DIST_EDGES[-1])
-    fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(features), len(spec.columns), figsize=(PANEL_IN[0] * len(spec.columns), PANEL_IN[1] * len(features)), squeeze=False, sharex=True, sharey=True)
-    fig.subplots_adjust(left=0.08, right=0.98, top=0.96, bottom=0.05, wspace=0.06, hspace=0.14)
     missing: List[str] = []
-    ri: int
-    f: str
-    for ri, f in enumerate(features):
-        ci: int
-        recipe: str
-        source: str
-        for ci, (recipe, source) in enumerate(spec.columns):
-            ax: plt.Axes = axes[ri][ci]
-            style_axes(ax)
-            ax.set_yscale('log')
-            ax.set_ylim(Y_FLOOR, 1.0)
-            ax.set_xlim(x0, x1)
-            if ri == 0:
-                ax.set_title(COLUMN_TITLES.get((recipe, source), f'{source}, {recipe}'), fontsize=9)
-            if ci == 0:
-                ax.set_ylabel(f'{feature_label(f, labels)}\nshare (log)', fontsize=8)
-            if ri == len(features) - 1:
-                ax.set_xlabel('z = (s - mu_q) / sd_q', fontsize=8)
-            rid: Optional[str] = rid_of.get((f, source))
-            cell: pd.DataFrame = sub[(sub['row'] == rid) & (sub['recipe'] == recipe)]
-            if not len(cell):
-                missing.append(f'{feature_label(f, labels)} {source} {recipe}')
-                continue
-            kind: str
-            colour: str
-            for kind, colour in (('confuser', CONFUSER_INK), ('positive', ink_of(f))):
-                k: pd.DataFrame = cell[cell['kind'] == kind].sort_values('bin_lo')
-                edges: np.ndarray = np.append(k['bin_lo'].to_numpy(dtype=np.float64), float(k['bin_hi'].iloc[-1]))
-                y: np.ndarray = np.maximum(k['share'].to_numpy(dtype=np.float64), Y_FLOOR)
-                steps: np.ndarray = np.append(y, y[-1])
-                ax.fill_between(edges, Y_FLOOR, steps, step='post', color=colour, alpha=FILL_ALPHA, lw=0.0, zorder=2)
-                ax.step(edges, steps, where='post', color=colour, lw=0.9, zorder=3)
-            first: pd.Series = cell.iloc[0]
-            if np.isfinite(float(first['t100_p50'])):
-                ax.axvspan(float(first['t100_p25']), float(first['t100_p75']), color=REFERENCE, alpha=0.15, lw=0.0, zorder=1)
-                ax.axvline(float(first['t100_p50']), color=REFERENCE, ls='--', lw=1.0, zorder=4)
-            hit: pd.DataFrame = ranks[recipe][(ranks[recipe]['row'] == rid) & (ranks[recipe]['col'] == ALL)]
-            text: str = f'n = {int(first["n_queries"])}'
-            if len(hit):
-                text = f'{column} {float(hit[column].iloc[0]):.3f} [{float(hit[f"{column}_lo"].iloc[0]):.3f}, {float(hit[f"{column}_hi"].iloc[0]):.3f}]  {text}'
-            ax.text(0.01, 0.97, text, transform=ax.transAxes, ha='left', va='top', fontsize=7, color=INK, zorder=5)
-    if missing:
-        red_lines(fig, ['NOT DRAWN (no scores): ' + ', '.join(missing)])
-    wrapped_suptitle(fig, f'Score of the true place (colour) and of the confusers (grey) per signal: x = z = (s - mu_q) / sd_q against the query\'s own negatives (the '
-                          f'recipe\'s weighted mean and sd), y = share of a query\'s mass (each query 1; the true place weighted as R@{DIST_K}_lattice), log; dashed = rank '
-                          f'{DIST_K} (median over queries of each query\'s own line; band = quartiles)', 10)
-    note: str = (f'A true place with z at or above its query\'s own rank-{DIST_K} line ranks within about {DIST_K} (with non-whole weights the line is off by the weight of one '
-                 f'pool tile); the exact share is {column} in the panel. z outside [{DIST_EDGES[0]:g}, {DIST_EDGES[-1]:g}] is counted in the end bins. Shares below {Y_FLOOR:g} '
-                 'are not visible.')
-    fig.text(0.08, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=7, color=INK_SOFT)
-    path: Path = save_figure(fig, out / SCORE_DIST, note=spec.notes)
-    plt.close(fig)
-    return path
+    slices: List[range] = page.page_slices(len(features), SCORE_ROW_IN, page.PLOT_BASE_IN)
+    stems: List[Path] = page.page_stems(out / SCORE_DIST, len(slices))
+    first: Optional[Path] = None
+    pi: int
+    rng: range
+    for pi, rng in enumerate(slices):
+        fig: plt.Figure
+        axes: List[List[plt.Axes]]
+        fig, axes = page.new_figure('full', page.PLOT_BASE_IN + SCORE_ROW_IN * len(rng), nrows=len(rng), ncols=len(spec.columns), sharex=True, sharey=True)
+        ri: int
+        for ri in range(len(rng)):
+            f: str = features[rng[ri]]
+            ci: int
+            recipe: str
+            source: str
+            for ci, (recipe, source) in enumerate(spec.columns):
+                ax: plt.Axes = axes[ri][ci]
+                ax.set_yscale('log')
+                ax.set_ylim(Y_FLOOR, 1.0)
+                ax.set_xlim(x0, x1)
+                if ri == len(rng) - 1:
+                    ax.set_xlabel(r'$z$')
+                rid: Optional[str] = rid_of.get((f, source))
+                cell: pd.DataFrame = sub[(sub['row'] == rid) & (sub['recipe'] == recipe)]
+                if not len(cell):
+                    missing.append(f'{feature_label(f, labels)} {source} {recipe}')
+                    continue
+                kind: str
+                colour: str
+                for kind, colour in (('confuser', CONFUSER_INK), ('positive', ink_of(f))):
+                    k: pd.DataFrame = cell[cell['kind'] == kind].sort_values('bin_lo')
+                    edges: np.ndarray = np.append(k['bin_lo'].to_numpy(dtype=np.float64), float(k['bin_hi'].iloc[-1]))
+                    y: np.ndarray = np.maximum(k['share'].to_numpy(dtype=np.float64), Y_FLOOR)
+                    steps: np.ndarray = np.append(y, y[-1])
+                    ax.fill_between(edges, Y_FLOOR, steps, step='post', color=colour, alpha=FILL_ALPHA, lw=0.0, zorder=2)
+                    ax.step(edges, steps, where='post', color=colour, lw=0.9, zorder=3)
+                head: pd.Series = cell.iloc[0]
+                if np.isfinite(float(head['t100_p50'])):
+                    ax.axvspan(float(head['t100_p25']), float(head['t100_p75']), color=REFERENCE, alpha=0.15, lw=0.0, zorder=1)
+                    ax.axvline(float(head['t100_p50']), color=REFERENCE, ls='--', lw=1.0, zorder=4)
+                hit: pd.DataFrame = ranks[recipe][(ranks[recipe]['row'] == rid) & (ranks[recipe]['col'] == ALL)]
+                values: Dict[str, object] = {'feature': feature_label(f, labels), 'column': COLUMN_TITLES.get((recipe, source), source_label(source)), 'n': int(head['n_queries'])}
+                if len(hit):
+                    values[column] = f'{float(hit[column].iloc[0]):.3f} [{float(hit[f"{column}_lo"].iloc[0]):.3f}, {float(hit[f"{column}_hi"].iloc[0]):.3f}]'
+                page.log_values(SCORE_DIST, values)
+            axes[ri][0].set_ylabel(feature_label(f, labels))
+        page.grid_headers(axes, [COLUMN_TITLES.get((recipe, source), source_label(source)) for recipe, source in spec.columns], [])
+        fig.supylabel('share (%)', fontsize=page.FONT_PT)
+        page.percent_axis(axes[0][0], decimals=None)
+        saved: Path = figure_check.save_checked(fig, stems[pi], note=list(spec.notes) + (['NOT DRAWN (no scores): ' + ', '.join(missing)] if missing else []))
+        first = first if first is not None else saved
+        plt.close(fig)
+    if first is None:
+        raise ValueError(f'{SCORE_DIST}: no feature in spec.rows')
+    return first
 
 
 @figure(PAIRS)
 def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """`pairs_<recipe>.png`: a row of panels per pair of signals (A, B; the pairs of `frame`, in its order) three panels: (scatter) x = z of A, y = z of B,
-    one dot a query, dashed lines at the medians of the queries' own rank-DIST_K lines (the four quadrants; below the panel, under its x label, the counts and, on a second line,
-    'neither' with how many of them the marking row finds), a dot filled dark when the marking row (hit<DIST_K>_lattice >= PAIR_FOUND) finds the place, hollow grey when not; (histograms) neg_corr and
-    top_overlap of the queries in one neutral grey, the median printed. Draws the frame of `core.card.confusion.pair_frame`; computes no statistic but the counts and medians printed. Returns the path
-    (`out` when the frame has no row of the recipe)."""
+    """How to read it: `pairs_<recipe>.png`, a row of panels per pair of signals (A, B; the pairs of `frame`, in its order; the title of the row is `A vs B`), three panels:
+    (scatter) x = z of A, y = z of B against the query's own negatives, one dot a query; the dashed lines are the medians of the queries' own rank-DIST_K lines, so the quadrants
+    are: both signals within rank DIST_K, one of them, neither (the counts use each query's own rank line; the dashed lines are only their medians, so dots near a line may sit in
+    another quadrant than they are counted in). A dot is filled dark when the marking row (hit<DIST_K>_lattice >= PAIR_FOUND) finds the place, hollow grey when not. (histograms)
+    neg_corr = the weighted Pearson correlation, over the query's own negatives, of A's and B's scores; top_overlap = the share of the confusers above the rank-100 line that both
+    signals share, by weight; both in one neutral grey. Low = A and B are fooled by different places; neg_corr near 1 = the same confusers (combining only averages noise). The
+    quadrant counts (both / A only / B only / neither, and how many of the neither the marking row finds) and the medians of the histograms are printed in the log. Real photos:
+    it describes, it does not select the signals. Draws the frame of `core.card.confusion.pair_frame`; computes no statistic but the counts and medians printed. More pairs than a
+    page holds go to further pages, `pairs_<recipe>_p2.png` ... Returns the path of the first page (`out` when the frame has no row of the recipe)."""
     labels: Dict[str, str] = dict(spec.labels)
     data: pd.DataFrame = frame[frame['recipe'] == spec.recipe]
     if not len(data):
         print(f'{PAIRS} [{spec.recipe}]: no pair rows; no figure', flush=True)
         return out
     pairs: List[Tuple[str, str]] = list(dict.fromkeys(zip(data['a_row'], data['b_row'])))
-    n_cols: int = 3
-    fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(pairs), n_cols, figsize=(PAIRS_IN[0], PAIRS_IN[1] * len(pairs)), squeeze=False,
-                             gridspec_kw={'width_ratios': [2.2, 1.0, 1.0]})
-    fig.subplots_adjust(left=0.05, right=0.99, top=0.95, bottom=0.07, wspace=0.32, hspace=0.95)
+    stem: str = f'{PAIRS}_{spec.recipe}'
+    slices: List[range] = page.page_slices(len(pairs), PAIRS_ROW_IN, page.PLOT_BASE_IN + page.LEGEND_ROW_IN)
+    stems: List[Path] = page.page_stems(out / stem, len(slices))
+    handles: List[Line2D] = [Line2D([], [], marker='o', ls='', markersize=5, **marker_style(INK, True), label='found'),
+                             Line2D([], [], marker='o', ls='', markersize=5, **marker_style(CONFUSER_INK, False), label='not found'),
+                             Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=f'rank-{DIST_K} line')]
+    first: Optional[Path] = None
     pi: int
-    a_row: str
-    b_row: str
-    for pi, (a_row, b_row) in enumerate(pairs):
-        fa: str = row_parts(a_row)[0]
-        fb: str = row_parts(b_row)[0]
-        sub: pd.DataFrame = data[(data['a_row'] == a_row) & (data['b_row'] == b_row)]
-        ax: plt.Axes = axes[pi][0]
-        style_axes(ax)
-        title: str = f'{feature_label(fa, labels)} (x) and {feature_label(fb, labels)} (y)'
-        ax.set_title(title, fontsize=8, loc='left')
-        ax.set_xlabel(f'z of {feature_label(fa, labels)}', fontsize=7)
-        ax.set_ylabel(f'z of {feature_label(fb, labels)}', fontsize=7)
-        if not len(sub):
-            ax.text(0.5, 0.5, 'no queries', transform=ax.transAxes, ha='center', va='center', fontsize=8, color=INK)
-            continue
-        x: np.ndarray = sub['z_a'].to_numpy(np.float64)
-        y: np.ndarray = sub['z_b'].to_numpy(np.float64)
-        tx: float = float(sub['t100_a'].median())
-        ty: float = float(sub['t100_b'].median())
-        found: np.ndarray = sub['hit_p'].to_numpy(np.float64) >= PAIR_FOUND
-        wt: np.ndarray = sub['qweight'].to_numpy(np.float64)
-        ax.scatter(x[~found], y[~found], s=PAIRS_DOT, facecolors='none', edgecolors=CONFUSER_INK, linewidths=0.6, zorder=2)
-        ax.scatter(x[found], y[found], s=PAIRS_DOT, color=INK, linewidths=0.0, zorder=3)
-        ax.axvline(tx, color=REFERENCE, ls='--', lw=1.0, zorder=1)
-        ax.axhline(ty, color=REFERENCE, ls='--', lw=1.0, zorder=1)
-        a_ok: np.ndarray = x >= tx
-        b_ok: np.ndarray = y >= ty
-        neither: np.ndarray = ~a_ok & ~b_ok
-        # below the panel, under the x label: the counts of the four quadrants, then the neither line (inside the panel they lay over the dots)
-        counts: List[str] = [f'both: {float(wt[a_ok & b_ok].sum()):g}', f'{feature_label(fa, labels)} only: {float(wt[a_ok & ~b_ok].sum()):g}',
-                             f'{feature_label(fb, labels)} only: {float(wt[~a_ok & b_ok].sum()):g}']
-        below: List[str] = ['   '.join(counts), f'neither: {float(wt[neither].sum()):g}, found by the P group: {float(wt[neither & found].sum()):g}']
-        li: int
-        line: str
-        for li, line in enumerate(below):
-            ax.text(0.0, PAIRS_TEXT_Y - PAIRS_TEXT_STEP * li, line, transform=ax.transAxes, ha='left', va='top', fontsize=6.5, color=INK)
-        col: str
-        ci: int
-        for ci, (col, name) in enumerate((('neg_corr', 'neg_corr'), ('top_overlap', 'top_overlap'))):
-            hx: plt.Axes = axes[pi][1 + ci]
-            style_axes(hx)
-            vals: np.ndarray = sub[col].to_numpy(np.float64)
-            shown: np.ndarray = np.isfinite(vals)
-            vals = vals[shown]
-            hx.hist(vals, weights=wt[shown], bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=INK, alpha=PAIRS_HIST_ALPHA)
-            hx.set_xlabel(name, fontsize=7)
-            hx.set_title(f'median {float(np.median(vals)):.2f}' if len(vals) else 'no value', fontsize=7, loc='left')
-            if ci == 0:
-                hx.set_ylabel('queries', fontsize=7)
-    handles: List[Line2D] = [Line2D([], [], marker='o', ls='', markersize=5, markerfacecolor=INK, markeredgecolor=INK, label=f'found by the P group (hit{DIST_K}_lattice >= {PAIR_FOUND:g})'),
-                             Line2D([], [], marker='o', ls='', markersize=5, markerfacecolor='none', markeredgecolor=CONFUSER_INK, label='not found by the P group'),
-                             Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=f'median of the queries\' own rank-{DIST_K} lines')]
-    fig.legend(handles=handles, loc='lower center', ncol=3, fontsize=LEGEND_FONT, frameon=False)
-    wrapped_suptitle(fig, f'Are two signals complementary? [{spec.recipe}] A dot is one query: x = z of A\'s, y = z of B\'s true place against the query\'s own negatives; the dashed '
-                          f'lines are the medians of the queries\' own rank-{DIST_K} lines, so the quadrants are: both signals within rank {DIST_K}, one of them, neither. neg_corr = the '
-                          'weighted Pearson correlation, over the query\'s own negatives, of A\'s and B\'s scores; top_overlap = the share of the confusers above the rank-100 line that both signals share, by weight. '
-                          'Low = A and B are fooled by different places (complementary information); neg_corr near 1 = the same confusers (combining only averages noise). '
-                          'The counts use each query\'s own rank-100 line; the dashed lines are only their medians, so dots near a line may sit in another quadrant than they are counted in. '
-                          'Real photos: describes, does not select the signals.', 10)
-    path: Path = save_figure(fig, out / f'{PAIRS}_{spec.recipe}', note=spec.notes)
-    plt.close(fig)
-    return path
-
-
-def tile_title(text: str) -> str:
-    """The lines of a tile's title, each wrapped to the tile's width."""
-    return '\n'.join(textwrap.fill(line, TITLE_CHARS) for line in text.split('\n'))
+    rng: range
+    for pi, rng in enumerate(slices):
+        fig: plt.Figure
+        axes: List[List[plt.Axes]]
+        fig, axes = page.new_figure('full', page.PLOT_BASE_IN + PAIRS_ROW_IN * len(rng) + page.LEGEND_ROW_IN, nrows=len(rng), ncols=3, gridspec_kw={'width_ratios': [2.2, 1.0, 1.0]})
+        ri: int
+        for ri in range(len(rng)):
+            a_row: str
+            b_row: str
+            a_row, b_row = pairs[rng[ri]]
+            fa: str = row_parts(a_row)[0]
+            fb: str = row_parts(b_row)[0]
+            sub: pd.DataFrame = data[(data['a_row'] == a_row) & (data['b_row'] == b_row)]
+            ax: plt.Axes = axes[ri][0]
+            ax.set_title(f'{feature_label(fa, labels)} vs {feature_label(fb, labels)}')
+            ax.set_xlabel(rf'$z$, {feature_label(fa, labels)}')
+            ax.set_ylabel(rf'$z$, {feature_label(fb, labels)}')
+            if not len(sub):
+                ax.text(0.5, 0.5, 'no queries', transform=ax.transAxes, ha='center', va='center', color=INK)
+                continue
+            x: np.ndarray = sub['z_a'].to_numpy(np.float64)
+            y: np.ndarray = sub['z_b'].to_numpy(np.float64)
+            tx: float = float(sub['t100_a'].median())
+            ty: float = float(sub['t100_b'].median())
+            found: np.ndarray = sub['hit_p'].to_numpy(np.float64) >= PAIR_FOUND
+            wt: np.ndarray = sub['qweight'].to_numpy(np.float64)
+            ax.scatter(x[~found], y[~found], s=PAIRS_DOT, facecolors='none', edgecolors=CONFUSER_INK, linewidths=page.MARKER_EDGE_PT, zorder=2)
+            ax.scatter(x[found], y[found], s=PAIRS_DOT, facecolors=INK, edgecolors=INK, linewidths=page.MARKER_EDGE_PT, zorder=3)
+            ax.axvline(tx, color=REFERENCE, ls='--', lw=1.0, zorder=1)
+            ax.axhline(ty, color=REFERENCE, ls='--', lw=1.0, zorder=1)
+            a_ok: np.ndarray = x >= tx
+            b_ok: np.ndarray = y >= ty
+            neither: np.ndarray = ~a_ok & ~b_ok
+            values: Dict[str, object] = {'pair': f'{feature_label(fa, labels)} vs {feature_label(fb, labels)}', 'both': f'{float(wt[a_ok & b_ok].sum()):g}',
+                                         'A_only': f'{float(wt[a_ok & ~b_ok].sum()):g}', 'B_only': f'{float(wt[~a_ok & b_ok].sum()):g}', 'neither': f'{float(wt[neither].sum()):g}',
+                                         'neither_found': f'{float(wt[neither & found].sum()):g}'}
+            col: str
+            ci: int
+            for ci, col in enumerate(('neg_corr', 'top_overlap')):
+                hx: plt.Axes = axes[ri][1 + ci]
+                vals: np.ndarray = sub[col].to_numpy(np.float64)
+                shown: np.ndarray = np.isfinite(vals)
+                vals = vals[shown]
+                hx.hist(vals, weights=wt[shown], bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=INK, alpha=PAIRS_HIST_ALPHA)
+                hx.set_xlabel(font_safe(col))
+                if ci == 0:
+                    hx.set_ylabel('queries')
+                values[f'median_{col}'] = f'{float(np.median(vals)):.2f}' if len(vals) else 'none'
+            page.log_values(stem, values)
+        page.legend_below(fig, handles, ncol=3)
+        saved: Path = figure_check.save_checked(fig, stems[pi], note=spec.notes)
+        first = first if first is not None else saved
+        plt.close(fig)
+    if first is None:
+        raise ValueError(f'{PAIRS}: no pair in the frame')
+    return first
 
 
 @figure(CONFUSERS)
 def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """One file, `confusers<tag>_<recipe>.png`, from the frame rows of its own `select`: a row per chosen query (the outcomes of the strategy, then the draws; an empty outcome is a row that
-    says none; the query's title says how it was chosen), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. A candidate scored against the query turned k times is shown
-    turned back (np.rot90(tile, -k)): in the query's direction. Returns the path (`out` when nothing is drawn)."""
+    """How to read it: one file, `confusers<tag>_<recipe>.png`, from the frame rows of its own `select`: a row per chosen query (the outcomes of the strategy, then the draws; an
+    empty outcome is a row that says `none`), the columns the query tile (its title `#<index>` is the query's index in its slide), the true place and per row id of `spec.rows` its
+    top TOP confusers (the title colour is the signal's, `ink_of`; the title says what the tile is: the true place, a pool tile, another photo's place, a place near another photo's
+    place, each turned when the candidate was scored against the query turned). A candidate scored against the query turned k times is shown turned back (np.rot90(tile, -k)): in
+    the query's direction. A tile that cannot be read says `does not read`. Strata = hit or miss (centre-aligned rank <= HIT_K) per signal; a confuser within the set's `same_place`
+    of a higher one is skipped (distinct places). The slide, the way the query was chosen, the stratum, z, rank and turns of each tile, the strategy's rule and the counts that
+    qualify are printed in the log. More rows than a page holds go to further pages, `confusers<tag>_<recipe>_p2.png` ... Returns the path of the first page (`out` when nothing is
+    drawn)."""
     from ExpAndVisualization.core.contract import TILE                                                     # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.context import QueryContext, load_geometry, read_tiles  # noqa: PLC0415  (datasets needs locascope)
     from ExpAndVisualization.core.evalsets.queries import tile_queries                                      # noqa: PLC0415
@@ -241,6 +236,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     n_cols: int = 2 + len(rids) * TOP
     blank: np.ndarray = np.full((TILE, TILE, 3), UNREAD_GREY, dtype=np.uint8)
     sub: pd.DataFrame = data
+    stem: str = f'{CONFUSERS}{spec.tag}_{spec.recipe}'
     lines: List[Tuple[str, Optional[int]]] = []                 # (outcome, draw); draw None: the outcome has no query
     counts: Dict[str, int] = {}                                 # outcome label -> how many queries qualify
     outcome: Tuple[bool, ...]
@@ -249,81 +245,94 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         draws: List[int] = sorted(int(d) for d in sub.loc[sub['outcome'] == name, 'draw'].unique())
         lines += [(name, d) for d in draws] if draws else [(name, None)]
         counts[name] = int(sub.loc[sub['outcome'] == name, 'stratum_n'].iloc[0]) if draws else 0
-    fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(lines), n_cols, figsize=(TILE_IN * n_cols, (TILE_IN + TITLE_IN) * len(lines)), squeeze=False)
-    fig.subplots_adjust(left=0.01, right=0.99, top=1.0 - TITLE_IN / ((TILE_IN + TITLE_IN) * len(lines)), bottom=0.01, wspace=0.06, hspace=TITLE_IN / TILE_IN)
-    ax: plt.Axes
-    for ax in axes.ravel():
-        ax.axis('off')
-    li: int
-    draw: Optional[int]
-    for li, (name, draw) in enumerate(lines):
-        if draw is None:
-            axes[li][0].text(0.0, 0.5, f'{name}: none', transform=axes[li][0].transAxes, ha='left', va='center', fontsize=8, color=INK)
-            continue
-        got: pd.DataFrame = sub[(sub['outcome'] == name) & (sub['draw'] == draw)]
-        qid: str = str(got['qid'].iloc[0])
-        q: pd.Series = es.queries[es.queries['qid'].astype(str) == qid].iloc[0]
-        reader: Any = open_slide(str(q['slide']), es.slide_dataset)
-        made: Any = tile_queries(QueryContext(q, reader, load_geometry(q, reader, es.photos)), [source])[source]
-        cand: pd.DataFrame = got.drop_duplicates(['row', 'slot']).set_index(['row', 'slot'])
-        true_key: Optional[Tuple[str, int]] = next(((r, 0) for r in rids if (r, 0) in cand.index), None)       # the first row id that has the true place
-        wanted: List[Tuple[str, int]] = ([] if true_key is None else [true_key]) + [(r, s) for r in rids for s in range(1, TOP + 1)]     # the true place, then each row's confusers
-        present: List[Tuple[str, int]] = [key for key in wanted if key in cand.index]
-        yx: np.ndarray = np.array([[float(cand.loc[key, 'top']), float(cand.loc[key, 'left'])] for key in present], dtype=np.float64)
-        tiles: Dict[Tuple[str, int], np.ndarray] = {}
-        readable: Dict[Tuple[str, int], bool] = {}
-        start: int
-        batch: np.ndarray
-        ok: np.ndarray
-        for start, batch, ok in read_tiles(reader, yx, int(q['level']), float(q['ds']), TILE):
-            j: int
-            for j in range(len(batch)):
-                readable[present[start + j]] = bool(ok[j])
-                tiles[present[start + j]] = batch[j] if ok[j] else blank
-        # the query
-        axes[li][0].imshow(blank if made is None else made[0])
-        head: str = 'query\n' if li == 0 else ''
-        axes[li][0].set_title(tile_title(f'{head}{str(q["slide"])[:8]} #{int(q["index"])}\n{name}\n{got["chosen"].iloc[0]}: {draw + 1} of {int(got["stratum_n"].iloc[0])}'
-                                         + ('' if made is not None else '\nno query tile')), fontsize=6, color=INK)
-        # the true place: one line of z and rank a row id, in the feature's colour
-        if true_key is None:
-            axes[li][1].text(0.5, 0.5, 'no true place', transform=axes[li][1].transAxes, ha='center', va='center', fontsize=7, color=INK)
-        else:
-            axes[li][1].imshow(tiles[true_key])
-        if li == 0:
-            axes[li][1].text(0.5, 1.04 + 0.09 * len(rids), 'true place', transform=axes[li][1].transAxes, ha='center', va='bottom', fontsize=6, color=INK)
-        n: int
-        rid: str
-        for n, rid in enumerate(rids):
-            if (rid, 0) not in cand.index:
+    page.log_values(stem, {'source': source, 'rule': selection.rule(features).strip(), 'qualifying': counts,
+                           'same_place_px': f'{float(es.config["same_place"]) * TILE:g}'})
+    panel_in: float = (page.WIDTHS['full'] - 2.0 * EDGE_IN - (n_cols - 1) * GAP_IN) / n_cols
+    row_in: float = panel_in + TITLE_PAD_IN + page.FONT_PT * LINE_EM / 72.0 + ROW_GAP_IN
+    slices: List[range] = page.page_slices(len(lines), row_in, 2.0 * EDGE_IN)
+    stems: List[Path] = page.page_stems(out / stem, len(slices))
+    first: Optional[Path] = None
+    pi: int
+    rng: range
+    for pi, rng in enumerate(slices):
+        chunk: List[Tuple[str, Optional[int]]] = [lines[i] for i in rng]
+        grid: PictureGrid = picture_grid('full', [[1] * n_cols for _ in chunk], [['.'] * n_cols for _ in chunk], [0.0] * len(chunk))
+        ax: plt.Axes
+        for ax in [a for row in grid.axes for a in row]:
+            ax.axis('off')
+            ax.set_title('')
+        li: int
+        draw: Optional[int]
+        for li, (name, draw) in enumerate(chunk):
+            if draw is None:
+                grid.axes[li][0].text(0.0, 0.5, 'none', transform=grid.axes[li][0].transAxes, ha='left', va='center', color=INK)
+                page.log_values(stem, {'outcome': name, 'rows': 'none'})
                 continue
-            row: pd.Series = cand.loc[(rid, 0)]
-            axes[li][1].text(0.5, 1.02 + 0.09 * (len(rids) - 1 - n), f'{feature_label(features[n], labels)}: z {float(row["z"]):.2f}  rank {float(row["rank"]):.0f}',
-                             transform=axes[li][1].transAxes, ha='center', va='bottom', fontsize=6, color=ink_of(features[n]))
-        if true_key is not None and not readable[true_key]:
-            axes[li][1].text(0.5, 0.5, 'does not read', transform=axes[li][1].transAxes, ha='center', va='center', fontsize=7, color=INK)
-        # the confusers
-        for n, rid in enumerate(rids):
-            slot: int
-            for slot in range(1, TOP + 1):
-                ax = axes[li][2 + n * TOP + slot - 1]
-                if (rid, slot) not in cand.index:
-                    continue
-                row = cand.loc[(rid, slot)]
-                turn: int = int(row['turn'])
-                ax.imshow(np.rot90(tiles[(rid, slot)], -turn))
-                head = f'{feature_label(features[n], labels)} #{slot}\n' if li == 0 else ''
-                ax.set_title(tile_title(f'{head}{LABEL_TEXT[str(row["label"])].format(k=turn)}\nz {float(row["z"]):.2f}  rank {float(row["rank"]):.0f}'), fontsize=6,
-                             color=ink_of(features[n]))
-                if not readable[(rid, slot)]:
-                    ax.text(0.5, 0.5, 'does not read', transform=ax.transAxes, ha='center', va='center', fontsize=7, color=INK)
-    wrapped_suptitle(fig, f'Examples of confusers: the query ({source}), its true place and the top {TOP} confusers of each signal [{spec.recipe}]; a turned candidate is '
-                          f'shown turned back to the query\'s direction{selection.title(features, counts)}', 10)
-    note: str = (f'Strata = hit or miss (centre-aligned rank <= {HIT_K}) per signal. {selection.rule(features)}Distinct places: a confuser within '
-                 f'{float(es.config["same_place"]) * TILE:g} px (Chebyshev) of a higher one is skipped.')
-    fig.text(0.01, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=7, color=INK_SOFT)
-    path: Path = save_figure(fig, out / f'{CONFUSERS}{spec.tag}_{spec.recipe}', note=spec.notes)
-    plt.close(fig)
-    return path
+            got: pd.DataFrame = sub[(sub['outcome'] == name) & (sub['draw'] == draw)]
+            qid: str = str(got['qid'].iloc[0])
+            q: pd.Series = es.queries[es.queries['qid'].astype(str) == qid].iloc[0]
+            reader: Any = open_slide(str(q['slide']), es.slide_dataset)
+            made: Any = tile_queries(QueryContext(q, reader, load_geometry(q, reader, es.photos)), [source])[source]
+            cand: pd.DataFrame = got.drop_duplicates(['row', 'slot']).set_index(['row', 'slot'])
+            true_key: Optional[Tuple[str, int]] = next(((r, 0) for r in rids if (r, 0) in cand.index), None)       # the first row id that has the true place
+            wanted: List[Tuple[str, int]] = ([] if true_key is None else [true_key]) + [(r, s) for r in rids for s in range(1, TOP + 1)]     # the true place, then each row's confusers
+            present: List[Tuple[str, int]] = [key for key in wanted if key in cand.index]
+            yx: np.ndarray = np.array([[float(cand.loc[key, 'top']), float(cand.loc[key, 'left'])] for key in present], dtype=np.float64)
+            tiles: Dict[Tuple[str, int], np.ndarray] = {}
+            readable: Dict[Tuple[str, int], bool] = {}
+            start: int
+            batch: np.ndarray
+            ok: np.ndarray
+            for start, batch, ok in read_tiles(reader, yx, int(q['level']), float(q['ds']), TILE):
+                j: int
+                for j in range(len(batch)):
+                    readable[present[start + j]] = bool(ok[j])
+                    tiles[present[start + j]] = batch[j] if ok[j] else blank
+            page.log_values(stem, {'row': f'#{int(q["index"])}', 'slide': str(q['slide'])[:8], 'outcome': name, 'chosen': f'{got["chosen"].iloc[0]}: {draw + 1} of {int(got["stratum_n"].iloc[0])}'})
+            # the query, its index the row's title
+            grid.axes[li][0].axis('on')
+            grid.axes[li][0].imshow(blank if made is None else made[0])
+            page.picture(grid.axes[li][0])
+            grid.axes[li][0].set_title(f'#{int(q["index"])}', fontsize=page.SMALL_PT, color=INK)
+            if made is None:
+                grid.axes[li][0].text(0.5, 0.5, 'no query tile', transform=grid.axes[li][0].transAxes, ha='center', va='center', color=INK)
+            # the true place
+            if true_key is None:
+                grid.axes[li][1].text(0.5, 0.5, 'no true place', transform=grid.axes[li][1].transAxes, ha='center', va='center', fontsize=page.SMALL_PT, color=INK)
+            else:
+                grid.axes[li][1].axis('on')
+                grid.axes[li][1].imshow(tiles[true_key])
+                page.picture(grid.axes[li][1])
+                grid.axes[li][1].set_title(LABEL_TEXT['true'], fontsize=page.SMALL_PT, color=INK)
+                if not readable[true_key]:
+                    grid.axes[li][1].text(0.5, 0.5, 'does not read', transform=grid.axes[li][1].transAxes, ha='center', va='center', fontsize=page.SMALL_PT, color=INK)
+                n: int
+                rid: str
+                for n, rid in enumerate(rids):
+                    if (rid, 0) in cand.index:
+                        true_row: pd.Series = cand.loc[(rid, 0)]
+                        page.log_values(stem, {'row': f'#{int(q["index"])}', 'tile': 'true place', 'feature': feature_label(features[n], labels), 'z': f'{float(true_row["z"]):.2f}',
+                                               'rank': f'{float(true_row["rank"]):.0f}'})
+            # the confusers
+            for n, rid in enumerate(rids):
+                slot: int
+                for slot in range(1, TOP + 1):
+                    ax = grid.axes[li][2 + n * TOP + slot - 1]
+                    if (rid, slot) not in cand.index:
+                        continue
+                    row: pd.Series = cand.loc[(rid, slot)]
+                    turn: int = int(row['turn'])
+                    ax.axis('on')
+                    ax.imshow(np.rot90(tiles[(rid, slot)], -turn))
+                    page.picture(ax)
+                    ax.set_title(LABEL_TEXT[str(row['label'])], fontsize=page.SMALL_PT, color=ink_of(features[n]))
+                    page.log_values(stem, {'row': f'#{int(q["index"])}', 'tile': f'{feature_label(features[n], labels)} #{slot}', 'label': str(row['label']), 'turn': turn,
+                                           'z': f'{float(row["z"]):.2f}', 'rank': f'{float(row["rank"]):.0f}'})
+                    if not readable[(rid, slot)]:
+                        ax.text(0.5, 0.5, 'does not read', transform=ax.transAxes, ha='center', va='center', fontsize=page.SMALL_PT, color=INK)
+        saved: Path = figure_check.save_checked(grid.fig, stems[pi], note=spec.notes)
+        first = first if first is not None else saved
+        plt.close(grid.fig)
+    if first is None:
+        raise ValueError(f'{CONFUSERS}: no row drawn')
+    return first

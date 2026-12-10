@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
-from locascope.core.FigureFile import save_figure  # noqa: E402
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
@@ -20,7 +19,8 @@ from matplotlib.axes import Axes         # noqa: E402
 from matplotlib.figure import Figure     # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
-from ExpAndVisualization.core.figures import style_axes                                              # noqa: E402
+from ExpAndVisualization.core import figure_check, page                                              # noqa: E402
+from ExpAndVisualization.core.figures import INK_SOFT                                                # noqa: E402
 from ExpAndVisualization.core.paths import report_root                                               # noqa: E402
 from ExpAndVisualization.core.table_render import Cells, markdown, tex                               # noqa: E402
 from ExpAndVisualization.matcher_scope.steps import (CRITERION, HEAD_X, PLOT_HEADS, REASON_TEXT, REGIMES, RIGHT_FLOOR, ROTATION, STALE,   # noqa: E402
@@ -39,7 +39,7 @@ FIXED_KS: Tuple[int, ...] = (0, 1, 2)    # the fixed-px steps whose seconds the 
 BOX0_PX: int = 896                       # the box side of step 0; step k is BOX0_PX * 2**k
 COLOURS: Dict[str, str] = {'time': '#1f3a93', 'gpu_net': '#b30000', 'host_net': '#006400', 'right': '#7a3b00'}
 LINE_STYLE: Dict[str, str] = {'stop': '-', 'tiled': '--'}
-MEMORY_NAME: Dict[str, str] = {'time': 'step time t_arm (s)', 'gpu_net': 'GPU net peak (GB)', 'host_net': 'host net peak (GB)'}
+MEMORY_NAME: Dict[str, str] = {'time': 'step time', 'gpu_net': 'GPU memory', 'host_net': 'host memory'}
 PANEL_COLS: int = 3
 DASH: str = '—'
 
@@ -123,46 +123,50 @@ def matcher_cells(pts: pd.DataFrame, search: pd.DataFrame, df: pd.DataFrame) -> 
     return Cells(head, rows, groups)
 
 
-def panel_grid(title: str) -> Tuple[Figure, List[Axes]]:
-    """A figure with one panel a head of PLOT_HEADS (PANEL_COLS columns), the panels styled; the axes in PLOT_HEADS order."""
+def panel_grid() -> Tuple[Figure, List[List[Axes]]]:
+    """A figure of the page's width with one panel a head of PLOT_HEADS (PANEL_COLS columns, the rows sharing their y range and every panel the x ticks); the grid of axes, the
+    panels of PLOT_HEADS first in reading order."""
     n_rows: int = math.ceil(len(PLOT_HEADS) / PANEL_COLS)
     fig: Figure
-    grid: np.ndarray
-    fig, grid = plt.subplots(n_rows, PANEL_COLS, figsize=(4.2 * PANEL_COLS, 3.0 * n_rows + 0.8), squeeze=False)
-    axes: List[Axes] = [ax for row in grid for ax in row]
+    grid: List[List[Axes]]
+    fig, grid = page.new_figure('full', page.plot_height(n_rows, 1), nrows=n_rows, ncols=PANEL_COLS, sharex=True, sharey='row')
     ax: Axes
-    for ax in axes:
-        style_axes(ax)
-    fig.suptitle(title)
-    return fig, axes
+    for ax in [a for row in grid for a in row][len(PLOT_HEADS):]:
+        ax.set_visible(False)
+    return fig, grid
 
 
-def label_panels(axes: List[Axes], regime: str) -> None:
-    """Head names as the panel titles, the regime's x ticks and label (set by plot functions after the points are drawn)."""
+def label_panels(grid: List[List[Axes]], regime: str) -> None:
+    """The head names as the panel titles (centred, one per panel), the regime's x label under the last row of panels."""
+    flat: List[Axes] = [ax for row in grid for ax in row]
     h: str
     ax: Axes
-    for h, ax in zip(PLOT_HEADS, axes):
-        ax.set_title(DISPLAY[h], fontsize=9)
-        ax.set_xlabel(HEAD_X[regime][1], fontsize=8)
+    for h, ax in zip(PLOT_HEADS, flat):
+        ax.set_title(DISPLAY[h], loc='center')
+    c: int
+    for c in range(PANEL_COLS):
+        last: int = max(r for r in range(len(grid)) if r * PANEL_COLS + c < len(PLOT_HEADS))
+        grid[last][c].set_xlabel(HEAD_X[regime][1])
 
 
 def set_ticks(ax: Axes, regime: str, ks: List[int]) -> None:
     ax.set_xticks(ks)
-    ax.set_xticklabels([HEAD_X[regime][0](k) for k in ks])
+    ax.set_xticklabels([HEAD_X[regime][0](k) for k in ks], fontsize=page.SMALL_PT)
 
 
 def plot_time_memory(pts: pd.DataFrame, regime: str, stem: Path) -> None:
-    """One panel a head: step time, net GPU and net host peak by step (log y), the line style by line; a line's stop reason is written at its time series' last point; the
-    legend under the panels names the three quantities, the two line styles and the stop reasons that appear."""
+    """How to read it: step time, net GPU and net host peak by step (log y; seconds and GB on one axis) of the rotation mode ROTATION (the regime and the rotation are in the file
+    name), one panel a head, the line style by line (`stop`: the search stops at the first hit or the cap, `tiled`: the box is tiled); a line's stop reason is written, short, at its
+    time series' last point. The full stop text of each (head, line) (the reason, the n / N photos it stopped) and the meaning of each reason (`REASON_TEXT`) are printed in the log."""
     fig: Figure
-    axes: List[Axes]
-    fig, axes = panel_grid(f'time and memory by step, {regime}, rotation {ROTATION}')
+    grid: List[List[Axes]]
+    fig, grid = panel_grid()
     sub: pd.DataFrame = pts[pts['regime'] == regime]
     ks: List[int] = sorted(int(k) for k in sub['k'].unique())
     reasons: List[str] = []
     h: str
     ax: Axes
-    for h, ax in zip(PLOT_HEADS, axes):
+    for h, ax in zip(PLOT_HEADS, [a for row in grid for a in row]):
         line: str
         for line in LINE_STYLE:
             metric: str
@@ -173,30 +177,35 @@ def plot_time_memory(pts: pd.DataFrame, regime: str, stem: Path) -> None:
                 ax.plot(s['k'], s['value'], LINE_STYLE[line], color=COLOURS[metric], marker='o', ms=3, lw=1.2)
                 stop: str = str(s.iloc[0]['stop'])
                 if metric == 'time' and stop:
-                    ax.annotate(stop, (float(s.iloc[-1]['k']), float(s.iloc[-1]['value'])), xytext=(3, 3), textcoords='offset points', fontsize=6.5)
+                    ax.annotate(stop.split()[0], (float(s.iloc[-1]['k']), float(s.iloc[-1]['value'])), xytext=(3, 3), textcoords='offset points', fontsize=page.SMALL_PT)
                     reasons.append(stop.split()[0])
+                    page.log_values(stem.name, {'head': h, 'line': line, 'stop': stop})
         ax.set_yscale('log')
         set_ticks(ax, regime, ks)
-    label_panels(axes, regime)
+    label_panels(grid, regime)
+    r: str
+    for r in sorted(set(reasons)):
+        page.log_values(stem.name, {'reason': r, 'meaning': REASON_TEXT.get(r, r)})
     handles: List[Line2D] = ([Line2D([], [], color=COLOURS[m], marker='o', ms=3, label=MEMORY_NAME[m]) for m in MEMORY_NAME]
-                             + [Line2D([], [], color='#444444', ls=LINE_STYLE[ln], label=f'{ln} line') for ln in LINE_STYLE]
-                             + [Line2D([], [], color='none', label=f'{r} n/N: {REASON_TEXT.get(r, r)}') for r in sorted(set(reasons))])
-    fig.legend(handles=handles, loc='lower center', ncol=3, fontsize=7, frameon=False)
-    fig.tight_layout(rect=(0, 0.12, 1, 0.96))
-    save_figure(fig, stem)
+                             + [Line2D([], [], color=INK_SOFT, ls=LINE_STYLE[ln], label=ln) for ln in LINE_STYLE])
+    page.legend_below(fig, handles, ncol=len(handles))
+    for row in grid:
+        row[0].set_ylabel('time (s), memory (GB)')
+    figure_check.save_checked(fig, stem)
     plt.close(fig)
 
 
 def plot_accuracy(pts: pd.DataFrame, regime: str, stem: Path) -> None:
-    """One panel a head: the share right by step (the accuracy criterion CRITERION), the line style by line."""
+    """How to read it: the share of photos whose step is right (the accuracy criterion CRITERION, y from the criterion's own range, in percent) by step of the rotation mode ROTATION
+    (the regime and the rotation are in the file name), one panel a head, the line style by line (`stop`, `tiled`)."""
     fig: Figure
-    axes: List[Axes]
-    fig, axes = panel_grid(f'share right ({CRITERION}) by step, {regime}, rotation {ROTATION}')
+    grid: List[List[Axes]]
+    fig, grid = panel_grid()
     sub: pd.DataFrame = pts[(pts['regime'] == regime) & (pts['metric'] == 'right')]
     ks: List[int] = sorted(int(k) for k in sub['k'].unique())
     h: str
     ax: Axes
-    for h, ax in zip(PLOT_HEADS, axes):
+    for h, ax in zip(PLOT_HEADS, [a for row in grid for a in row]):
         line: str
         for line in LINE_STYLE:
             s: pd.DataFrame = sub[(sub['head'] == h) & (sub['line'] == line)].sort_values('k')
@@ -204,10 +213,12 @@ def plot_accuracy(pts: pd.DataFrame, regime: str, stem: Path) -> None:
                 ax.plot(s['k'], s['value'], LINE_STYLE[line], color=COLOURS['right'], marker='o', ms=3, lw=1.2)
         ax.set_ylim(*CRITERIA[CRITERION].ylim)
         set_ticks(ax, regime, ks)
-    label_panels(axes, regime)
-    fig.legend(handles=[Line2D([], [], color='#444444', ls=LINE_STYLE[ln], label=f'{ln} line') for ln in LINE_STYLE], loc='lower center', ncol=2, fontsize=7, frameon=False)
-    fig.tight_layout(rect=(0, 0.05, 1, 0.96))
-    save_figure(fig, stem)
+        page.percent_axis(ax)
+    label_panels(grid, regime)
+    page.legend_below(fig, [Line2D([], [], color=INK_SOFT, ls=LINE_STYLE[ln], label=ln) for ln in LINE_STYLE], ncol=len(LINE_STYLE))
+    for row in grid:
+        row[0].set_ylabel('share right (%)')
+    figure_check.save_checked(fig, stem)
     plt.close(fig)
 
 

@@ -23,6 +23,7 @@ the extra line comes from one more screening run (-J ExpRealTest, STAGE2=phaseti
 """
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Sequence, Tuple
@@ -30,14 +31,13 @@ from typing import Any, Dict, List, Sequence, Tuple
 import matplotlib
 
 import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg, grid on every axis)
-from locascope.core.FigureFile import save_figure  # noqa: E402
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
-from ExpAndVisualization.core import measurements, screen_layouts, screening                # noqa: E402
-from ExpAndVisualization.core.figures import style_axes                                    # noqa: E402
+from ExpAndVisualization.core import figure_check, measurements, page, screen_layouts, screening     # noqa: E402
+from ExpAndVisualization.core.figures import CURVE_MARKER_PX, INK_SOFT, LEGEND_COLUMNS, PX, mark, marker_style      # noqa: E402
 from ExpAndVisualization.core.screen_layouts import render                                 # noqa: E402
 from ExpAndVisualization.core.screening import Found, Key, Line, Population, measure                    # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                             # noqa: E402
@@ -54,13 +54,18 @@ PHASE: RowKey = ('phasetiles localphase (8, 24)', 'screening list')
 SLIDEWIN: RowKey = ('uni2 cls_avg (FM)', 'slidewin')
 CANDIDATE: RowKey = ('CoAE xP2 cls', 'WinViT vit1024')
 GREY: RowKey = ('phasetiles grey (control)', 'screening list')      # phasetiles:grey: the grey image pooled on cells, the control of the local phase map
+UNI2_WINVIT: RowKey = ('uni2 cls_avg (FM)', 'WinViT vit1024')
+SCAN_DS8: RowKey = ('FullScan (stage 3 sift ncc-stop only)', 'ds8 region')
+SCAN_DS4: RowKey = ('FullScan (stage 3 sift ncc-stop only)', 'ds4 tissue box')
+#: the legend name of a line of found_vs_cost (at most three words)
+SHORT: Dict[RowKey, str] = {PHASE: 'phasetiles', GREY: 'phasetiles grey', SLIDEWIN: 'uni2 slidewin', UNI2_WINVIT: 'uni2 WinViT', CANDIDATE: 'CoAE WinViT', SCAN_DS8: 'scan ds8',
+                            SCAN_DS4: 'scan ds4'}
 #: the pairs whose found photos are counted (a, b): the same photos or complementary ones
 PAIRS: Tuple[Tuple[RowKey, RowKey], ...] = ((PHASE, CANDIDATE), (SLIDEWIN, CANDIDATE), (PHASE, SLIDEWIN), (PHASE, GREY))
 LISTED_SLIDES: int = 16                   # slides of the screening list: 729 photos, about 46 a slide
 LISTED_PHOTOS: int = 729
 #: found_vs_cost, right panel: a line style a line, so lines that lie on one another still show (the first is solid, the later ones leave gaps)
 LINE_STYLES: Tuple[Any, ...] = ('-', '--', '-.', ':', (0, (9, 4)), (0, (3, 1, 1, 1, 1, 1)))
-DEMO_GREY: str = '#7f7f7f'                # found_vs_cost: the legend's marks that show filled against hollow
 
 READING: str = '\n'.join([
     '## reading', '',
@@ -72,8 +77,8 @@ READING: str = '\n'.join([
 
 
 def short(r: pd.Series) -> str:
-    """The legend name of a line: the row and the search."""
-    return f"{r['row']} | {r['col']}"
+    """The legend name of a line (`SHORT`)."""
+    return SHORT[(str(r['row']), str(r['col']))]
 
 
 def seconds(r: pd.Series) -> float:
@@ -108,13 +113,15 @@ def paired_counts(table: Path, pairs: Sequence[Tuple[RowKey, RowKey]]) -> pd.Dat
 
 
 def found_vs_cost(long: pd.DataFrame, out: Path) -> Path:
-    """Left: found rate of the screening list's photos (with its 95 % Wilson interval) against seconds a photo (stage 1 + 2 + 3, linear), a cascade line a filled point, a sift300 line hollow. Right: seconds a photo
-    with the map build spread over n photos of a slide (t + build / n), n from 1 to 200, one line a row, the screening list's n marked. One dark colour a line (on the right also its
-    own line style); one legend for the figure, outside on the right, for both panels."""
+    """How to read it: (a) found rate of the screening list's photos (the bars are the 95 % Wilson interval over the photos; the number of photos is printed in the log) against
+    seconds a photo (stage 1 + stage 2 search + stage 3, linear; the map build apart), a cascade line a filled point, a sift300 line hollow. (b) seconds a photo with the map build
+    spread over n photos of a slide (t + build / n), n from 1 to 200 (log), one line a row, the screening list's n (729 photos over 16 slides, 46 a slide, printed in the log) marked
+    by the dotted line. One colour a line (in (b) also its own line style); one legend under the figure for both panels."""
     fig: plt.Figure
-    ax: plt.Axes
-    bx: plt.Axes
-    fig, (ax, bx) = plt.subplots(1, 2, figsize=(15, 5.5))
+    grid: List[List[plt.Axes]]
+    fig, grid = page.new_figure('full', page.plot_height(1, math.ceil((len(long) + 3) / LEGEND_COLUMNS)), nrows=1, ncols=2)
+    ax: plt.Axes = grid[0][0]
+    bx: plt.Axes = grid[0][1]
     n: np.ndarray = np.logspace(0, np.log10(200), 100)
     handles: List[Line2D] = []
     i: int
@@ -124,26 +131,25 @@ def found_vs_cost(long: pd.DataFrame, out: Path) -> Path:
         style: Any = LINE_STYLES[i % len(LINE_STYLES)]
         x: float = seconds(r)
         cascade: bool = r['stage3'] == 'cascade'
-        face: Any = c if cascade else 'white'
-        ax.errorbar([x], [100 * r['rate']], yerr=[[100 * (r['rate'] - r['lo95'])], [100 * (r['hi95'] - r['rate'])]], fmt='o', color=c,
-                    markerfacecolor=face, markersize=9)
+        mark(ax, x, float(r['rate']), 'o', c, yerr=(float(r['rate'] - r['lo95']), float(r['hi95'] - r['rate'])), capsize=1.5, size=CURVE_MARKER_PX, filled=cascade)
         build: float = 0.0 if pd.isna(r['t_map_build_s']) else float(r['t_map_build_s'])
         bx.plot(n, x + build / n, color=c, linestyle=style)
-        handles.append(Line2D([], [], color=c, linestyle=style, marker='o', markerfacecolor=face, label=short(r)))
-    ax.set_xlabel('seconds a photo: stage 1 + stage 2 search + stage 3 (the map build apart)')
+        handles.append(Line2D([], [], color=c, linestyle=style, marker='o', markersize=CURVE_MARKER_PX * PX, **marker_style(c, cascade), label=short(r)))
+    ax.set_xlabel('time per photo (s)')
+    ax.set_ylabel('found (%)')
+    page.percent_axis(ax)
     n_photos: int = int(long['needed'].iloc[0])
-    ax.set_ylabel(f'found (% of the {n_photos} photos of the screening list)')
-    ax.set_title(f'bars: 95 % Wilson interval over the {n_photos} photos')
-    handles.append(bx.axvline(LISTED_PHOTOS / LISTED_SLIDES, color='black', linestyle=':', label=f'this list: {LISTED_PHOTOS / LISTED_SLIDES:.0f} photos a slide'))
-    handles += [Line2D([], [], linestyle='', marker='o', color=DEMO_GREY, markerfacecolor=face_of, label=text)
-                for face_of, text in ((DEMO_GREY, 'filled = cascade'), ('white', 'hollow = sift300'))]
+    per_slide: float = LISTED_PHOTOS / LISTED_SLIDES
+    bx.axvline(per_slide, color=INK_SOFT, linestyle=':')
+    handles.append(Line2D([], [], color=INK_SOFT, linestyle=':', label='this list'))
+    handles += [Line2D([], [], linestyle='', marker='o', markersize=CURVE_MARKER_PX * PX, **marker_style(INK_SOFT, filled), label=text) for filled, text in ((True, 'cascade'), (False, 'sift300'))]
     bx.set_xscale('log')
-    style_axes(ax)
-    style_axes(bx)
-    bx.set_xlabel('photos n on one slide')
-    bx.set_ylabel('seconds a photo with the map build / n')
-    fig.legend(handles=handles, fontsize=7, handlelength=4.0, loc='upper left', bbox_to_anchor=(0.91, 0.88))
-    path: Path = save_figure(fig, out / 'found_vs_cost')
+    bx.set_xlabel('photos per slide')
+    bx.set_ylabel('time per photo (s)')
+    page.panel_titles([ax, bx], ['found rate', 'time with map build'])
+    page.legend_below(fig, handles, ncol=min(LEGEND_COLUMNS, len(handles)))
+    page.log_values('found_vs_cost', {'photos': n_photos, 'photos_per_slide': f'{per_slide:.0f}'})
+    path: Path = figure_check.save_checked(fig, out / 'found_vs_cost')
     plt.close(fig)
     return path
 

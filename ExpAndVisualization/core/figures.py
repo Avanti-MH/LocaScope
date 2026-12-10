@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import re
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from locascope.core.FigureFile import MISSING_INK  # noqa: F401  (re-exported: outside.py imports it from here)
 from locascope.core.PlotStyle import GRID, GRID_LW, INK, INK_SOFT, style_axes  # noqa: F401  (re-exported)
 
 import matplotlib.pyplot as plt          # noqa: E402
@@ -17,12 +15,10 @@ from matplotlib.legend import Legend     # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 from matplotlib.transforms import Bbox   # noqa: E402
 
+from ExpAndVisualization.core import page   # noqa: E402
 from ExpAndVisualization.core.evalsets.domains import DOMAINS, domain_key   # noqa: E402
 from ExpAndVisualization.core.evalsets.geometries import GEOMETRIES, Geometry   # noqa: E402
 from ExpAndVisualization.core.registry import register               # noqa: E402
-
-LEGEND_FONT: int = 7
-LEGEND_OUTSIDE: Tuple[float, float] = (1.02, 1.0)        # the legend sits right of the axes, anchored at its top-left corner
 
 
 @dataclass(frozen=True)
@@ -82,17 +78,13 @@ REFERENCE: str = '#8c8c8c'
 MARK_DPI: float = 150.0
 PX: float = 72.0 / MARK_DPI                # one mark pixel in points
 MARKER_PX: float = 16.0                  # marker diameter (>= 8 px)
-RING_PX: float = 2.0                     # the white edge around a marker, so overlapping points stay apart
-HOLLOW_EDGE_PT: float = 1.6              # the coloured edge of a hollow marker, points
 CURVE_MARKER_PX: float = 12.0           # marker diameter on curves (shift, arms): many points share one line, so smaller than a scatter's population point
-CURVE_RING_PX: float = 1.0               # its white edge
 CURVE_DODGE_PX: float = 1.2              # level px between the rows of one shift step, so the error bars of overlapping curves stay apart
 ERROR_PX: float = 1.5                    # error bar width
 ERROR_ALPHA: float = 0.7
 CLOUD_PX: float = 3.0                    # a per-query point
 CLOUD_ALPHA: float = 0.15
 LABELS_MAX: int = 4                      # direct labels on population points
-TITLE_CHAR_EM: float = 0.6               # the width of a title's average character in font sizes (a little wide, so a wrapped line stays inside the figure)
 
 #: domain family -> its hue, one table for every figure (validated palette, light surface); the family of a domain is `family_of`
 #: (fixed hues, so a figure's colours do not depend on which families appear first)
@@ -197,27 +189,19 @@ def source_of(rid: str) -> str:
     return rid.rpartition('|')[2]
 
 
-def wrapped_suptitle(fig: plt.Figure, text: str, fontsize: float) -> None:
-    """The figure's title, wrapped to the figure's own width and standing on its top edge: further lines grow upwards (saved with `bbox_inches='tight'`), never down onto the
-    panels' titles."""
-    chars: int = int(fig.get_figwidth() * 72.0 / (fontsize * TITLE_CHAR_EM))
-    fig.suptitle(textwrap.fill(text, chars, break_long_words=False, break_on_hyphens=False), y=1.0, va='bottom', fontsize=fontsize, color=INK)
-
-
 def mark(ax: plt.Axes, x: float, y: float, marker: str, colour: str, xerr: Tuple[float, float] | None = None, yerr: Tuple[float, float] | None = None, capsize: float = 0.0,
-         size: float = MARKER_PX, ring: float = RING_PX, filled: bool = True, error_px: float = ERROR_PX) -> None:
-    """One population point: a marker with a white ring (overlapping points stay apart) over its error bars (`xerr` / `yerr` are the lower and upper distances), both in `colour`;
-    `size` / `ring` / `error_px` (the error bars' line width) in output px (curves use the smaller CURVE_MARKER_PX: many points on one line). Not `filled`: the hollow marker (`marker_style`)."""
+         size: float = MARKER_PX, filled: bool = True, error_px: float = ERROR_PX) -> None:
+    """One population point: a marker over its error bars (`xerr` / `yerr` are the lower and upper distances), both in `colour`;
+    `size` / `error_px` (the error bars' line width) in output px (curves use the smaller CURVE_MARKER_PX: many points on one line). Not `filled`: the hollow marker (`marker_style`)."""
     ax.errorbar([x], [y], xerr=None if xerr is None else [[xerr[0]], [xerr[1]]], yerr=None if yerr is None else [[yerr[0]], [yerr[1]]], fmt='none', ecolor=colour,
                 elinewidth=error_px * PX, alpha=ERROR_ALPHA, capsize=capsize, zorder=2)
-    ax.plot([x], [y], marker=marker, ls='', markersize=size * PX, zorder=3, **marker_style(colour, filled, ring))
+    ax.plot([x], [y], marker=marker, ls='', markersize=size * PX, zorder=3, **marker_style(colour, filled))
 
 
-def marker_style(colour: str, filled: bool, ring: float = RING_PX) -> Dict[str, Any]:
-    """The face and edge of a marker, on the plot and in a legend: filled = `colour` with a white ring (`ring` output px), hollow = a white face with a `colour` edge."""
-    if filled:
-        return {'markerfacecolor': colour, 'markeredgecolor': 'white', 'markeredgewidth': ring * PX}
-    return {'markerfacecolor': 'white', 'markeredgecolor': colour, 'markeredgewidth': HOLLOW_EDGE_PT}
+def marker_style(colour: str, filled: bool) -> Dict[str, Any]:
+    """The one definition of a marker's face and edge, on a plot and in a legend: the edge is `colour` and MARKER_EDGE_PT thick for both; filled = a `colour` face, hollow = no
+    face (the grid and the error bars show through)."""
+    return {'markerfacecolor': colour if filled else 'none', 'markeredgecolor': colour, 'markeredgewidth': page.MARKER_EDGE_PT}
 
 
 def direct_labels(fig: plt.Figure, ax: plt.Axes, points: List[Tuple[float, float, str]]) -> None:
@@ -231,7 +215,7 @@ def direct_labels(fig: plt.Figure, ax: plt.Axes, points: List[Tuple[float, float
     y: float
     text: str
     for x, y, text in sorted(points, key=lambda p: abs(p[0] - p[1]), reverse=True)[:LABELS_MAX]:
-        note: Any = ax.annotate(text, (x, y), xytext=(8, 6), textcoords='offset points', fontsize=LEGEND_FONT, color=INK_SOFT, zorder=4)
+        note: Any = ax.annotate(text, (x, y), xytext=(8, 6), textcoords='offset points', fontsize=page.SMALL_PT, color=INK_SOFT, zorder=4)
         box: Bbox = note.get_window_extent(renderer).padded(pad)
         if any(box.overlaps(b) for b in placed) or any(box.contains(cx, cy) for cx, cy in centres):
             note.remove()
@@ -240,7 +224,7 @@ def direct_labels(fig: plt.Figure, ax: plt.Axes, points: List[Tuple[float, float
 
 
 def flush_headers(leg: Legend, headers: List[str]) -> None:
-    """Turns the legend entries whose label is in `headers` into group headers: bold ink, and the handle column collapsed (handle width and handle-text gap zero) so the text starts
+    """Turns the legend entries whose label is in `headers` into group headers: ink, and the handle column collapsed (handle width and handle-text gap zero) so the text starts
     at the left edge where the member rows' markers start, which leaves the members visibly indented below it. A header is a handle-less entry, so by default its text would start
     after the handle column like every entry, further right than its members. The legend box is columns (VPacker) of entries; each entry is an HPacker of
     [handle DrawingArea, TextArea]."""
@@ -253,33 +237,32 @@ def flush_headers(leg: Legend, headers: List[str]) -> None:
         if text.get_text() in headers:
             handle.width = 0.0
             row.sep = 0.0
-            text._text.set_fontweight('bold')
             text._text.set_color(INK)
 
 
-def legends(ax: plt.Axes, features: List[str], sources: List[str], labels: Dict[str, str], reference: str = '') -> None:
-    """Two legends right of the axes: the shapes (model) on top, the colours (query domain) below, the ramp steps grouped under their family; `reference` (when given) is the
-    neutral dashed line of the figure (e30 = 0) and its meaning."""
-    shapes: List[Line2D] = [Line2D([], [], marker=MARKERS.of(f), color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=feature_label(f, labels)) for f in features]
+LEGEND_COLUMNS: int = 4                  # the most columns of the legend under a figure
+
+
+def legends(fig: plt.Figure, features: List[str], sources: List[str], labels: Dict[str, str], reference: str = '') -> None:
+    """The one legend under the figure: the shapes (model) first, then the colours (query domain) with the ramp steps of a family that has several under its name (a handle-less
+    entry), then `reference` (when given), the neutral dashed line of the figure (`$e_{30} = 0$`)."""
+    handles: List[Line2D] = [Line2D([], [], marker=MARKERS.of(f), ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, True), label=feature_label(f, labels)) for f in features]
     families: Dict[str, List[str]] = {}
     s: str
     for s in sources:
         families.setdefault(family_of(s.partition(':')[0]), []).append(s)
-    hues: List[Line2D] = []
+    headers: List[str] = []
     family: str
     members: List[str]
     for family, members in families.items():
-        hues.append(Line2D([], [], ls='', label=domain_label(family)))
-        for s in sorted(dict.fromkeys(members), key=lambda m: (step_of(m.partition(':')[2]), m)):
-            hues.append(Line2D([], [], marker='o', color=source_colour(s), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=source_label(s)))
+        steps: List[str] = sorted(dict.fromkeys(members), key=lambda m: (step_of(m.partition(':')[2]), m))
+        if len(steps) > 1:
+            headers.append(domain_label(family))
+            handles.append(Line2D([], [], ls='', label=headers[-1]))
+        for s in steps:
+            handles.append(Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, **marker_style(source_colour(s), True), label=source_label(s)))
     if reference:
-        hues.append(Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=reference))
-    first: Legend = ax.legend(handles=shapes, title='model (shape)', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0)
-    ax.add_artist(first)
-    second: Legend = ax.legend(handles=hues, title='query domain (colour: family = hue, geometry = lightness)', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=(LEGEND_OUTSIDE[0], 0.0),
-                               loc='lower left', borderaxespad=0.0)
-    leg: Legend
-    for leg in (first, second):
-        plt.setp(leg.get_texts(), color=INK)
-        plt.setp(leg.get_title(), color=INK)
-    flush_headers(second, [domain_label(fam) for fam in families])
+        handles.append(Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=reference))
+    leg: Legend = page.legend_below(fig, handles, ncol=min(LEGEND_COLUMNS, len(handles)))
+    plt.setp(leg.get_texts(), color=INK)
+    flush_headers(leg, headers)

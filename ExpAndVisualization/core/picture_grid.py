@@ -27,6 +27,7 @@ CBAR_LABEL_PAD_PT: float = 4.0                   # the space between the tick la
 #: a colourbar's column, all inside the width class: pad, bar, tick labels, and the label (one rotated line of FONT_PT)
 CBAR_IN: float = (CBAR_PAD_IN + CBAR_W_IN + (CBAR_TICK_CHARS * FONT_PT * CBAR_CHAR_EM + CBAR_TICK_PT) / 72.0 + (FONT_PT * LINE_EM + CBAR_LABEL_PAD_PT) / 72.0)
 GAP_IN: float = 0.10                             # the gap between columns
+TITLE_LOCS: Tuple[str, ...] = ('left', 'center')    # where a panel's title may stand over it
 
 
 @dataclass(frozen=True, eq=False)
@@ -45,7 +46,7 @@ class PictureGrid:
 def picture_grid(width: str, rows: Sequence[Sequence[int]], titles: Sequence[Sequence[str]], foot_in: Sequence[float], gap_in: float = GAP_IN,
                  label_in: float = 0.0, aspects: Optional[Sequence[Sequence[Optional[float]]]] = None, cbar: bool = False,
                  cbar_rows: Optional[Tuple[int, int]] = None, cbar_cells: Sequence[Tuple[int, int]] = (), side_in: float = 0.0,
-                 legend_in: float = 0.0) -> PictureGrid:
+                 legend_in: float = 0.0, title_loc: str = 'left') -> PictureGrid:
     """A figure of the width class `width` with panels laid on a fixed grid in inches, each row left-aligned on the same columns. `rows[r]` lists the column spans of row r's
     panels (1 = one column; a panel of span s starts at its column and is s * panel_in + (s - 1) * gap_in wide, whatever colourbar columns lie under it); every column is
     `panel_in` wide, which follows from the width. A panel is as tall as its `aspects` entry (height / width) times its width; an entry None, or no entry, takes the row's
@@ -53,7 +54,10 @@ def picture_grid(width: str, rows: Sequence[Sequence[int]], titles: Sequence[Seq
     `label_in`: room left of column 0 for tick labels and a y label; `titles[r][k]`: the panel's one-line title ('' for none; the row reserves a line when any panel has one);
     `foot_in[r]`: room under row r for tick labels, an x label and anything hung below. `cbar`: one colourbar axes of fixed width right of the grid over the rows
     `cbar_rows` (all by default); `cbar_cells`: (row, panel) cells that get a colourbar right of the panel (their column gets CBAR_IN more).
-    `side_in`: a band right of everything for a legend; `legend_in`: a band under everything. The figure's height is the sum of these and must not pass MAX_HEIGHT_IN."""
+    `side_in`: a band right of everything for a legend; `legend_in`: a band under everything. `title_loc`: where the panels' titles stand over them, one of TITLE_LOCS ('left' for
+    panels that draw different things, 'center' for the column titles of a homogeneous grid). The figure's height is the sum of these and must not pass MAX_HEIGHT_IN."""
+    if title_loc not in TITLE_LOCS:
+        raise ValueError(f'picture grid {list(rows)}: title_loc {title_loc!r}, the places are {TITLE_LOCS}')
     n_rows: int = len(rows)
     if len(titles) != n_rows or len(foot_in) != n_rows or any(len(titles[r]) != len(rows[r]) for r in range(n_rows)):
         raise ValueError(f'picture grid {list(rows)}: titles and foot_in must match the rows')
@@ -100,7 +104,7 @@ def picture_grid(width: str, rows: Sequence[Sequence[int]], titles: Sequence[Seq
             left: float = x_left[first_col[r][k]]
             ax: Axes = fig.add_axes((left / fig_w, (top - h) / height, widths[r][k] / fig_w, h / height))
             if titles[r][k].strip():
-                ax.set_title(titles[r][k])
+                ax.set_title(titles[r][k], loc=title_loc)
             line.append(ax)
             if (r, k) in cbar_cells:
                 cbars[(r, k)] = fig.add_axes(((left + widths[r][k] + CBAR_PAD_IN) / fig_w, (top - h) / height, CBAR_W_IN / fig_w, h / height))

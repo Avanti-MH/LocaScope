@@ -11,6 +11,7 @@ The measurement is `core/heads/`; this file holds the recipes, the files, the ta
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 from dataclasses import dataclass
@@ -27,8 +28,9 @@ from locascope.training.CoAE.Config import CoaeConfig
 
 from ExpAndVisualization.core.card.boot import Boot
 from ExpAndVisualization.core.features.coae import COAE_RUNS, CoaeRun, parse_coae
-from locascope.core.FigureFile import figure_files, figure_snapshot, remove_stale_figures, save_figure
-from ExpAndVisualization.core.figures import INK, INK_SOFT, MARKER_PX, PX, mark, style_axes      # sets the Agg backend
+from locascope.core.FigureFile import figure_files, figure_snapshot, remove_stale_figures
+from ExpAndVisualization.core import figure_check, page
+from ExpAndVisualization.core.figures import INK, INK_SOFT, LEGEND_COLUMNS, MARKER_PX, PX, REFERENCE, mark, marker_style      # sets the Agg backend
 from ExpAndVisualization.core.heads.measure import ALL_KINDS, ArmOut, HeadArm, arm_rows, hit_rows, load_arms, place_rows, run_arms
 from ExpAndVisualization.core.heads.pairs import PAIR_SOURCES, PairSet, PhotoPairConfig, ScanProbeConfig
 from ExpAndVisualization.core.heads.sheet import pair_sheet
@@ -144,7 +146,7 @@ def score(x: XConfig) -> None:
             photos.append(first.log.assign(source=first.label))
         slide: str
         for slide in sorted({k.slide for k in first.sheet}):
-            pair_sheet([k for k in first.sheet if k.slide == slide], f'{x.name}: {slide}', out / f'pairs_sheet_{slide}')
+            pair_sheet([k for k in first.sheet if k.slide == slide], out / f'pairs_sheet_{slide}')
         print(f'{x.name}: {first.label}: {len(first.meta)} places, views {first.probe.kinds}, {time.time() - t0:.0f} s', flush=True)
         outs: List[ArmOut] = run_arms(first.probe.tiles, runs, device)
         boot: Boot = Boot(first.meta['slide'].to_numpy(), BOOT_N, BOOT_SEED)
@@ -280,10 +282,9 @@ def clipped(ax: plt.Axes, at: float, p: Tuple[float, float, float], limits: Tupl
     mark(ax, at, y, marker, colour, yerr=err, capsize=2.0, size=11.0, filled=filled)
 
 
-def draw_panel(ax: plt.Axes, points: Points, x: XConfig, branch: str, family: str, measure: str, columns: Sequence[Tuple[str, str]]) -> None:
+def draw_panel(ax: plt.Axes, points: Points, x: XConfig, branch: str, family: str, measure: str, columns: Sequence[Tuple[str, str]], bottom: bool) -> None:
     """`columns`: (signal, the arm that predicts it), left to right. A column: the first source hollow (left), the second filled (right); on the R2 rows the black tick is the
-    view's own signal (`direct`), the grey one `mu`."""
-    style_axes(ax)
+    view's own signal (`direct`), the grey one `mu`. `bottom`: the panel carries the x tick labels (the signal names, rotated)."""
     limits: Tuple[float, float] = LIMITS[measure]
     ax.axhline(CHANCE[measure], color=INK_SOFT, lw=0.8, ls='--', zorder=1)
     i: int
@@ -302,7 +303,7 @@ def draw_panel(ax: plt.Axes, points: Points, x: XConfig, branch: str, family: st
             predictor: str
             of: str
             colour: str
-            for predictor, of, colour in (('direct', family, '#000000'), ('mu', 'any', '#9e9e9e')):
+            for predictor, of, colour in (('direct', family, INK), ('mu', 'any', REFERENCE)):
                 line: Optional[Tuple[float, float, float]] = points.get((arm, source.label, branch, of, signal, predictor, measure))
                 if line is not None and np.isfinite(line[0]):
                     y: float = float(np.clip(line[0], *limits))
@@ -310,24 +311,27 @@ def draw_panel(ax: plt.Axes, points: Points, x: XConfig, branch: str, family: st
     ax.set_xlim(-0.5, len(columns) - 0.5)
     ax.set_ylim(*limits)
     ax.set_xticks(np.arange(len(columns)))
-    ax.set_xticklabels([f'{s} ({GREY_ARM} arm)' if s == 'grey' else s for s, _ in columns], rotation=40, ha='right', rotation_mode='anchor', fontsize=8)
+    ax.set_xticklabels([f'{s} ({GREY_ARM} arm)' if s == 'grey' else s for s, _ in columns] if bottom else [], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
 
 
 def legend_handles(x: XConfig) -> List[Line2D]:
-    second: str = x.sources[1][1].label
+    handles: List[Line2D] = [Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, False), label=x.sources[0][1].label),
+                             Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, True), label=x.sources[1][1].label)]
     if getattr(x.sources[1][1], 'truth', '').startswith('pseudo'):
-        second += ', pseudo truth'
-    return [Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2, label=x.sources[0][1].label),
-            Line2D([], [], marker='o', ls='', markersize=MARKER_PX * PX, color=INK_SOFT, label=second),
-            Line2D([], [], color='#000000', lw=1.6, label='direct: the view\'s own signal (R2)'),
-            Line2D([], [], color='#9e9e9e', lw=1.6, label='mu: the checkpoint\'s mean (R2)')]
+        handles.append(Line2D([], [], ls='', label='pseudo truth'))
+    return handles + [Line2D([], [], color=INK, lw=1.6, label='direct'), Line2D([], [], color=REFERENCE, lw=1.6, label=r'$\mu$')]
 
 
-def grid_figure(points: Points, x: XConfig, branch: str, panels: Sequence[Tuple[str, str, Sequence[Tuple[str, str]]]], measures: Sequence[str], title: str, stem: Path) -> Path:
-    """A row a measure, a column a panel (title, family, columns); every row on its own fixed range."""
+def grid_figure(points: Points, x: XConfig, branch: str, panels: Sequence[Tuple[str, str, Sequence[Tuple[str, str]]]], measures: Sequence[str], stem: Path) -> Path:
+    """How to read it: a row a measure, a column a panel (title, family, columns); every row on its own fixed range (R2 up to 1, nrank down to 0). x = the signals (the grey one is
+    predicted by the `siggrey` arm); the first source of the experiment hollow (left), the second filled (right), with the 95 % interval over slides; a value outside the range is
+    drawn on the limit as a triangle. On the R2 rows the black tick is the view's own signal (`direct`), the grey one `mu` (the checkpoint's mean); the dashed line is 0 for R2 and
+    0.5 for nrank, where lower is better. The panel title is the family (`real photo` is the prediction from the photo as it is, scale and turn unknown); a source of
+    pseudo truth is named in the legend. Titles of the files: `fidelity_<arm>` (linear head of the arm against the place descriptor, a signal, every family), `fidelity_arms`
+    (linear head, the experiment's family, every arm), `fidelity_decoder_<arm>` (decoder of the arm against the anchor's Co-figure, views in its frame)."""
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(measures), len(panels), figsize=(3.1 * len(panels) + 1.5, 3.2 * len(measures) + 1.0), squeeze=False, sharey='row', facecolor='white')
+    axes: List[List[plt.Axes]]
+    fig, axes = page.new_figure('full', page.plot_height(len(measures), math.ceil(len(legend_handles(x)) / LEGEND_COLUMNS)), nrows=len(measures), ncols=len(panels), sharey='row')
     m: int
     measure: str
     for m, measure in enumerate(measures):
@@ -336,20 +340,15 @@ def grid_figure(points: Points, x: XConfig, branch: str, panels: Sequence[Tuple[
         family: str
         columns: Sequence[Tuple[str, str]]
         for j, (head, family, columns) in enumerate(panels):
-            draw_panel(axes[m][j], points, x, branch, family, measure, columns)
-            if m == 0:
-                axes[m][j].set_title(head, loc='left', fontsize=8)
-        axes[m][0].set_ylabel('R2' if measure == 'R2' else 'nrank (chance 0.5, lower is better)', fontsize=8)
-    axes[0][-1].legend(handles=legend_handles(x), fontsize=7, bbox_to_anchor=(1.02, 1.0), loc='upper left', borderaxespad=0.0)
-    fig.suptitle(title, x=0.02, y=1.0, va='bottom', ha='left', fontsize=9, color=INK)
-    fig.tight_layout()
-    path: Path = save_figure(fig, stem)
+            draw_panel(axes[m][j], points, x, branch, family, measure, columns, m == len(measures) - 1)
+        axes[m][0].set_ylabel(r'$R^2$' if measure == 'R2' else 'normalised rank (%)')
+        if measure == 'nrank':
+            page.percent_axis(axes[m][0])
+    page.grid_headers(axes, [head for head, _, _ in panels], [])
+    page.legend_below(fig, legend_handles(x), ncol=min(LEGEND_COLUMNS, len(legend_handles(x))))
+    path: Path = figure_check.save_checked(fig, stem)
     plt.close(fig)
     return path
-
-
-def panel_title(family: str) -> str:
-    return f'{family} (realistic)' if family == 'real photo' else family
 
 
 def figures(points: Points, x: XConfig, arms: List[Dict[str, Any]], out: Path) -> List[Path]:
@@ -360,10 +359,8 @@ def figures(points: Points, x: XConfig, arms: List[Dict[str, Any]], out: Path) -
         if label == GREY_ARM:
             continue
         columns: List[Tuple[str, str]] = [(s, GREY_ARM if s == 'grey' else label) for s in SIGNALS]
-        paths.append(grid_figure(points, x, 'head', [(panel_title(f), f, columns) for f in x.panels], ('R2', 'nrank'),
-                                 f'{x.name}: linear head of {label} against the place descriptor, a signal; 95 % interval over slides', out / f'fidelity_{label}'))
-    paths.append(grid_figure(points, x, 'head', [(a['label'], x.family, [(s, a['label']) for s in SIGNALS]) for a in arms], ('R2',),
-                             f'{x.name}: linear head, family `{x.family}`, every arm', out / 'fidelity_arms'))
+        paths.append(grid_figure(points, x, 'head', [(f, f, columns) for f in x.panels], ('R2', 'nrank'), out / f'fidelity_{label}'))
+    paths.append(grid_figure(points, x, 'head', [(a['label'], x.family, [(s, a['label']) for s in SIGNALS]) for a in arms], ('R2',), out / 'fidelity_arms'))
     for arm in arms:
         label = arm['label']
         have: Set[str] = {k[3] for k in points if k[0] == label and k[2] == 'decoder' and k[5] == 'decoder'}
@@ -371,8 +368,7 @@ def figures(points: Points, x: XConfig, arms: List[Dict[str, Any]], out: Path) -
             continue
         families: List[str] = [f for f in x.panels if f in have]
         columns = [(s, label) for s in DECODER_SIGNALS]
-        paths.append(grid_figure(points, x, 'decoder', [(panel_title(f), f, columns) for f in families], ('R2', 'nrank'),
-                                 f'{x.name}: decoder of {label} against the anchor\'s Co-figure (views in its frame), a signal', out / f'fidelity_decoder_{label}'))
+        paths.append(grid_figure(points, x, 'decoder', [(f, f, columns) for f in families], ('R2', 'nrank'), out / f'fidelity_decoder_{label}'))
     return paths
 
 

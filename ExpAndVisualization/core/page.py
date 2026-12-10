@@ -7,7 +7,7 @@ Importing this module applies PAGE_RC (as `locascope.core.PlotStyle` applies its
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from weakref import WeakKeyDictionary
 
 from locascope.core.PlotStyle import INK, INK_SOFT, style_axes          # noqa: F401  (PlotStyle first: it picks the Agg backend)
@@ -21,7 +21,7 @@ from matplotlib.colorbar import Colorbar                                # noqa: 
 from matplotlib.figure import Figure                                    # noqa: E402
 from matplotlib.legend import Legend                                    # noqa: E402
 from matplotlib.lines import Line2D                                     # noqa: E402
-from matplotlib.ticker import MaxNLocator                               # noqa: E402
+from matplotlib.ticker import MaxNLocator, PercentFormatter                            # noqa: E402
 
 #: the text width of the thesis in inches (the paper's is a little wider and takes the same file at 6.50 / 6.10 of its size)
 TEXT_WIDTH_IN: float = 6.10
@@ -35,6 +35,7 @@ LEGEND_MARKER_PT: float = 5.0                    # the size of a marker in the l
 HALF_MARKER_PX: float = 12.0                     # a data marker's diameter on a half-width figure (output px of core.figures.MARK_DPI), its error bars' line width and cap length: points of a narrow plot crowd
 HALF_ERROR_PX: float = 1.0
 HALF_CAP_PT: float = 1.0
+MARKER_EDGE_PT: float = 0.9                      # the coloured edge of every marker, filled or hollow: thin and the same, so the two look as big as each other
 CBAR_W_IN: float = 0.10                        # a colourbar's width
 CBAR_PAD_IN: float = 0.06                        # the space between a panel and its colourbar
 SCALE_BAR_SHARE: float = 0.20                    # a scale bar is the round length nearest this share of the panel's width
@@ -124,6 +125,13 @@ def grid_headers(axes: Sequence[Sequence[Axes]], columns: Sequence[str], rows: S
         axes[r][0].set_ylabel(rows[r])
 
 
+def percent_axis(ax: Axes, which: str = 'y', decimals: Optional[int] = 0) -> None:
+    """Shows the `which` axis ('x' | 'y') of `ax` in percent: the data stay fractions, the tick labels are 0, 20, ... without a percent sign (the axis label says `(%)`, or `(pp)` for
+    a difference of two rates). `decimals`: the digits after the point; None lets the tick range choose (a log axis whose ticks run down to small shares)."""
+    axis: Any = ax.yaxis if which == 'y' else ax.xaxis
+    axis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=decimals, symbol=''))
+
+
 def legend_below(fig: Figure, handles: Sequence[Artist], ncol: int, title: str = '') -> Legend:
     """The one legend of a figure, under it (the constrained layout leaves the room); its line markers are LEGEND_MARKER_PT, about the height of the text, whatever size they have in the plot."""
     leg: Legend = fig.legend(handles=list(handles), loc='outside lower center', ncol=ncol, title=title if title else None, frameon=False)
@@ -174,22 +182,23 @@ def scale_bar_length(width: float) -> float:
     return min(SCALE_LENGTHS, key=lambda c: (abs(c - target), c))
 
 
-def scale_bar(ax: Axes, unit_per_px: float, unit: str) -> None:
-    """A bar and its label in the bottom left of a picture panel; `unit_per_px` is how many `unit` one data unit of the panel is. The limits stay as they are."""
+def scale_bar(ax: Axes, unit_per_px: float, unit: str, length: Optional[float] = None) -> None:
+    """A bar and its label in the bottom left of a picture panel; `unit_per_px` is how many `unit` one data unit of the panel is. The bar is `length` `unit` long when given (the
+    label is that length, rounded to whole units), else the round length of `scale_bar_length`. The limits stay as they are."""
     x0: float
     x1: float
     b: float
     t: float
     x0, x1 = ax.get_xlim()
     b, t = ax.get_ylim()
-    length: float = scale_bar_length(abs(x1 - x0) * unit_per_px)
+    length = scale_bar_length(abs(x1 - x0) * unit_per_px) if length is None else length
     span: float = length / unit_per_px                     # in data units
     sign: float = 1.0 if x1 >= x0 else -1.0
     xa: float = x0 + sign * 0.05 * abs(x1 - x0)
     ya: float = b + 0.08 * (t - b)
     edge: List[Any] = [patheffects.withStroke(linewidth=SCALE_BAR_EDGE_LW, foreground='white')]
     ax.plot([xa, xa + sign * span], [ya, ya], color=INK, lw=SCALE_BAR_LW, solid_capstyle='butt', path_effects=edge, scalex=False, scaley=False)
-    text: str = f'{int(length)} {unit}' if length >= 1.0 else f'{length:g} {unit}'
+    text: str = f'{length:.0f} {unit}' if length >= 1.0 else f'{length:g} {unit}'
     ax.text(xa, ya + 0.03 * (t - b), text, color=INK, fontsize=SMALL_PT, ha='left', va='bottom', path_effects=edge)
     ax.set_xlim(x0, x1)
     ax.set_ylim(b, t)

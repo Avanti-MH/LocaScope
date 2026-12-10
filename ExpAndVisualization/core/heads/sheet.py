@@ -6,15 +6,16 @@ from typing import List, Tuple
 
 import numpy as np
 
-from locascope.core.FigureFile import save_figure
-from ExpAndVisualization.core.figures import INK, style_axes      # sets the Agg backend
+from ExpAndVisualization.core import figure_check, page                                                # sets the Agg backend
 
 import matplotlib.pyplot as plt          # noqa: E402
 
-from ExpAndVisualization.core.heads.pairs import PhotoKept      # noqa: E402
+from ExpAndVisualization.core.heads.pairs import PhotoKept                                              # noqa: E402
+from ExpAndVisualization.core.picture_grid import EDGE_IN, GAP_IN, LINE_EM, ROW_GAP_IN, TITLE_PAD_IN, PictureGrid, picture_grid   # noqa: E402
 
 CHECKER_PX: int = 64
-PANELS: Tuple[str, str, str] = ('photo', 'scan through H^-1', f'checkerboard ({CHECKER_PX} px squares)')
+PANELS: Tuple[str, str, str] = ('photo', 'warped scan', 'checkerboard')
+COLUMNS: int = len(PANELS)
 
 
 def checkerboard(a: np.ndarray, b: np.ndarray, square: int) -> np.ndarray:
@@ -25,31 +26,35 @@ def checkerboard(a: np.ndarray, b: np.ndarray, square: int) -> np.ndarray:
     return np.where((((y // square) + (x // square)) % 2 == 0)[..., None], a, b)
 
 
-def pair_sheet(kept: List[PhotoKept], title: str, out: Path) -> Path:
-    """One row a pair, lowest confidence first: the photo canvas, the scan through H^-1 on the same canvas, a checkerboard of the two. `out` is the path without its suffix; the returned path has it."""
+def pair_sheet(kept: List[PhotoKept], out: Path) -> Path:
+    """How to read it: one row a pair, lowest confidence first: the photo canvas, the scan warped onto the photo by H^-1 on the same canvas, a checkerboard of the two
+    (`CHECKER_PX` px squares); the number on the photo is the pair's index in its slide. The truth is pseudo and unconfirmed (stage 3 of slidewin uni2, conf >= 0.6): the sheet is
+    for judging where the pairs are wrong, evaluation only. The device, conf, ncc, s and turn of each pair are printed in the log. When the rows do not fit one page of
+    `page.MAX_HEIGHT_IN` the sheet goes to pages: the first keeps the name `out`, the others are `<out>_p2`, `<out>_p3` ... `out` is the path without its suffix; the returned
+    path (the first page's) has it."""
     rows: List[PhotoKept] = sorted(kept, key=lambda k: k.conf)
-    fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(rows), len(PANELS), figsize=(14.5, 5.0 * len(rows)), squeeze=False, facecolor='white')
-    i: int
-    k: PhotoKept
-    for i, k in enumerate(rows):
-        j: int
-        image: np.ndarray
-        for j, image in enumerate((k.photo, k.scan, checkerboard(k.photo, k.scan, CHECKER_PX))):
-            ax: plt.Axes = axes[i][j]
-            style_axes(ax)
-            ax.grid(False)
-            ax.imshow(image)
-            ax.set_xticks([])
-            ax.set_yticks([])
-            if i == 0:
-                ax.set_xlabel(PANELS[j], fontsize=9)
-                ax.xaxis.set_label_position('top')
-        axes[i][0].set_title(f'{k.slide} #{k.index} {k.device}  conf {k.conf:.3f}  ncc {k.ncc:.3f}  s {k.s:.2f}  turn {k.k_raw * 90 + k.phi:.0f} deg',
-                             loc='left', fontsize=9, color=INK, pad=18)
-    fig.suptitle(f'{title} -- truth: pseudo, unconfirmed (stage 3 of slidewin uni2, conf >= 0.6); evaluation only', y=1.0, va='bottom', fontsize=11, color=INK)
-    fig.tight_layout()
-    path: Path = save_figure(fig, out)
-    plt.close(fig)
-    return path
+    panel_in: float = (page.WIDTHS['full'] - 2.0 * EDGE_IN - (COLUMNS - 1) * GAP_IN) / COLUMNS
+    fixed_in: float = 2.0 * EDGE_IN + TITLE_PAD_IN + page.FONT_PT * LINE_EM / 72.0
+    slices: List[range] = page.page_slices(len(rows), panel_in + ROW_GAP_IN, fixed_in)
+    stems: List[Path] = page.page_stems(out, len(slices))
+    saved: List[Path] = []
+    p: int
+    rng: range
+    for p, rng in enumerate(slices):
+        chunk: List[PhotoKept] = [rows[i] for i in rng]
+        grid: PictureGrid = picture_grid('full', [[1] * COLUMNS for _ in chunk], [list(PANELS)] + [[''] * COLUMNS for _ in chunk[1:]], [0.0] * len(chunk))
+        i: int
+        k: PhotoKept
+        for i, k in enumerate(chunk):
+            j: int
+            image: np.ndarray
+            for j, image in enumerate((k.photo, k.scan, checkerboard(k.photo, k.scan, CHECKER_PX))):
+                grid.axes[i][j].imshow(image)
+                page.picture(grid.axes[i][j])
+            grid.axes[i][0].text(0.04, 0.96, f'#{k.index}', transform=grid.axes[i][0].transAxes, ha='left', va='top', fontsize=page.FONT_PT, color=page.INK,
+                                 bbox={'facecolor': 'white', 'edgecolor': 'none', 'pad': 1.5})
+            page.log_values(stems[p].name, {'slide': k.slide, 'index': k.index, 'device': k.device, 'conf': f'{k.conf:.3f}', 'ncc': f'{k.ncc:.3f}', 's': f'{k.s:.2f}',
+                                            'turn_deg': f'{k.k_raw * 90 + k.phi:.0f}'})
+        saved.append(figure_check.save_checked(grid.fig, stems[p]))
+        plt.close(grid.fig)
+    return saved[0]
