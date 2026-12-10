@@ -5,7 +5,7 @@ import os
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Sequence, Set, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Sequence, Set, Tuple, Union
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -109,19 +109,40 @@ def rasterize_dense(fig: 'Figure') -> None:
                 line.set_rasterized(True)
 
 
-def write_figure(fig: 'Figure', stem: Union[str, os.PathLike], fmt: FigureFormat, note: Sequence[str] = ()) -> Path:
+def tight_box(fig: 'Figure') -> Any:
+    """The file holds what the figure draws, cropped to it."""
+    return 'tight'
+
+
+def page_box(fig: 'Figure') -> Any:
+    """The file holds the whole canvas at its own size (inches); only a note under the canvas makes it taller, downwards."""
+    from matplotlib.transforms import Bbox                             # here: importing this module must not need matplotlib
+    fig.canvas.draw()
+    renderer: Any = fig.canvas.get_renderer()
+    low: float = min(0.0, float(fig.get_tightbbox(renderer).y0))
+    return Bbox.from_extents(0.0, low, fig.get_figwidth(), fig.get_figheight())
+
+
+#: what of the canvas a file holds: `tight` = cropped to what is drawn; `page` = the whole canvas at its own size, grown downwards by a note under it
+BOXES: Dict[str, Callable[['Figure'], Any]] = {'tight': tight_box, 'page': page_box}
+
+
+def write_figure(fig: 'Figure', stem: Union[str, os.PathLike], fmt: FigureFormat, note: Sequence[str] = (), box: str = 'tight') -> Path:
     """`save_figure` with the format given (the tests write both formats); plotting code calls `save_figure`."""
     import matplotlib                                                  # here: importing this module must not need matplotlib
+    if box not in BOXES:
+        raise ValueError(f'box={box!r}: the boxes are {sorted(BOXES)}')
     path: Path = figure_path(stem, fmt)
     if note:
         draw_note(fig, note)
     if fmt.rasterize_dense:
         rasterize_dense(fig)
     with matplotlib.rc_context(dict(fmt.rc)):
-        fig.savefig(path, dpi=FIGURE_DPI, bbox_inches='tight')
+        fig.savefig(path, dpi=FIGURE_DPI, bbox_inches=BOXES[box](fig))
     return path
 
 
-def save_figure(fig: 'Figure', stem: Union[str, os.PathLike], note: Sequence[str] = ()) -> Path:
-    """Writes `fig` to `stem` + the repo's format at FIGURE_DPI, cropped to what it draws; `note` (when given) in red under it. The caller closes the figure."""
-    return write_figure(fig, stem, FIGURE_FORMAT, note)
+def save_figure(fig: 'Figure', stem: Union[str, os.PathLike], note: Sequence[str] = (), box: str = 'tight') -> Path:
+    """Writes `fig` to `stem` + the repo's format at FIGURE_DPI, in the `box` (`tight`: cropped to what it draws; `page`: the whole canvas); `note` (when given) in red under it.
+    The caller closes the figure."""
+    return write_figure(fig, stem, FIGURE_FORMAT, note, box)

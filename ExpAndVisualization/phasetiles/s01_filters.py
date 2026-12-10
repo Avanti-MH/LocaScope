@@ -33,6 +33,8 @@ from typing import Dict, List, Tuple
 from locascope.core.PlotStyle import picture_axes  # noqa: F401  (importing it also sets the shared plot style: grid on every axis)
 from locascope.core.FigureFile import save_figure  # noqa: E402
 import matplotlib.pyplot as plt                                                      # noqa: E402
+from matplotlib.axes import Axes                                                     # noqa: E402
+from matplotlib.figure import Figure                                                 # noqa: E402
 import numpy as np                                                                   # noqa: E402
 import torch                                                                         # noqa: E402
 
@@ -92,19 +94,19 @@ def check_against_repo() -> float:
 def fig_taper(out: Path) -> Path:
     """1: the Tukey taper, a side (1-D) and the image (2-D outer product)."""
     w: np.ndarray = _taper(SIDE, CFG.taper_px, torch.device('cpu')).numpy()
-    fig, ax = plt.subplots(1, 2, figsize=(9.0, 4.2), layout='constrained')
+    g: demo.PictureGrid = demo.picture_grid([[1, 1]], 4.0, 0.9, demo.YAXIS_IN, 'Tukey taper', [[f'one side of a {SIDE} px tile', 'the 2-D taper']],
+                                            [demo.TICK_IN + demo.LABEL_IN], cbar_cells=[(0, 1)], title_size=11.0, sup_size=11.0)
+    fig: Figure = g.fig
+    ax: List[Axes] = g.axes[0]
     ax[0].plot(np.arange(SIDE), w, color='#1f4e9c', lw=2)
     ax[0].axvspan(0, CFG.taper_px, color='#d9d9d9', alpha=0.6, label=f'ramp {CFG.taper_px} px')
     ax[0].axvspan(SIDE - CFG.taper_px, SIDE, color='#d9d9d9', alpha=0.6)
     ax[0].set(xlabel='px', ylabel='weight', xlim=(0, SIDE), ylim=(-0.05, 1.05))
-    demo.panel_title(ax[0], f'one side of a {SIDE} px tile', 4.0, 11.0)
     ax[0].legend(loc='center')
     im = ax[1].imshow(np.outer(w, w), cmap='gray', vmin=0, vmax=1)
     picture_axes(ax[1])
     ax[1].set(xlabel='x (px)', ylabel='y (px)')
-    demo.panel_title(ax[1], 'the 2-D taper', 4.0, 11.0)
-    fig.colorbar(im, ax=ax[1], label='weight')
-    demo.suptitle(fig, 'Tukey taper')
+    fig.colorbar(im, cax=g.cbars[(0, 1)], label='weight')
     path: Path = demo.save_checked(fig, out / '1_taper')
     plt.close(fig)
     return path
@@ -141,7 +143,14 @@ def fig_frequency_plane(out: Path) -> Path:
     lim: float = float(SIDE // 2) * 256.0 / SIDE
     ext: List[float] = [-lim, lim, -lim, lim]
     nb: int = len(CFG.freqs)
-    fig, ax = plt.subplots(nb, 3, figsize=(12.6, 3.9 * nb + 0.9), layout='constrained', squeeze=False)   # constrained: the colorbars leave room for the axis labels
+    panel_in: float = 2.8
+    names: List[str] = ['even', 'odd x', 'odd y']
+    g: demo.PictureGrid = demo.picture_grid(
+        [[1, 1, 1]] * nb, panel_in, 0.55, demo.YAXIS_IN, 'the filters in the frequency plane: even = log-Gabor; odd = log-Gabor x i f / |f| (the Riesz transform)',
+        [[f'f0={f0:g} {n}' + (' (Im)' if n != 'even' else '') for n in names] for f0 in CFG.freqs],
+        [demo.TICK_IN] * (nb - 1) + [demo.TICK_IN + demo.LABEL_IN], cbar_cells=[(i, j) for i in range(nb) for j in range(3)], title_size=11.0)
+    fig: Figure = g.fig
+    ax: List[List[Axes]] = g.axes
     span: float = min(FREQ_SPAN * float(max(CFG.freqs)), lim)                      # ONE range for every panel (the largest band's): the bands' ring sizes compare
     i: int
     f0: float
@@ -152,18 +161,16 @@ def fig_frequency_plane(out: Path) -> Path:
         for j, (name, h) in enumerate(band_filters(fy, fx, r, float(f0)).items()):
             v: np.ndarray = np.fft.fftshift((h.real if name == 'even' else h.imag).numpy())
             m: float = float(np.abs(v).max())
-            im = ax[i, j].imshow(v, cmap='RdBu_r' if name != 'even' else 'viridis', vmin=-m if name != 'even' else 0, vmax=m,
+            im = ax[i][j].imshow(v, cmap='RdBu_r' if name != 'even' else 'viridis', vmin=-m if name != 'even' else 0, vmax=m,
                                  extent=ext, origin='lower')
-            picture_axes(ax[i, j])
-            ax[i, j].set(xlim=(-span, span), ylim=(-span, span))
-            demo.panel_title(ax[i, j], f'f0={f0:g} {name}' + (' (Im)' if name != 'even' else ''), 3.2, 11.0)
+            picture_axes(ax[i][j])
+            ax[i][j].set(xlim=(-span, span), ylim=(-span, span))
             if i == nb - 1:
-                ax[i, j].set_xlabel('fx (cycles / 256 px)')
+                ax[i][j].set_xlabel('fx (cycles / 256 px)')
             if j == 0:
-                ax[i, j].set_ylabel('fy (cycles / 256 px)')
-            ax[i, j].set_aspect('equal')
-            fig.colorbar(im, ax=ax[i, j])
-    demo.suptitle(fig, 'the filters in the frequency plane: even = log-Gabor; odd = log-Gabor x i f / |f| (the Riesz transform)')
+                ax[i][j].set_ylabel('fy (cycles / 256 px)')
+            ax[i][j].set_aspect('equal')
+            fig.colorbar(im, cax=g.cbars[(i, j)])
     path: Path = demo.save_checked(fig, out / '3_frequency_plane')
     plt.close(fig)
     return path
@@ -176,7 +183,14 @@ def fig_impulse(out: Path) -> Path:
     c: int = SIDE // 2
     ext: List[float] = [-c - 0.5, SIDE - c - 0.5, SIDE - c - 0.5, -c - 0.5]           # the whole tile, centred: each panel zooms to its band below
     nb: int = len(CFG.freqs)
-    fig, ax = plt.subplots(nb, 4, figsize=(16.0, 3.7 * nb + 1.0), layout='constrained', squeeze=False)
+    g: demo.PictureGrid = demo.picture_grid(
+        [[1, 1, 1, 1]] * nb, 2.6, 0.8, demo.YAXIS_IN,
+        'impulse responses, each band shown to +-' f'{SPACE_SPAN:g} of its wavelengths (256 / f0 px) round the centre: even = a ring detector (lines), '
+        'odd x / odd y = edge detectors along x / y; their ratio at a pixel is the local phase',
+        [[f'f0={f0:g} {n}' for n in ('even', 'odd x', 'odd y')] + [f'f0={f0:g} profile'] for f0 in CFG.freqs],
+        [demo.TICK_IN + demo.LABEL_IN] * nb, cbar_cells=[(i, j) for i in range(nb) for j in range(3)], title_size=11.0)
+    fig: Figure = g.fig
+    ax: List[List[Axes]] = g.axes
     i: int
     f0: float
     for i, f0 in enumerate(CFG.freqs):
@@ -191,27 +205,23 @@ def fig_impulse(out: Path) -> Path:
         for j, (name, h) in enumerate(band_filters(fy, fx, r, float(f0)).items()):
             k: np.ndarray = torch.fft.ifft2(spec * h).real.numpy()
             m: float = float(np.abs(k).max())
-            im = ax[i, j].imshow(k, cmap='RdBu_r', vmin=-m, vmax=m, extent=ext)
-            picture_axes(ax[i, j])
-            ax[i, j].set(xlim=(-half, half), ylim=(half, -half))
-            demo.panel_title(ax[i, j], f'f0={f0:g} {name}', 2.8, 11.0)
-            ax[i, j].set_xlabel('x (px)')
+            im = ax[i][j].imshow(k, cmap='RdBu_r', vmin=-m, vmax=m, extent=ext)
+            picture_axes(ax[i][j])
+            ax[i][j].set(xlim=(-half, half), ylim=(half, -half))
+            ax[i][j].set_xlabel('x (px)')
             if j == 0:
-                ax[i, j].set_ylabel('y (px)')
-            fig.colorbar(im, ax=ax[i, j])
+                ax[i][j].set_ylabel('y (px)')
+            fig.colorbar(im, cax=g.cbars[(i, j)])
             prof[name] = k[:, c] if name == 'odd y' else k[c, :]
         x: np.ndarray = np.arange(SIDE) - c
         keep: np.ndarray = np.abs(x) <= half
         style: Dict[str, Tuple[str, str]] = {'even': ('#2e8b57', '-'), 'odd x': ('#c0392b', '-'), 'odd y': ('#1f4e9c', '--')}
         for name, p in prof.items():
-            ax[i, 3].plot(x[keep], p[keep], color=style[name][0], ls=style[name][1], lw=1.8,
+            ax[i][3].plot(x[keep], p[keep], color=style[name][0], ls=style[name][1], lw=1.8,
                           label=name + (' (column)' if name == 'odd y' else ' (row)'))
-        ax[i, 3].axhline(0, color='#7f7f7f', lw=0.8)
-        ax[i, 3].set(xlabel='px from the centre', ylabel='response')
-        demo.panel_title(ax[i, 3], f'f0={f0:g} profile', 3.4, 11.0)
-        ax[i, 3].legend(fontsize=8)
-    demo.suptitle(fig, 'impulse responses, each band shown to +-' f'{SPACE_SPAN:g} of its wavelengths (256 / f0 px) round the centre: even = a ring detector (lines), '
-                       'odd x / odd y = edge detectors along x / y; their ratio at a pixel is the local phase')
+        ax[i][3].axhline(0, color='#7f7f7f', lw=0.8)
+        ax[i][3].set(xlabel='px from the centre', ylabel='response')
+        ax[i][3].legend(fontsize=8)
     path: Path = demo.save_checked(fig, out / '4_impulse')
     plt.close(fig)
     return path
@@ -239,59 +249,14 @@ def fig_window_spectrum(out: Path) -> Path:
     rect: np.ndarray = np.ones(SIDE)
     tuk: np.ndarray = _taper(SIDE, CFG.taper_px, torch.device('cpu')).numpy()
     f: np.ndarray = np.fft.fftshift(np.fft.fftfreq(SIDE * 16)) * SIDE                # cycles per 256 px (the tile is 256 px)
-    nsec: int = 5
-    fig = plt.figure(figsize=(18, 25), layout='constrained')
-    gs = fig.add_gridspec(nsec, 12, height_ratios=[3.4, 3.6, 5.0, 6.0, 6.0])          # rows: (a); (b) 1-D curves; (b) 2-D tiles and spectra; (c) and (d) of no taper; of the Tukey taper
-    a1 = fig.add_subplot(gs[0, 0:6])
-    a1.plot(f, spectrum_db(rect), color='#7f7f7f', lw=1.5, label='no taper (a rectangle: sinc)')
-    a1.plot(f, spectrum_db(tuk), color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
-    a1.set(xlim=(-12, 12), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB')
-    demo.panel_title(a1, '(a) the windows\' spectra: what every frequency of the image is smeared by', 8.5)
-    a1.legend(fontsize=9)
-    a1s = fig.add_subplot(gs[0, 6:12])
-    a1s.plot(np.arange(SIDE), rect, color='#7f7f7f', lw=1.5, label='no taper (a rectangle)')
-    a1s.plot(np.arange(SIDE), tuk, color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
-    a1s.set(xlim=(0, SIDE), ylim=(-0.05, 1.1), xlabel='px across the tile', ylabel='weight')
-    demo.panel_title(a1s, '(a) the same windows in space: a profile across the 256 px tile', 8.5)
-    a1s.legend(fontsize=9, loc='center')
     x: np.ndarray = np.arange(SIDE)
     cosine: np.ndarray = np.cos(2 * np.pi * 8.5 * x / SIDE)
-    a2 = fig.add_subplot(gs[1, 0:6])
-    a2.plot(f, spectrum_db(cosine * rect), color='#7f7f7f', lw=1.5, label='no taper: leaks far from 8.5')
-    a2.plot(f, spectrum_db(cosine * tuk), color='#1f4e9c', lw=1.8, label='Tukey: a narrow peak at 8.5, a little wider')
-    a2.axvline(8.5, color='#c0392b', ls=':', lw=1)
-    a2.set(xlim=(0, 40), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB')
-    demo.panel_title(a2, '(b) a cosine of 8.5 cycles / 256 px (the tile\'s ends do not meet)', 8.5)
-    a2.legend(fontsize=9)
     tile_cos: np.ndarray = np.tile(cosine[None, :], (SIDE, 1))
     tile_imgs: List[Tuple[str, np.ndarray]] = [('no taper', tile_cos), ('Tukey taper', tile_cos * np.outer(tuk, tuk))]
     tile_specs: List[np.ndarray] = [log_spectrum(t) for _, t in tile_imgs]
     t_lo: float = float(min(np.percentile(sp, 5) for sp in tile_specs))                   # one colour scale for both spectra, as in (c)
     t_hi: float = float(max(sp.max() for sp in tile_specs))
     t_half: float = float(SIDE // 2)
-    k: int
-    tname: str
-    timg: np.ndarray
-    for k, (tname, timg) in enumerate(tile_imgs):
-        at = fig.add_subplot(gs[2, 6 * k:6 * k + 3])
-        at.imshow(timg, cmap='gray', vmin=-1, vmax=1)
-        picture_axes(at)
-        demo.panel_title(at, f'(b) the cosine as a {SIDE} px tile, {tname}', 3.6)
-        at.set(xlabel='x (px)', ylabel='y (px)')
-        asp = fig.add_subplot(gs[2, 6 * k + 3:6 * k + 6])
-        ims = asp.imshow(tile_specs[k], cmap='magma', extent=[-t_half - 0.5, t_half - 0.5, -t_half - 0.5, t_half - 0.5], origin='lower',
-                         vmin=t_lo, vmax=t_hi)
-        picture_axes(asp)
-        demo.panel_title(asp, f'(b) log |spectrum| of the cosine tile, {tname}', 3.6)
-        asp.set(xlim=(-16, 16), ylim=(-16, 16), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
-        fig.colorbar(ims, ax=asp)
-    ap = fig.add_subplot(gs[1, 6:12])
-    ap.plot(x, cosine * rect, color='#7f7f7f', lw=1.5, label='no taper')
-    ap.plot(x, cosine * tuk, color='#1f4e9c', lw=1.8, label='Tukey taper')
-    ap.plot([0, SIDE - 1], [cosine[0], cosine[-1]], 'o', color='#c0392b', ms=6, label='the tile\'s left and right ends (the FFT joins them)')
-    ap.set(xlim=(0, SIDE - 1), ylim=(-1.15, 1.15), xlabel='px across the tile', ylabel='value')
-    demo.panel_title(ap, f'(b) the same cosine in space: the left end {cosine[0]:.2f} jumps to the right end {cosine[-1]:.2f} without the taper', 8.5)
-    ap.legend(fontsize=8, loc='upper center', bbox_to_anchor=(0.5, -0.25), ncol=3)          # below the plot: it covers no curve
     pick: Pick = next(q for q in demo.picks(demo.results_of(out)) if q.role == 'main')
     turned: np.ndarray = demo.turned(pick.photo, pick.rotation)
     tl: np.ndarray = demo.tile_origins(int(turned.shape[0]), int(turned.shape[1]))
@@ -326,29 +291,70 @@ def fig_window_spectrum(out: Path) -> Path:
     g_lo: float = float(img.min())                                                         # one grey scale for both source images
     g_hi: float = float(img.max())
     vmax: float = float(max(a.max() for a in amps))
-    for j, (name, s2) in enumerate(zip(('no taper', 'Tukey taper'), spectra)):
+    ratios: List[float] = [float(a[border].mean() / a[inner].mean()) for a in amps]
+    names: List[str] = ['no taper', 'Tukey taper']
+    panel_in: float = 2.8
+    full: float = demo.TICK_IN + demo.LABEL_IN                                             # the band of tick labels and an x label under a panel
+    real: List[List[str]] = [[f'(c) a real tile: {pick.role}, tile {ti} (grey, mean off), {n}', f'(c) log |spectrum|, {n}',
+                              f'(d) the harm: the f0 = {CFG.freqs[-1]:g} band\'s amplitude, {n}; mean amplitude within {edge} px of the border / in the middle = '
+                              f'{ratios[j]:.2f}'] for j, n in enumerate(names)]
+    g: demo.PictureGrid = demo.picture_grid(
+        [[2, 2], [2, 2], [1, 1, 1, 1], [1, 1, 1], [1, 1, 1]], panel_in, 0.8, demo.YAXIS_IN,
+        'the taper: the FFT takes the tile as periodic, so its left and right ends are joined; the Tukey taper brings the ends to 0.\n'
+        '(a, b) the windows and a cosine; (c) a real tile\'s spectrum; (d) the f0 band\'s amplitude on that tile, both without and with the taper.',
+        [['(a) the windows\' spectra: what every frequency of the image is smeared by', '(a) the same windows in space: a profile across the 256 px tile'],
+         ['(b) a cosine of 8.5 cycles / 256 px (the tile\'s ends do not meet)',
+          f'(b) the same cosine in space: the left end {cosine[0]:.2f} jumps to the right end {cosine[-1]:.2f} without the taper'],
+         [t for n in names for t in (f'(b) the cosine as a {SIDE} px tile, {n}', f'(b) log |spectrum| of the cosine tile, {n}')],
+         real[0], real[1]],
+        [full, full + 0.65, full, full, full], cbar_cells=[(2, 1), (2, 3), (3, 1), (3, 2), (4, 1), (4, 2)])
+    fig: Figure = g.fig
+    ax: List[List[Axes]] = g.axes
+    ax[0][0].plot(f, spectrum_db(rect), color='#7f7f7f', lw=1.5, label='no taper (a rectangle: sinc)')
+    ax[0][0].plot(f, spectrum_db(tuk), color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
+    ax[0][0].set(xlim=(-12, 12), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB')
+    ax[0][0].legend(fontsize=9)
+    ax[0][1].plot(np.arange(SIDE), rect, color='#7f7f7f', lw=1.5, label='no taper (a rectangle)')
+    ax[0][1].plot(np.arange(SIDE), tuk, color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
+    ax[0][1].set(xlim=(0, SIDE), ylim=(-0.05, 1.1), xlabel='px across the tile', ylabel='weight')
+    ax[0][1].legend(fontsize=9, loc='center')
+    ax[1][0].plot(f, spectrum_db(cosine * rect), color='#7f7f7f', lw=1.5, label='no taper: leaks far from 8.5')
+    ax[1][0].plot(f, spectrum_db(cosine * tuk), color='#1f4e9c', lw=1.8, label='Tukey: a narrow peak at 8.5, a little wider')
+    ax[1][0].axvline(8.5, color='#c0392b', ls=':', lw=1)
+    ax[1][0].set(xlim=(0, 40), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB')
+    ax[1][0].legend(fontsize=9)
+    ax[1][1].plot(x, cosine * rect, color='#7f7f7f', lw=1.5, label='no taper')
+    ax[1][1].plot(x, cosine * tuk, color='#1f4e9c', lw=1.8, label='Tukey taper')
+    ax[1][1].plot([0, SIDE - 1], [cosine[0], cosine[-1]], 'o', color='#c0392b', ms=6, label='the tile\'s left and right ends (the FFT joins them)')
+    ax[1][1].set(xlim=(0, SIDE - 1), ylim=(-1.15, 1.15), xlabel='px across the tile', ylabel='value')
+    ax[1][1].legend(fontsize=8, loc='upper center', bbox_to_anchor=(0.5, -0.3), ncol=1)    # below the plot: it covers no curve
+    k: int
+    for k in range(2):
+        ax[2][2 * k].imshow(tile_imgs[k][1], cmap='gray', vmin=-1, vmax=1)
+        picture_axes(ax[2][2 * k])
+        ax[2][2 * k].set(xlabel='x (px)', ylabel='y (px)')
+        ims = ax[2][2 * k + 1].imshow(tile_specs[k], cmap='magma', extent=[-t_half - 0.5, t_half - 0.5, -t_half - 0.5, t_half - 0.5], origin='lower',
+                                      vmin=t_lo, vmax=t_hi)
+        picture_axes(ax[2][2 * k + 1])
+        ax[2][2 * k + 1].set(xlim=(-16, 16), ylim=(-16, 16), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
+        fig.colorbar(ims, cax=g.cbars[(2, 2 * k + 1)])
+    for j, (name, s2) in enumerate(zip(names, spectra)):
         src: np.ndarray = img * (np.ones((SIDE, SIDE)) if j == 0 else np.outer(tuk, tuk))   # the tile as given to the FFT
-        axi = fig.add_subplot(gs[3 + j, 0:4])
+        axi: Axes = ax[3 + j][0]
         axi.imshow(src, cmap='gray', vmin=g_lo, vmax=g_hi)
         picture_axes(axi)
-        demo.panel_title(axi, f'(c) a real tile: {pick.role}, tile {ti} (grey, mean off), {name}', 5.0)
         axi.set(xlabel='x (px)', ylabel='y (px)')
-        ax = fig.add_subplot(gs[3 + j, 4:8])
-        im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
-        picture_axes(ax)
-        demo.panel_title(ax, f'(c) log |spectrum|, {name}', 5.0)
-        ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
-        fig.colorbar(im, ax=ax)
-        ratio: float = float(amps[j][border].mean() / amps[j][inner].mean())
-        axd = fig.add_subplot(gs[3 + j, 8:12])
+        axs: Axes = ax[3 + j][1]
+        im = axs.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
+        picture_axes(axs)
+        axs.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
+        fig.colorbar(im, cax=g.cbars[(3 + j, 1)])
+        axd: Axes = ax[3 + j][2]
         im = axd.imshow(amps[j], cmap='viridis', vmin=0, vmax=vmax)
         picture_axes(axd)
-        demo.panel_title(axd, f'(d) the harm: the f0 = {CFG.freqs[-1]:g} band\'s amplitude, {name}; mean amplitude within {edge} px of the border / in the middle = {ratio:.2f}', 5.0)
         axd.set(xlabel='x (px)', ylabel='y (px)')
-        fig.colorbar(im, ax=axd)
-        print(f'figure 5 (d): {name}: border / middle amplitude {ratio:.2f}', flush=True)
-    demo.suptitle(fig, 'the taper: the FFT takes the tile as periodic, so its left and right ends are joined; the Tukey taper brings the ends to 0.\n'
-                       '(a, b) the windows and a cosine; (c) a real tile\'s spectrum; (d) the f0 band\'s amplitude on that tile, both without and with the taper.')
+        fig.colorbar(im, cax=g.cbars[(3 + j, 2)])
+        print(f'figure 5 (d): {name}: border / middle amplitude {ratios[j]:.2f}', flush=True)
     path: Path = demo.save_checked(fig, out / '5_window_spectrum')
     plt.close(fig)
     return path

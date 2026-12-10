@@ -19,6 +19,7 @@ from ExpAndVisualization.core.card.cells import row_id, row_parts               
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
 from ExpAndVisualization.core.card.tables import ALL, TableSpec, population_arrays, population_side, select_rows, table_name     # noqa: E402
 from locascope.core.FigureFile import save_figure                                                      # noqa: E402
+from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
 from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT,   # noqa: E402
                                               LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, feature_label, feature_of, figure, legends, mark,
                                               source_colour, source_label, source_of, style_axes, wrapped_suptitle)
@@ -261,9 +262,9 @@ def gain_tables(recipe: str, pairs: Tuple[Tuple[str, str], ...], sources: Sequen
 
 @figure('gain_by_domain')
 def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = the query domains of `GAIN_GROUPS` (those with rows), y = R@100_lattice(WinViT) - R@100_lattice(slidewin) of the same feature, paired per query: the card's `paired` table
-    (mean and slide-bootstrap interval), read from `long.tsv` like `arms_by_source`; nothing is computed here. A row of panels a (WinViT, slidewin) pair of
-    `spec.pairs`; one y range over the figure (`spec.ylim`, else the data's)."""
+    """How to read it: x = the query domains of `GAIN_GROUPS` (those with rows), y = the gain R@100 = R@100_lattice(WinViT) - R@100_lattice(slidewin) of the same feature, paired per
+    query; the mark is the mean and the bar the 95 % slide-bootstrap interval. The card's `paired` table, read from `long.tsv` like `arms_by_source`; nothing is computed here.
+    A row of panels a (WinViT, slidewin) pair of `spec.pairs` (titled by the feature when there are several); one y range over the figure (`spec.ylim`, else the data's)."""
     paired: pd.DataFrame = long_rows(out, 'paired', spec.recipe)
     labels: Dict[str, str] = dict(spec.labels)
     column: str = f'd_hit{GAIN_K}_lattice'
@@ -286,8 +287,8 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     ylim: Tuple[float, float] = (float(spec.ylim[0]), float(spec.ylim[1])) if spec.ylim else (min(finite + [0.0]) - 0.05, max(finite + [0.0]) + 0.05)
     xs: Dict[str, int] = {s: j for j, s in enumerate(present)}
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(len(spec.pairs), 1, figsize=(4.2, 2.8 * len(spec.pairs) + 1.2), squeeze=False, sharey=True)
+    axes: List[List[plt.Axes]]
+    fig, axes = page.new_figure('full', page.plot_height(len(spec.pairs)), nrows=len(spec.pairs), ncols=1, sharey=True)
     for i, (winvit, slidewin) in enumerate(spec.pairs):
         ax: plt.Axes = axes[i][0]
         ax.axhline(0.0, color=REFERENCE, lw=1.0, ls='--', zorder=1)
@@ -301,7 +302,7 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             if not first:
                 ax.axvline(xs[members[0]] - 0.5, color=GRID, lw=0.8, zorder=1)        # the separator between two groups
             first = False
-            ax.text((xs[members[0]] + xs[members[-1]]) / 2.0, 0.98, caption, transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=6, color=INK_SOFT)
+            ax.text((xs[members[0]] + xs[members[-1]]) / 2.0, 0.98, caption, transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=page.SMALL_PT, color=INK_SOFT)
             got: List[str] = [s for s in members if (i, s) in values]
             if len(got) > 1:          # a line joins the points of one group only, never across a separator
                 ax.plot([xs[s] for s in got], [values[(i, s)][0] for s in got], color=INK_SOFT, lw=ERROR_PX * PX, alpha=ERROR_ALPHA, zorder=1)
@@ -314,13 +315,11 @@ def gain_by_domain(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         ax.set_xlim(-0.6, len(present) - 0.4)
         ax.set_ylim(ylim)
         ax.set_xticks(np.arange(len(present)))
-        ax.set_xticklabels([source_label(s) for s in present] if i == len(spec.pairs) - 1 else [], rotation=40, ha='right', fontsize=6)
-        ax.set_title(feature_label(winvit, labels), fontsize=8)
-        ax.set_ylabel(f'ΔR@{GAIN_K} (WinViT − slidewin)')
-        style_axes(ax)
-    wrapped_suptitle(fig, f'ΔR@{GAIN_K} = R@{GAIN_K}_lattice(WinViT) − R@{GAIN_K}_lattice(slidewin) of the same feature, paired per query, mean with the 95 % slide-bootstrap interval; per query domain [{spec.recipe}]',
-                     9)
-    path: Path = save_figure(fig, out / f'gain_by_domain_{spec.recipe}', note=spec.notes)
+        ax.set_xticklabels([source_label(s) for s in present] if i == len(spec.pairs) - 1 else [], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
+        ax.set_ylabel(rf'$\Delta$R@{GAIN_K}')
+    if len(spec.pairs) > 1:
+        page.panel_titles([axes[i][0] for i in range(len(spec.pairs))], [feature_label(winvit, labels) for winvit, _ in spec.pairs])
+    path: Path = figure_check.save_checked(fig, out / f'gain_by_domain_{spec.recipe}', note=spec.notes)
     plt.close(fig)
     return path
 

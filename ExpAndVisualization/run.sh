@@ -7,9 +7,10 @@
 #   M1Real: MODE=analysis ANALYSIS=M1_real STEP=score|report RUN=resume
 #   X_stain: MODE=analysis ANALYSIS=X_stain STEP=score|report|score,report NAMES=X1_head_scan,X2_head_photo|all RUN=fresh   (score is always fresh)
 #   C_signals on PLISM: STEP=score NAMES=xc_r100,xc_offset | STEP=report NAMES=xc_r100,xc_confusion,xc_offset
-#   MODE=test TESTS=card,outside,datasets,queries,scorer,layout sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
+#   MODE=test TESTS=card,outside,datasets,queries,scorer,layout,page sbatch -J ExpEvalSetTest ExpAndVisualization/run.sh   -> the log ends with ALL PASS or FAILED (exit N)
 #   TESTS=heads: the head-fidelity measurement (core/heads/), CPU only
 #   TESTS=partial,card,outside: `partial` checks the reports from partial data (core/availability.py)
+#   TESTS=page: the width classes, the picture grid and the style checks of every figure (core/page.py, picture_grid.py, figure_check.py); it also writes two sample figures to results/tests/page/
 #   Tests 'queries' and 'scorer' read the set that test 'datasets' builds (results/tests/datasets/a): keep that order.
 #   RUN=fresh scores the leaves this job asks for again; every other leaf stays. Two jobs may run at once when they score different features.
 #   Experiments: domaingap_analysis/M1_real.py (the first read of tile256) and the analyses A_phenomenon, B_intervention, C_signals, D_coae (one a step letter: its reports are that letter's folders; A, D and S also write tables, realtest/run.sh); S_phasetiles (not in the story); X_stain (not in the story: the CoAE heads on H&E beside Ki67).
@@ -52,7 +53,7 @@ case "$MODE" in
     python -u -m "ExpAndVisualization.domaingap_analysis.$ANALYSIS" "${STEP:-report}" "${NAMES:-all}" "$RUN" ${PART:-} || rc=$?
     ;;
   test)
-    for t in $(echo "${TESTS:-card,outside,datasets,queries,scorer,layout}" | tr ',' ' '); do
+    for t in $(echo "${TESTS:-card,outside,datasets,queries,scorer,layout,page}" | tr ',' ' '); do
       echo "======== test $t ========"
       python -u -m "ExpAndVisualization.tests.test_$t" || rc=$?
     done

@@ -16,7 +16,7 @@ from ExpAndVisualization.core.availability import (Availability, Groups, Lack, a
                                                    resolve_groups, table_needs, worst_rc)
 from ExpAndVisualization.core.card.tables import TABLE_WHOLE, TableSpec                                                                                       # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec                                                                                                  # noqa: E402
-from locascope.core.FigureFile import FIGURE_FORMAT, FORMATS, FigureFormat, figure_path, write_figure                                                       # noqa: E402
+from locascope.core.FigureFile import BOXES, FIGURE_DPI, FIGURE_FORMAT, FORMATS, FigureFormat, figure_path, write_figure                                                       # noqa: E402
 from ExpAndVisualization.core.paths import TEST_OUT                                                                                                           # noqa: E402
 from ExpAndVisualization.core.registry import register                                                                                                        # noqa: E402
 from ExpAndVisualization.tests.harness import Checks                                                                                                          # noqa: E402
@@ -136,12 +136,53 @@ def note_checks(ck: Checks) -> None:
     ck.ok(pdf.startswith(b'%PDF') and b'/FontFile2' in pdf and b'/Type3' not in pdf, 'vector: TrueType fonts, no Type 3')
 
 
+def box_checks(ck: Checks) -> None:
+    """`box='page'`: the file is the canvas at its own size (a note only makes it taller); an unknown box raises; the vector file keeps TrueType fonts under PAGE_RC."""
+    from ExpAndVisualization.core import page                      # noqa: F401  (applies PAGE_RC: cmr10 and mathtext, as every ExpVis figure has)
+    out: Path = TEST_OUT / 'partial'
+    out.mkdir(parents=True, exist_ok=True)
+    fmt: FigureFormat = FORMATS['raster']
+    widths: List[int] = []
+    heights: List[int] = []
+    note: Tuple[str, ...]
+    for note in ((), ('PARTIAL DATA: one line',)):
+        fig: plt.Figure
+        ax: plt.Axes
+        fig, ax = plt.subplots(figsize=(2.0, 1.0), layout='constrained')
+        ax.plot([0, 1], [1, 0])
+        ax.set_xlabel(r'$f_0$')
+        path: Path = write_figure(fig, out / f'page_{len(note)}', fmt, note, box='page')
+        plt.close(fig)
+        w: float
+        h: float
+        w, h = page_size(path, fmt)
+        widths.append(int(w))
+        heights.append(int(h))
+    expected: int = round(2.0 * FIGURE_DPI)
+    ck.ok(all(abs(w - expected) <= 1 for w in widths), f'box=page: the width is figwidth x FIGURE_DPI = {expected} px with and without a note ({widths})')
+    ck.ok(abs(heights[0] - round(1.0 * FIGURE_DPI)) <= 1 and heights[1] > heights[0], f'box=page: no note keeps the height, a note adds to it ({heights})')
+    ck.ok(sorted(BOXES) == ['page', 'tight'], f'BOXES: {sorted(BOXES)}')
+    bad: plt.Figure = plt.figure(figsize=(2.0, 1.0))
+    ck.ok(raises_value_error(lambda: write_figure(bad, out / 'bad_box', fmt, (), box='nope')), 'write_figure: an unknown box raises')
+    plt.close(bad)
+    vec: plt.Figure
+    vax: plt.Axes
+    vec, vax = plt.subplots(figsize=(2.0, 1.0), layout='constrained')
+    vax.plot([0, 1], [1, 0])
+    vax.set_xlabel(r'$f_0$')
+    vpath: Path = write_figure(vec, out / 'page_vector', FORMATS['vector'], ('PARTIAL DATA: one line',), box='page')
+    plt.close(vec)
+    pdf: bytes = vpath.read_bytes()
+    ck.ok(pdf.startswith(b'%PDF') and b'/FontFile2' in pdf and b'/Type3' not in pdf, 'vector under PAGE_RC (cmr10, mathtext): TrueType fonts, no Type 3')
+
+
 def main() -> int:
     ck: Checks = Checks('partial')
     groups_checks(ck)
     narrow_checks(ck)
     text_checks(ck)
     note_checks(ck)
+    box_checks(ck)
     return ck.finish()
 
 

@@ -22,7 +22,6 @@ import locascope.core.PlotStyle  # noqa: E402,F401  (the shared plot style: Agg,
 import matplotlib.pyplot as plt          # noqa: E402
 import numpy as np                       # noqa: E402
 import pandas as pd                      # noqa: E402
-from matplotlib.legend import Legend     # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.boot import Boot, wmean, wquantile                                                     # noqa: E402
@@ -30,9 +29,8 @@ from ExpAndVisualization.core.card.cells import ScoreCell, TwinCell, row_id     
 from ExpAndVisualization.core.card.stats import nanmean, per_query, per_twin, twin_stat              # noqa: E402
 from ExpAndVisualization.core.card.tables import ALL, TableSpec, counts_columns, population_arrays, population_gap, population_side, table   # noqa: E402
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
-from locascope.core.FigureFile import save_figure                                                      # noqa: E402
-from ExpAndVisualization.core.figures import (INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MISSING_INK, PX, REFERENCE, FigureSpec, feature_label,   # noqa: E402
-                                               figure, flush_headers, mark, marker_style, style_axes)
+from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
+from ExpAndVisualization.core.figures import INK_SOFT, MARKER_PX, MISSING_INK, PX, REFERENCE, FigureSpec, feature_label, figure, mark, marker_style   # noqa: E402
 from ExpAndVisualization.core.paths import EVALSET_ROOT                              # noqa: E402
 from ExpAndVisualization.core.scorecache import MADE_BY                                                              # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import interval_of, long_rows                            # noqa: E402
@@ -289,15 +287,18 @@ GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#000000', 'fm:gigapath-cls_avg': 
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#0d47a1',     # CoAE xV, blue
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls': '#e67700',  # CoAE RV2, orange
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#5d3a1a'}         # CoAE RPV2, dark brown
-Z_FILLED_LABEL: str = 'filled: the encoder\'s recipe has the V (view contrast) term'     # z_plane: the fill of a mark (`FigureSpec.marked`)
-Z_HOLLOW_LABEL: str = 'hollow: it does not'
+Z_FILLED_LABEL: str = 'with V'                        # z_plane: the fill of a mark (`FigureSpec.marked`): the encoder's recipe has the V (view contrast) term
+Z_HOLLOW_LABEL: str = 'without V'
+Z_PLANE_HEIGHT_IN: float = 3.40                       # z_plane: a square axes and the legend under it, on a half-width page
+Z_X_LABEL: str = r'$z$, WSI tile'
+Z_Y_LABELS: Dict[str, str] = {'photo:raw': r'$z$, raw photo', 'photo:H': r'$z$, aligned photo'}      # by the source of y
 GAP_SCALE: float = 1.6                                # the marks of this figure (and their legend symbols) against the shared marker sizes
 #: the frame of `z_plane` is square and taken from the data (both axes (lo, hi)): lo = min(Z_FRAME_FLOOR, smallest mark - Z_FRAME_PAD_LO * span), hi = largest mark + Z_FRAME_PAD_HI * span
 Z_FRAME_FLOOR: float = -1.0
 Z_FRAME_PAD_LO: float = 0.05
 Z_FRAME_PAD_HI: float = 0.08
 CEILING: Dict[str, str] = {GAP_MAIN: 'CEILING: the turn is known and the photo is aligned by H (oracle geometry); conclusions read the photo:raw / realistic figure'}
-Z_DIAGONAL_LABEL: str = 'y = x: the gap costs nothing'
+Z_DIAGONAL_LABEL: str = r'$y = x$'
 
 
 def ink_of(feature: str) -> str:
@@ -612,9 +613,14 @@ def red_lines(fig: plt.Figure, lines: List[str]) -> None:
 
 @figure('z_plane')
 def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = z of wsi:raw (no gap: how well the places are told apart), y = z of the photo (`y_source` of the gap_plane table under spec.recipe), one
-    triangle a feature (colour `ink_of`; filled for a feature of `spec.marked`, else hollow) with the 95 % intervals over slides in both directions, the diagonal y = x. Read from the
-    `gap_plane` table (long.tsv); a feature without finite z values is named in red, not drawn. The frame is square and taken from the data (both axes the same (lo, hi), `Z_FRAME_*`); the span is printed, and a figure with nothing drawn is an error."""
+    """How to read it: x = z of wsi:raw (no gap: how well the places are told apart), y = z of the photo (`y_source` of the gap_plane table under spec.recipe: `photo:raw`,
+    scale and turn unknown, or `photo:H`, aligned by H: the ceiling, the geometry removed), one triangle a feature (colour `ink_of`; filled for a feature of `spec.marked`, the
+    recipe with the V term, else hollow) with the 95 % intervals over slides in both directions, the diagonal y = x. z = mean(s_pos - mu) / mean(sd) over the queries of the set (a
+    ratio of means; the intervals resample slides), with the negatives of `spec.recipe`. On the diagonal the gap costs nothing; the drop below it is what the gap costs, in units of
+    the negatives' spread (1 - y / x = z_loss of the gap_plane table). z is comparable across features (a common shift of a query's scores changes neither its rank nor z);
+    consumed and spread are not. Read from the `gap_plane` table (long.tsv); a feature without finite z values is named in red under the figure, not drawn. The frame is square
+    and taken from the data (both axes the same (lo, hi), `Z_FRAME_*`); the span is printed, and a figure with nothing drawn is an error. The condition of the `_H` recipe is printed
+    as one `figure z_plane_H:` line."""
     tab: pd.DataFrame = long_rows(out, 'gap_plane', spec.recipe)
     if not len(tab):
         raise ValueError(f'z_plane: no rows of `gap_plane [{spec.recipe}]` in {out / "long.tsv"}')
@@ -629,14 +635,11 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     x1: float = high + Z_FRAME_PAD_HI * (high - low)
     frame: Tuple[Tuple[float, float], Tuple[float, float]] = ((x0, x1), (x0, x1))        # square, so the diagonal is at 45 degrees
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(1, 1, figsize=(6.5, 6.0), squeeze=False)
-    fig.subplots_adjust(left=0.07, right=0.98, top=0.90, bottom=0.12, wspace=0.06)
+    grid: List[List[plt.Axes]]
+    fig, grid = page.new_figure('half', Z_PLANE_HEIGHT_IN)
     marks: List[Tuple[str, str, str, str, float]] = []
-    drawn: Set[str] = set()
     undrawn: Dict[str, List[str]] = {}
-    ax: plt.Axes = axes[0][0]
-    style_axes(ax)
+    ax: plt.Axes = grid[0][0]
     ax.plot([x0, x1], [x0, x1], color=REFERENCE, ls='--', lw=1.0, zorder=1)          # the diagonal over the whole (square) frame
     d: pd.DataFrame = tab[tab['col'] == ALL].set_index('row')
     feature: str
@@ -651,43 +654,28 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             continue
         mark(ax, x, y, PHOTO_MARKER, ink_of(feature), xerr=(x - float(r['z_wsi_lo']), float(r['z_wsi_hi']) - x), yerr=(y - float(r['z_photo_lo']), float(r['z_photo_hi']) - y),
              capsize=2.0, size=PHOTO_PX * GAP_SCALE, filled=feature in spec.marked)
-        drawn.add(feature)
         marks += [(feature, ALL, 'x', n, float(r[n])) for n in ('z_wsi', 'z_wsi_lo', 'z_wsi_hi')]
         marks += [(feature, ALL, 'y', n, float(r[n])) for n in ('z_photo', 'z_photo_lo', 'z_photo_hi')]
     ax.set_xlim(x0, x1)
     ax.set_ylim(x0, x1)
     ax.set_aspect('equal', adjustable='box')
-    ax.set_xlabel('z of wsi:raw (the WSI tile as its own query: no gap; how well the places are told apart)', fontsize=8)
-    ax.set_ylabel(f'z of {y_source} (the same places, with the real photo)', fontsize=8)
+    ax.set_xlabel(Z_X_LABEL)
+    ax.set_ylabel(Z_Y_LABELS[y_source])
     frame_check('z_plane', spec, fig, marks, frame)
-    head_colour: str = 'colour = feature'
-    head_shape: str = 'triangle = the photo; fill = the recipe'
-    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
-    handles += [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(ink_of(f), f in spec.marked),
-                       label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else '') + ('' if f in drawn else ' -- not drawn: no data'))
-                for f in features]
-    handles += [Line2D([], [], ls='', label=head_shape),
-                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, True), label=f'photo (triangle), {Z_FILLED_LABEL}'),
-                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, False), label=f'photo (triangle), {Z_HOLLOW_LABEL}'),
+    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(ink_of(f), f in spec.marked),
+                                    label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else ''))
+                             for f in features]
+    handles += [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, True), label=Z_FILLED_LABEL),
+                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, False), label=Z_HOLLOW_LABEL),
                 Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=Z_DIAGONAL_LABEL)]
-    leg: Legend = axes[0][-1].legend(handles=handles, title='', fontsize=LEGEND_FONT, title_fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0,
-                                     labelspacing=1.0)
-    leg._legend_box.align = 'left'
-    plt.setp(leg.get_texts(), color=INK)
-    flush_headers(leg, [head_colour, head_shape])
-    lines: List[str] = []
+    page.legend_below(fig, handles, ncol=2)
+    values: Dict[str, object] = {'recipe': spec.recipe, 'y_source': y_source}
     if spec.recipe in CEILING:
-        lines.append(CEILING[spec.recipe])
+        values['condition'] = CEILING[spec.recipe]
+    page.log_values(f'z_plane{spec.tag}', values)
+    notes: List[str] = list(spec.notes)
     if undrawn:
-        lines.append('NOT DRAWN (no data): ' + ', '.join(f'{feature_label(f, labels)} [{"; ".join(why)}]' for f, why in undrawn.items()))
-    if lines:
-        red_lines(fig, lines)
-    note: str = (f'z = mean(s_pos - mu) / mean(sd) over the queries of the set (a ratio of means; the 95 % intervals resample slides). x: z of wsi:raw, y: z of {y_source}, '
-                 f'negatives of {spec.recipe}. On the diagonal the gap costs nothing; the drop below it is what the gap costs, in units of the negatives\' spread; 1 - y / x = z_loss of the '
-                 'gap_plane table. z is comparable across features (a common shift of a query\'s scores changes neither its rank nor z); consumed and spread are not. '
-                 'The bars are 95 % intervals over slides, both axes. A feature without both z values is named in red.')
-    fig.suptitle(f'z plane: how well the places are told apart without the gap (x) and with the real photo (y)  [{spec.recipe}, {y_source}]', x=0.07, y=0.985, ha='left', fontsize=9, color=INK)
-    fig.text(0.07, 0.0, textwrap.fill(note, 190), ha='left', va='top', fontsize=6.5, color=INK_SOFT)
-    path: Path = save_figure(fig, out / f'z_plane{spec.tag}', note=spec.notes)
+        notes.append('NOT DRAWN (no data): ' + ', '.join(f'{feature_label(f, labels)} [{"; ".join(why)}]' for f, why in undrawn.items()))
+    path: Path = figure_check.save_checked(fig, out / f'z_plane{spec.tag}', note=notes)
     plt.close(fig)
     return path

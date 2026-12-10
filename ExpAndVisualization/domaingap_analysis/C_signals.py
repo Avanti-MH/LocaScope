@@ -22,7 +22,7 @@ from __future__ import annotations
 import random
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import matplotlib
 
@@ -34,15 +34,14 @@ from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.tables import ALL, TableSpec                                                # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                   # noqa: E402
-from locascope.core.FigureFile import save_figure                                                      # noqa: E402
-from ExpAndVisualization.core.figures import (INK, INK_SOFT, LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, PX, FigureSpec, feature_label, figure, flush_headers, mark,   # noqa: E402
-                                              style_axes)
+from ExpAndVisualization.core import figure_check, page                                                        # noqa: E402
+from ExpAndVisualization.core.figures import INK_SOFT, MARKER_PX, PX, FigureSpec, feature_label, figure, mark   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import COAE_XP2, run_named                          # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.confusion_figures import CONFUSERS, PAIRS, SCORE_DIST     # noqa: E402  (the import registers the three figures)
 from ExpAndVisualization.domaingap_analysis.common.examples import Place, domain_picture, write_examples      # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.offset import offset_experiment                           # noqa: E402  (the import registers the figure)
-from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, SEARCHED, SHIFT0, ink_of, red_lines   # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.outside import PHOTO_MARKER, PHOTO_PX, SEARCHED, SHIFT0, ink_of   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.signals import (CONTEXT, EVALSET_KI67, EVALSET_PLISM, KNOWN, P_GROUP, PHASE_SIGNALS, R100_CEILING, R100_REAL, REAL, back_srcs,   # noqa: E402
                                                                    grid_srcs, paired, row_of, turn_of)
 from ExpAndVisualization.domaingap_analysis.common.tolerance import photo_experiment, sim_experiment          # noqa: E402
@@ -151,7 +150,8 @@ SIGNAL_ORDER: Tuple[str, ...] = ('sig:grey', 'sig:bp-8+24', 'sig:mono-8+24', 'si
 R100_ORDER: Tuple[str, ...] = SIGNAL_ORDER[:-1] + PHASE_SIGNALS + (P_GROUP,) + SIGNAL_ORDER[-1:]    # C3's x axis: the signals, pc and bp1-8-wimg, the P group, uni2 last (C4 confusion draws the same lines)
 R100_SOURCES: Tuple[str, ...] = ('photo:raw', 'photo:H')
 R100_DODGE: float = 0.12                                    # x distance between the hollow and the filled point of one signal
-R100_COLUMN: str = 'R@100_lattice'                          # the column the conclusions read (`core.experiment.REPORT_HEADER` (3))
+R100_TICK_ROOM_IN: float = 0.4                              # the height the rotated signal names under the axis add to a one-row plot
+R100_COLUMN: str = 'R@100_lattice'                        # the column the conclusions read (`core.experiment.REPORT_HEADER` (3))
 
 CLAIMS['r100'] = ('CONTEXT. C2 sim chooses the signal on the simulations; C2 photo and C3 ask whether it holds on the real photos. C3 lists R@100_lattice of each signal at one band '
                   '(8 + 24) and of uni2 on the real photos: aligned by H (`photo:H`, `turn-known`: a ceiling, geometry removed) and as they are (`photo:raw`, '
@@ -174,18 +174,17 @@ def exp_r100(name: str = 'C3_signal_r100', evalset: str = EVALSET_KI67, claim: s
 
 @figure('signal_r100')
 def signal_r100(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """x = the lines of R100_ORDER, y = R@100_lattice with its 95 % interval over slides; filled = `photo:raw` under `realistic` (the conclusion), hollow = `photo:H` under
-    `turn-known` (aligned by H: a ceiling), one colour a signal (`ink_of`), one panel. Read from the rank tables of long.tsv; nothing is computed
-    here. A (signal, source) without a row is not drawn and is named in red."""
+    """How to read it: x = the lines of R100_ORDER (the signals at one band, 8 + 24, the P group, the xP2 target's signals as one matcher, and uni2 on the real photos), y = R@100
+    (lattice) with its 95 % interval over slides; one colour a signal (`ink_of`), one panel. Filled triangle (`raw`) = `photo:raw` under `realistic` (scale and turn unknown: the
+    conclusion); hollow triangle (`aligned`) = `photo:H` under `turn-known` (aligned by H: the ceiling, the geometry removed). The P group is report only. Read from the rank
+    tables of long.tsv; nothing is computed here. A (signal, source) without a row is not drawn and is named in red under the figure."""
     labels: Dict[str, str] = dict(spec.labels)
     tabs: Dict[Tuple[str, str], pd.DataFrame] = {k: long_rows(out, 'rank', k[0]) for k in (R100_CEILING, R100_REAL)}
     fig: plt.Figure
-    axes: np.ndarray
-    fig, axes = plt.subplots(1, 1, figsize=(5.5, 4.6), squeeze=False)
-    fig.subplots_adjust(left=0.07, right=0.98, top=0.88, bottom=0.22, wspace=0.06)
+    grid: List[List[plt.Axes]]
+    fig, grid = page.new_figure('half', page.plot_height(1, 1) + R100_TICK_ROOM_IN)
     missing: List[str] = []
-    ax: plt.Axes = axes[0][0]
-    style_axes(ax)
+    ax: plt.Axes = grid[0][0]
     i: int
     f: str
     for i, f in enumerate(R100_ORDER):
@@ -208,25 +207,14 @@ def signal_r100(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     ax.set_xlim(-0.6, len(R100_ORDER) - 0.4)
     ax.set_ylim(0.0, 1.02)
     ax.set_xticks(np.arange(len(R100_ORDER)))
-    ax.set_xticklabels([feature_label(f, labels) for f in R100_ORDER],rotation=40, ha='right', rotation_mode='anchor', fontsize=8)
-    ax.set_ylabel('R@100 (lattice)', fontsize=8)
-    head_colour: str = 'colour = signal'
-    head_shape: str = 'shape = query'
-    handles: List[Line2D] = [Line2D([], [], ls='', label=head_colour)]
-    handles += [Line2D([], [], marker=PHOTO_MARKER, color=ink_of(f), ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label=feature_label(f, labels)) for f in R100_ORDER]
-    handles += [Line2D([], [], ls='', label=head_shape),
-                Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label='filled: photo:raw, realistic (the conclusion)'),
-                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2,
-                       label='hollow: photo:H, turn-known (CEILING: aligned by H)')]
-    leg: Any = axes[0][-1].legend(handles=handles, fontsize=LEGEND_FONT, bbox_to_anchor=LEGEND_OUTSIDE, loc='upper left', borderaxespad=0.0, labelspacing=1.0)
-    leg._legend_box.align = 'left'
-    plt.setp(leg.get_texts(), color=INK)
-    flush_headers(leg, [head_colour, head_shape])
-    if missing:
-        red_lines(fig, ['NOT DRAWN (no rank row): ' + ', '.join(missing)])
-    fig.suptitle('R@100 of each signal (band 8 + 24), the P group (xP2 target, report only) and uni2 on the real photos: aligned by H (hollow, a ceiling) and as they are (filled); 95 % interval over slides',
-                 x=0.07, y=0.985, ha='left', fontsize=9, color=INK)
-    path: Path = save_figure(fig, out / 'signal_r100', note=spec.notes)
+    ax.set_xticklabels([feature_label(f, labels) for f in R100_ORDER], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
+    ax.set_ylabel('R@100')
+    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, color=INK_SOFT, ls='', markersize=MARKER_PX * PX, markeredgecolor='white', label='raw'),
+                             Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, markerfacecolor='white', markeredgecolor=INK_SOFT, markeredgewidth=1.2,
+                                    label='aligned')]
+    page.legend_below(fig, handles, ncol=2)
+    notes: List[str] = list(spec.notes) + (['NOT DRAWN (no rank row): ' + ', '.join(missing)] if missing else [])
+    path: Path = figure_check.save_checked(fig, out / 'signal_r100', note=notes)
     plt.close(fig)
     return path
 
