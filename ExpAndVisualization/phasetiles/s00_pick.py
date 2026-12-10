@@ -2,8 +2,8 @@
 
 Reads the RealTest cache entry of the phasetiles arm the report counts (stage 1 the prototype, stage 2 `phasetiles:localphase`, stage 3
 sift ncc-stop) and lists, for every photo a person confirmed AND phasetiles' answer lies at (the repo's `chosen_checklist`, the stage 3
-scope's tolerance): the stage 2 rank of the confirmed window, the rotation, the photo's zoom against its level (1 / sqrt|det| of the
-fitted homography's linear part, level px per photo px), the inliers, and whether the merged ground truth has an accepted pseudo GT.
+scope's tolerance): the stage 2 rank of the confirmed window, the rotation, the photo's zoom against level 0 (1 / sqrt|det| of the
+fitted homography's linear part times the photo's downsample ds, level-0 px per photo px), the inliers, and whether the merged ground truth has an accepted pseudo GT.
 
 It writes candidates.tsv and prints two suggestions (the user decides):
     main      rank 1, zoom within ZOOM_MAIN of the typical value, accepted pseudo GT, the most inliers (a clear case)
@@ -38,7 +38,7 @@ DEEP: Tuple[int, int] = (20, 200)                                         # the 
 
 
 def zoom_of(r: pd.Series) -> float:
-    """Photo px -> level px of the fitted homography's linear part, inverted: how much the photo is magnified against its level."""
+    """Photo px -> level px of the fitted homography's linear part, inverted, times ds: how much the photo is magnified against level 0 (a level-2 photo shows ~4.4)."""
     det: float = float(r['h00'] * r['h11'] - r['h01'] * r['h10'])
     return float(1.0 / np.sqrt(abs(det)) * float(r['ds']))
 
