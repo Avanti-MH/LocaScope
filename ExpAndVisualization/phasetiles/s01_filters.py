@@ -219,8 +219,8 @@ def fig_window_spectrum(out: Path) -> Path:
     rect: np.ndarray = np.ones(SIDE)
     tuk: np.ndarray = _taper(SIDE, CFG.taper_px, torch.device('cpu')).numpy()
     f: np.ndarray = np.fft.fftshift(np.fft.fftfreq(SIDE * 16)) * SIDE                # cycles per 256 px (the tile is 256 px)
-    fig = plt.figure(figsize=(18, 18), layout='constrained')
-    gs = fig.add_gridspec(4, 4, height_ratios=[1.0, 1.3, 1.1, 1.1])                      # each row: the picture in frequency (cols 0-1), beside it (cols 2-3) its picture in space
+    fig = plt.figure(figsize=(18, 23), layout='constrained')
+    gs = fig.add_gridspec(6, 4, height_ratios=[1.0, 1.3, 1.3, 0.2, 1.1, 1.1])           # rows: (a); (b) 1-D curves; (b) 2-D tiles and spectra; a spacer; (c); (d)
     a1 = fig.add_subplot(gs[0, 0:2])
     a1.plot(f, spectrum_db(rect), color='#7f7f7f', lw=1.5, label='no taper (a rectangle: sinc)')
     a1.plot(f, spectrum_db(tuk), color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
@@ -242,24 +242,36 @@ def fig_window_spectrum(out: Path) -> Path:
     a2.set(xlim=(0, 40), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB',
            title='(b) a cosine of 8.5 cycles / 256 px (the tile\'s ends do not meet)')
     a2.legend(fontsize=9)
-    sub = gs[1, 2:4].subgridspec(2, 2, height_ratios=[1.0, 1.0])                          # the cosine as a tile without / with the taper, and its 1-D profile below
     tile_cos: np.ndarray = np.tile(cosine[None, :], (SIDE, 1))
     tile_imgs: List[Tuple[str, np.ndarray]] = [('no taper', tile_cos), ('Tukey taper', tile_cos * np.outer(tuk, tuk))]
+    tile_specs: List[np.ndarray] = [np.log10(np.abs(np.fft.fftshift(np.fft.fft2(t))) + 1e-3) for _, t in tile_imgs]   # each tile's 2-D log |spectrum|, DC at the centre
+    t_lo: float = float(min(sp.min() for sp in tile_specs))                               # one colour scale for both: the leakage compares
+    t_hi: float = float(max(sp.max() for sp in tile_specs))
+    t_half: float = float(SIDE // 2)
+    t_notes: List[str] = ['the two points at (+-8.5, 0)\nleak along fx', 'two clean points']
     k: int
     tname: str
     timg: np.ndarray
     for k, (tname, timg) in enumerate(tile_imgs):
-        at = fig.add_subplot(sub[0, k])
+        at = fig.add_subplot(gs[2, 2 * k])
         at.imshow(timg, cmap='gray', vmin=-1, vmax=1)
         picture_axes(at)
-        at.set(xlabel='x (px)', ylabel='y (px)', title=f'(b) the cosine as a {SIDE} px tile, {tname}')
-    ap = fig.add_subplot(sub[1, :])
+        at.set_title(f'(b) the cosine as a {SIDE} px tile,\n{tname}', fontsize=10)
+        at.set(xlabel='x (px)', ylabel='y (px)')
+        asp = fig.add_subplot(gs[2, 2 * k + 1])
+        ims = asp.imshow(tile_specs[k], cmap='magma', extent=[-t_half - 0.5, t_half - 0.5, -t_half - 0.5, t_half - 0.5], origin='lower',
+                         vmin=t_lo, vmax=t_hi)
+        picture_axes(asp)
+        asp.set_title(f'(b) log |spectrum|, {tname}:\n{t_notes[k]}', fontsize=10)
+        asp.set(xlim=(-16, 16), ylim=(-16, 16), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
+        fig.colorbar(ims, ax=asp, fraction=0.046)
+    ap = fig.add_subplot(gs[1, 2:4])
     ap.plot(x, cosine * rect, color='#7f7f7f', lw=1.5, label='no taper')
     ap.plot(x, cosine * tuk, color='#1f4e9c', lw=1.8, label='Tukey taper')
     ap.plot([0, SIDE - 1], [cosine[0], cosine[-1]], 'o', color='#c0392b', ms=6, label='the tile\'s left and right ends (the FFT joins them)')
     ap.set(xlim=(0, SIDE - 1), ylim=(-1.15, 1.15), xlabel='px across the tile', ylabel='value',
            title=f'(b) the same cosine in space: the left end {cosine[0]:.2f} jumps to the right end {cosine[-1]:.2f} without the taper')
-    ap.legend(fontsize=8, loc='lower center', ncol=3)
+    ap.legend(fontsize=8, loc='upper center', bbox_to_anchor=(0.5, -0.2), ncol=3)           # below the plot: it covers no curve
     g: torch.Generator = torch.Generator().manual_seed(SEED)
     tex: torch.Tensor = torch.zeros(1, 1, SIDE, SIDE)
     n: int
@@ -295,23 +307,23 @@ def fig_window_spectrum(out: Path) -> Path:
     s_hi: float = float(max(sp.max() for sp in spectra))
     s2: np.ndarray
     for j, (name, s2) in enumerate(zip(('no taper', 'Tukey taper'), spectra)):
-        ax = fig.add_subplot(gs[2, 2 * j:2 * j + 2])
+        ax = fig.add_subplot(gs[4, 2 * j:2 * j + 2])
         im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
         picture_axes(ax)
-        ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)',
-               title=f'(c) the problem: log |spectrum| of a textured tile with a\nbrightness gradient, {name}'
-               + (': the cross = the jump leaking' if j == 0 else ': no cross'))
+        ax.set_title(f'(c) a DIFFERENT image, not the cosine: a textured tile with a brightness gradient,\n'
+                     f'log |spectrum|, {name}' + (': the cross = the jump leaking' if j == 0 else ': no cross'), fontsize=10)
+        ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
         fig.colorbar(im, ax=ax, fraction=0.046)
     vmax: float = float(max(a.max() for a in amps))
     for j, (name, amp) in enumerate(zip(('no taper', 'Tukey taper'), amps)):
         ratio: float = float(amp[border].mean() / amp[inner].mean())
-        ax = fig.add_subplot(gs[3, 2 * j:2 * j + 2])
+        ax = fig.add_subplot(gs[5, 2 * j:2 * j + 2])
         im = ax.imshow(amp, cmap='viridis', vmin=0, vmax=vmax)
         picture_axes(ax)
-        ax.set(xlabel='x (px)', ylabel='y (px)',
-               title=f'(d) the harm: the f0 = {CFG.freqs[-1]:g} band\'s amplitude, {name}\n'
+        ax.set_title(f'(d) the harm: the f0 = {CFG.freqs[-1]:g} band\'s amplitude, {name}\n'
                      f'mean amplitude within {edge} px of the border / in the middle = {ratio:.2f}'
-                     + (' (a false ridge)' if j == 0 else ''))
+                     + (' (a false ridge)' if j == 0 else ''), fontsize=10)
+        ax.set(xlabel='x (px)', ylabel='y (px)')
         fig.colorbar(im, ax=ax, fraction=0.046)
         print(f'figure 5 (d): {name}: border / middle amplitude {ratio:.2f}', flush=True)
     fig.suptitle('why the taper: the FFT takes the tile as periodic, its ends jump; the jump leaks over the spectrum (a-c)\n'
