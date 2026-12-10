@@ -1,5 +1,5 @@
 #!/bin/bash
-# ExpAndVisualization / phasetiles: steps of the step-by-step demo, in order, in one job.  STEP="s00_pick s01_filters" sbatch -J ExpPhasetilesDemo ExpAndVisualization/phasetiles/run.sh
+# ExpAndVisualization / phasetiles: steps of the step-by-step demo, in order, in one job.  STEP="s00_pick s01_filters s02_maps s03_crop s04_tiles s05_list" sbatch -J ExpPhasetilesDemo ExpAndVisualization/phasetiles/run.sh
 #SBATCH --job-name=ExpPhasetilesDemo
 #SBATCH --partition=8gpus
 #SBATCH --time=00:30:00
