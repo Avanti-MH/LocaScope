@@ -1,6 +1,7 @@
 """The figures of an experiment: they draw per-query frames and the card's tables, they compute no statistic of their own (the means and intervals come from `core.card`)."""
 from __future__ import annotations
 
+import re
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,9 +57,18 @@ def figure(name: str) -> Callable[[Figure], Figure]:
     return register(FIGURES, name)
 
 
+MATH_SPANS: 're.Pattern[str]' = re.compile(r'(\$[^$]*\$)')
+
+
+def font_safe(text: str) -> str:
+    """`text` with every character the figure font has no glyph for written as mathtext (outside `$...$`): the underscore, which cmr10 lacks, becomes `$\\_$`."""
+    parts: List[str] = MATH_SPANS.split(text)
+    return ''.join(part if k % 2 else part.replace('_', r'$\_$') for k, part in enumerate(parts))
+
+
 def feature_label(feature: str, labels: Dict[str, str]) -> str:
-    """The short name of a feature spec: its entry of `labels`, else what follows the first colon."""
-    return labels.get(feature, feature.partition(':')[2] or feature)
+    """The short name of a feature spec: its entry of `labels`, else what follows the first colon; font-safe (`font_safe`): the one place a feature name becomes display text."""
+    return font_safe(labels.get(feature, feature.partition(':')[2] or feature))
 
 
 #   H maps the photo onto the WSI: H(photo) is the photo in the WSI's geometry, H⁻¹(x) is a WSI-side image x in the photo's geometry
@@ -163,8 +173,8 @@ def domain_label(domain: str) -> str:
 
 
 def source_label(source: str) -> str:
-    """The legend name of a source `<domain>:<geometry>` (`Geometry.label`): raw -> raw <domain> (the photo's with its rot2wsi superscript), invH -> H⁻¹(<domain>),
-    H -> H(<domain>), invH-H -> H(H⁻¹(<domain>))."""
+    """The legend name of a source `<domain>:<geometry>` (`Geometry.label`): raw -> raw <domain> (the photo's with its rot2wsi superscript), invH -> $H^{-1}$(<domain>),
+    H -> $H$(<domain>), invH-H -> $H$($H^{-1}$(<domain>)) (mathtext)."""
     domain: str
     geometry: str
     domain, _, geometry = source.partition(':')
@@ -195,11 +205,11 @@ def wrapped_suptitle(fig: plt.Figure, text: str, fontsize: float) -> None:
 
 
 def mark(ax: plt.Axes, x: float, y: float, marker: str, colour: str, xerr: Tuple[float, float] | None = None, yerr: Tuple[float, float] | None = None, capsize: float = 0.0,
-         size: float = MARKER_PX, ring: float = RING_PX, filled: bool = True) -> None:
+         size: float = MARKER_PX, ring: float = RING_PX, filled: bool = True, error_px: float = ERROR_PX) -> None:
     """One population point: a marker with a white ring (overlapping points stay apart) over its error bars (`xerr` / `yerr` are the lower and upper distances), both in `colour`;
-    `size` / `ring` in output px (curves use the smaller CURVE_MARKER_PX: many points on one line). Not `filled`: the hollow marker (`marker_style`)."""
+    `size` / `ring` / `error_px` (the error bars' line width) in output px (curves use the smaller CURVE_MARKER_PX: many points on one line). Not `filled`: the hollow marker (`marker_style`)."""
     ax.errorbar([x], [y], xerr=None if xerr is None else [[xerr[0]], [xerr[1]]], yerr=None if yerr is None else [[yerr[0]], [yerr[1]]], fmt='none', ecolor=colour,
-                elinewidth=ERROR_PX * PX, alpha=ERROR_ALPHA, capsize=capsize, zorder=2)
+                elinewidth=error_px * PX, alpha=ERROR_ALPHA, capsize=capsize, zorder=2)
     ax.plot([x], [y], marker=marker, ls='', markersize=size * PX, zorder=3, **marker_style(colour, filled, ring))
 
 

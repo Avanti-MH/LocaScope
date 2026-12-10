@@ -19,6 +19,7 @@ from matplotlib.cm import ScalarMappable                                # noqa: 
 from matplotlib.colorbar import Colorbar                                # noqa: E402
 from matplotlib.figure import Figure                                    # noqa: E402
 from matplotlib.legend import Legend                                    # noqa: E402
+from matplotlib.lines import Line2D                                     # noqa: E402
 from matplotlib.ticker import MaxNLocator                               # noqa: E402
 
 #: the text width of the thesis in inches (the paper's is a little wider and takes the same file at 6.50 / 6.10 of its size)
@@ -29,7 +30,11 @@ MAX_HEIGHT_IN: float = 8.0                       # the text height less the room
 FONT_PT: float = 8.0                             # axis labels, tick labels, panel titles, legends, colourbar labels
 SMALL_PT: float = 7.0                            # crowded tick labels, notes inside a panel, scale bar labels
 LEGEND_ROW_IN: float = 0.20                      # the height one row of the legend under a figure adds
-CBAR_W_IN: float = 0.10                          # a colourbar's width
+LEGEND_MARKER_PT: float = 5.0                    # the size of a marker in the legend under a figure
+HALF_MARKER_PX: float = 12.0                     # a data marker's diameter on a half-width figure (output px of core.figures.MARK_DPI), its error bars' line width and cap length: points of a narrow plot crowd
+HALF_ERROR_PX: float = 1.0
+HALF_CAP_PT: float = 1.0
+CBAR_W_IN: float = 0.10                        # a colourbar's width
 CBAR_PAD_IN: float = 0.06                        # the space between a panel and its colourbar
 SCALE_BAR_SHARE: float = 0.20                    # a scale bar is the round length nearest this share of the panel's width
 PLOT_BASE_IN: float = 0.40                       # a plot's height: this + PLOT_ROW_IN per row of axes
@@ -107,8 +112,13 @@ def grid_headers(axes: Sequence[Sequence[Axes]], columns: Sequence[str], rows: S
 
 
 def legend_below(fig: Figure, handles: Sequence[Artist], ncol: int, title: str = '') -> Legend:
-    """The one legend of a figure, under it (the constrained layout leaves the room)."""
-    return fig.legend(handles=list(handles), loc='outside lower center', ncol=ncol, title=title if title else None, frameon=False)
+    """The one legend of a figure, under it (the constrained layout leaves the room); its line markers are LEGEND_MARKER_PT, about the height of the text, whatever size they have in the plot."""
+    leg: Legend = fig.legend(handles=list(handles), loc='outside lower center', ncol=ncol, title=title if title else None, frameon=False)
+    handle: Any
+    for handle in leg.legend_handles:
+        if isinstance(handle, Line2D):
+            handle.set_markersize(LEGEND_MARKER_PT)
+    return leg
 
 
 def colourbar(fig: Figure, mappable: ScalarMappable, cax: Axes, label: str) -> Colorbar:

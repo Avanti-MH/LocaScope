@@ -31,7 +31,7 @@ WINVIT_NAME: str = 'WinViT vit1024'      # the legend name of the trained window
 LABELS: Dict[str, str] = {
     'fm:uni2-cls_avg': 'uni2 cls_avg', 'fm:uni2-cls': 'uni2 cls', 'fm:gigapath-cls_avg': 'gigapath cls_avg', 'fm:gigapath-cls': 'gigapath cls',
     COAE_XP2: 'CoAE xP2', COAE_XV: 'CoAE xV', COAE_RP2: 'CoAE RP2', COAE_RV2: 'CoAE RV2', COAE_RPV2: 'CoAE RPV2', COAE_XPV2: 'CoAE xPV2', COAE_SIGGREY: 'CoAE siggrey', SW_UNI2: 'uni2 + slidewin', WV_UNI2: f'uni2 + {WINVIT_NAME}', SW_XP2: 'xP2 + slidewin', WV_XP2: f'xP2 + {WINVIT_NAME}',
-    'phase:cofig-pc': 'phase congruency', 'phase:cofig-tw1-8': 'bp1-8-wimg', P_GROUP: 'P group (xP2 target: lp, pc, bp1-8-wimg)'}
+    'phase:cofig-pc': 'phase congruency', 'phase:cofig-tw1-8': 'bp1-8-wimg', P_GROUP: 'P group (lp, pc, bp1-8-wimg)'}
 
 #: the simulators' own FoVs (`<sim>:raw`, one draw a query): the simulators A_phenomenon uses, seen in WinViT's training (bench, bench-real) and not seen. Scored on tile256 by M1Real,
 #: on fov by A_phenomenon.

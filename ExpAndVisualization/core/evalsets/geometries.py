@@ -17,13 +17,13 @@ from typing import Callable, Dict, Optional, Tuple
 class Geometry:
     key: Callable[[str], str]        # the argument (what follows the prefix) -> the key of `photos.geometry_queries`
     step: Optional[int] = None       # its step on the family's lightness ramp (0 dark, 1 middle, 2 light); None = a `*` geometry, which takes the step after its base
-    label: str = ''                  # its legend text, `{}` the domain; '' = `<head>({})`
+    label: str = ''                  # its legend text (mathtext for symbols; a literal brace doubled, it goes through `str.format`), `{}` the domain; '' = `<head>({})`
 
 
 #: prefix -> the geometry it names (the argument is what follows the prefix)
 GEOMETRIES: Dict[str, Geometry] = {
-    'raw': Geometry(lambda a: 'raw', 0, 'raw {}'), 'invH': Geometry(lambda a: 'raw', 1, 'H⁻¹({})'), 'H': Geometry(lambda a: 'H', 1, 'H({})'),
-    'invH-H': Geometry(lambda a: 'H', 2, 'H(H⁻¹({}))'), 'H-angle': Geometry(lambda a: 'H-angle', 1), 'H-scale': Geometry(lambda a: 'H-scale', 1),
+    'raw': Geometry(lambda a: 'raw', 0, 'raw {}'), 'invH': Geometry(lambda a: 'raw', 1, r'$H^{{-1}}$({})'), 'H': Geometry(lambda a: 'H', 1, r'$H$({})'),
+    'invH-H': Geometry(lambda a: 'H', 2, r'$H$($H^{{-1}}$({}))'), 'H-angle': Geometry(lambda a: 'H-angle', 1), 'H-scale': Geometry(lambda a: 'H-scale', 1),
     'H*s': Geometry(lambda a: f'H*s{float(a):.2f}'), 'H*r': Geometry(lambda a: f'H*r{int(a):+d}'),
     'invH-H*s': Geometry(lambda a: f'H*s{float(a):.2f}'), 'invH-H*r': Geometry(lambda a: f'H*r{int(a):+d}')}
 

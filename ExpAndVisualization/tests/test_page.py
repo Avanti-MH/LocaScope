@@ -123,6 +123,15 @@ def with_non_ascii() -> Figure:
     return fig
 
 
+def with_underscore() -> Figure:
+    """An underscore is ASCII, but the figure font has no glyph for it."""
+    fig: Figure
+    ax: Axes
+    fig, ax = base_figure()
+    ax.set_xlabel('cls_avg')
+    return fig
+
+
 def with_judging_word() -> Figure:
     fig: Figure
     ax: Axes
@@ -161,8 +170,32 @@ def with_letter_gap() -> Figure:
 #: check name -> builders of a figure that breaks that check's rule and no other
 VIOLATIONS: List[Tuple[str, Callable[[], Figure]]] = [
     ('suptitle', with_suptitle), ('fonts', with_big_font), ('fonts', with_bold), ('titles', with_long_title), ('titles', with_decimal_title),
-    ('legend', with_long_legend_entry), ('legend', with_legend_over_axes), ('ascii', with_non_ascii), ('words', with_judging_word),
+    ('legend', with_long_legend_entry), ('legend', with_legend_over_axes), ('ascii', with_non_ascii), ('glyphs', with_underscore), ('words', with_judging_word),
     ('pictures', with_undeclared_image), ('pictures', with_ticked_picture), ('labels', with_letter_gap)]
+
+
+#: builder name -> the checks besides its own that its figure may also be reported by (a character that is not ASCII is usually no glyph of the font either)
+ALSO_FLAGGED: Dict[str, Set[str]] = {'with_non_ascii': {'glyphs'}}
+
+
+def tick_row(count: int) -> Figure:
+    """A figure of one axes with `count` ticks of 40-degree labels, anchored at their right end as every rotated tick label is."""
+    fig: Figure
+    axes: List[List[Axes]]
+    fig, axes = page.new_figure('full', page.plot_height(1) + 0.4)
+    ax: Axes = axes[0][0]
+    ax.set_xlim(-0.5, count - 0.5)
+    ax.set_xticks(list(range(count)))
+    ax.set_xticklabels(['abcdefghij'] * count, rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
+    return fig
+
+
+def rotation_checks(ck: Checks) -> None:
+    """Turned labels are compared as turned rectangles: neighbours whose boxes meet but whose rectangles do not are no overlap; ones that touch are."""
+    apart: Figure = tick_row(20)
+    ck.ok(layout_report(apart) == [], f'layout_report: 40-degree labels whose rectangles do not touch have no problem ({layout_report(apart)})')
+    crowded: Figure = tick_row(60)
+    ck.ok(any('overlaps' in p for p in layout_report(crowded)), 'layout_report: 40-degree labels that touch are reported')
 
 
 def named(problems: Sequence[str]) -> Set[str]:
@@ -232,7 +265,8 @@ def style_checks(ck: Checks) -> None:
     for check, build in VIOLATIONS:
         broken: Figure = build()
         got: Set[str] = named(style_report(broken))
-        ck.ok(got == {check}, f'style_report: {build.__name__} is reported as {check} only (got {sorted(got)})')
+        also: Set[str] = ALSO_FLAGGED.get(build.__name__, set())
+        ck.ok(got - also == {check}, f'style_report: {build.__name__} is reported as {check} only (got {sorted(got)})')
     two: Figure = page.new_figure('full', 3.0, 1, 2)[0]
     two.axes[0].set_title('(a) one')
     two.axes[1].set_title('two')
@@ -328,6 +362,7 @@ def main() -> int:
     width_checks(ck)
     grid_checks(ck)
     style_checks(ck)
+    rotation_checks(ck)
     scale_checks(ck)
     log_checks(ck)
     samples()

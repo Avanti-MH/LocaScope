@@ -5,12 +5,16 @@ check (no two texts or axes over each other). They print, they do not stop the s
 """
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+import numpy as np
+from matplotlib import font_manager
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.ft2font import FT2Font
 from matplotlib.legend import Legend
 from matplotlib.text import Text
 from matplotlib.transforms import Bbox
@@ -87,6 +91,37 @@ def _overlap(a: Bbox, b: Bbox) -> bool:
     return bool(min(a.x1, b.x1) - max(a.x0, b.x0) > OVERLAP_PX and min(a.y1, b.y1) - max(a.y0, b.y0) > OVERLAP_PX)
 
 
+def _corners(t: Text, renderer: Any) -> np.ndarray:
+    """The four corners (display pixels) of the rectangle a text really covers: its unrotated box turned by its rotation about the centre of the box `get_window_extent` returns
+    (that box is the axis-aligned box of the turned rectangle, so they share a centre)."""
+    turned: Bbox = t.get_window_extent(renderer)
+    angle: float = float(t.get_rotation())
+    t.set_rotation(0.0)
+    flat: Bbox = t.get_window_extent(renderer)
+    t.set_rotation(angle)
+    cx: float = 0.5 * (turned.x0 + turned.x1)
+    cy: float = 0.5 * (turned.y0 + turned.y1)
+    half: np.ndarray = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]) * np.array([0.5 * flat.width, 0.5 * flat.height])
+    rad: float = math.radians(angle)
+    rot: np.ndarray = np.array([[math.cos(rad), -math.sin(rad)], [math.sin(rad), math.cos(rad)]])
+    return half @ rot.T + np.array([cx, cy])
+
+
+def _polygons_overlap(p: np.ndarray, q: np.ndarray) -> bool:
+    """Whether two convex quadrilaterals share more than OVERLAP_PX pixels along every edge normal of both (the separating-axis test; for two upright boxes it is `_overlap`)."""
+    poly: np.ndarray
+    for poly in (p, q):
+        k: int
+        for k in range(2):
+            edge: np.ndarray = poly[k + 1] - poly[k]
+            axis: np.ndarray = np.array([-edge[1], edge[0]]) / float(np.hypot(edge[0], edge[1]))
+            a: np.ndarray = p @ axis
+            b: np.ndarray = q @ axis
+            if min(a.max(), b.max()) - max(a.min(), b.min()) <= OVERLAP_PX:
+                return False
+    return True
+
+
 def _titles(fig: Figure) -> List[Tuple[int, str]]:
     """(index in fig.axes, title) of every visible axes title, left, centre or right, that is not empty."""
     found: List[Tuple[int, str]] = []
@@ -118,6 +153,7 @@ def layout_report(fig: Figure) -> List[str]:
     named: List[Tuple[str, Text]] = _texts(fig)
     boxes: List[Bbox] = [t.get_window_extent(renderer) for _, t in named]
     fb: Bbox = fig.bbox
+    corners: List[Optional[np.ndarray]] = [None] * len(named)       # the turned rectangle of a text, made when a pair of boxes meet
     i: int
     j: int
     for i in range(len(named)):
@@ -125,7 +161,12 @@ def layout_report(fig: Figure) -> List[str]:
         if b.x0 < fb.x0 - OVERLAP_PX or b.x1 > fb.x1 + OVERLAP_PX or b.y0 < fb.y0 - OVERLAP_PX or b.y1 > fb.y1 + OVERLAP_PX:
             problems.append(f'{named[i][0]} is outside the figure')
         for j in range(i + 1, len(named)):
-            if _overlap(b, boxes[j]):
+            if not _overlap(b, boxes[j]):
+                continue
+            for k in (i, j):
+                if corners[k] is None:
+                    corners[k] = _corners(named[k][1], renderer)
+            if _polygons_overlap(corners[i], corners[j]):               # type: ignore[arg-type]
                 problems.append(f'{named[i][0]} overlaps {named[j][0]}')
     ax: Axes
     for ax in [a for a in fig.axes if a.get_visible()]:
@@ -181,6 +222,31 @@ def fonts_report(fig: Figure) -> List[str]:
 def ascii_report(fig: Figure) -> List[str]:
     """Outside `$...$` every character is ASCII (the font has no other glyphs)."""
     return [f'{name} has a non-ASCII character outside mathtext' for name, t in _texts(fig) if any(ord(ch) >= 128 for ch in MATHTEXT.sub('', t.get_text()))]
+
+
+#: font file -> the code points it has a glyph for
+CHARMAPS: Dict[str, Set[int]] = {}
+
+
+def _glyphs_of(path: str) -> Set[int]:
+    """The code points the font file `path` draws (read once)."""
+    if path not in CHARMAPS:
+        CHARMAPS[path] = set(FT2Font(path).get_charmap().keys())
+    return CHARMAPS[path]
+
+
+@register(CHECKS, 'glyphs')
+def glyphs_report(fig: Figure) -> List[str]:
+    """Outside `$...$` every visible character is a glyph of the text's own font (a missing one is drawn as a box or another mark)."""
+    problems: List[str] = []
+    name: str
+    t: Text
+    for name, t in _texts(fig):
+        have: Set[int] = _glyphs_of(font_manager.findfont(t.get_fontproperties()))
+        lost: List[str] = sorted({ch for ch in MATHTEXT.sub('', t.get_text()) if not ch.isspace() and ord(ch) not in have})
+        if lost:
+            problems.append(f'{name} has no glyph for {"".join(lost)!r} in its font')
+    return problems
 
 
 @register(CHECKS, 'words')

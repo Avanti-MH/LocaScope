@@ -292,7 +292,6 @@ Z_HOLLOW_LABEL: str = 'without V'
 Z_PLANE_HEIGHT_IN: float = 3.40                       # z_plane: a square axes and the legend under it, on a half-width page
 Z_X_LABEL: str = r'$z$, WSI tile'
 Z_Y_LABELS: Dict[str, str] = {'photo:raw': r'$z$, raw photo', 'photo:H': r'$z$, aligned photo'}      # by the source of y
-GAP_SCALE: float = 1.6                                # the marks of this figure (and their legend symbols) against the shared marker sizes
 #: the frame of `z_plane` is square and taken from the data (both axes (lo, hi)): lo = min(Z_FRAME_FLOOR, smallest mark - Z_FRAME_PAD_LO * span), hi = largest mark + Z_FRAME_PAD_HI * span
 Z_FRAME_FLOOR: float = -1.0
 Z_FRAME_PAD_LO: float = 0.05
@@ -653,7 +652,7 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             undrawn.setdefault(feature, []).append(f'no {r["missing"]}')
             continue
         mark(ax, x, y, PHOTO_MARKER, ink_of(feature), xerr=(x - float(r['z_wsi_lo']), float(r['z_wsi_hi']) - x), yerr=(y - float(r['z_photo_lo']), float(r['z_photo_hi']) - y),
-             capsize=2.0, size=PHOTO_PX * GAP_SCALE, filled=feature in spec.marked)
+             capsize=page.HALF_CAP_PT, size=page.HALF_MARKER_PX, filled=feature in spec.marked, error_px=page.HALF_ERROR_PX)
         marks += [(feature, ALL, 'x', n, float(r[n])) for n in ('z_wsi', 'z_wsi_lo', 'z_wsi_hi')]
         marks += [(feature, ALL, 'y', n, float(r[n])) for n in ('z_photo', 'z_photo_lo', 'z_photo_hi')]
     ax.set_xlim(x0, x1)
@@ -662,11 +661,11 @@ def z_plane_figure(_: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     ax.set_xlabel(Z_X_LABEL)
     ax.set_ylabel(Z_Y_LABELS[y_source])
     frame_check('z_plane', spec, fig, marks, frame)
-    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(ink_of(f), f in spec.marked),
+    handles: List[Line2D] = [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, **marker_style(ink_of(f), f in spec.marked),
                                     label=feature_label(f, labels) + (' (echo)' if float(tab[tab['row'] == f]['echo'].iloc[0]) else ''))
                              for f in features]
-    handles += [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, True), label=Z_FILLED_LABEL),
-                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX * GAP_SCALE, **marker_style(INK_SOFT, False), label=Z_HOLLOW_LABEL),
+    handles += [Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, True), label=Z_FILLED_LABEL),
+                Line2D([], [], marker=PHOTO_MARKER, ls='', markersize=MARKER_PX * PX, **marker_style(INK_SOFT, False), label=Z_HOLLOW_LABEL),
                 Line2D([], [], color=REFERENCE, ls='--', lw=1.0, label=Z_DIAGONAL_LABEL)]
     page.legend_below(fig, handles, ncol=2)
     values: Dict[str, object] = {'recipe': spec.recipe, 'y_source': y_source}
