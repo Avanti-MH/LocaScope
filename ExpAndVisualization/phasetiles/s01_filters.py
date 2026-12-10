@@ -132,7 +132,8 @@ def fig_frequency_plane(out: Path) -> Path:
     fy, fx, r = frequency_grid(SIDE)
     lim: float = float(SIDE // 2) * 256.0 / SIDE
     ext: List[float] = [-lim, lim, -lim, lim]
-    fig, ax = plt.subplots(len(CFG.freqs), 3, figsize=(12, 4 * len(CFG.freqs)))
+    fig, ax = plt.subplots(len(CFG.freqs), 3, figsize=(12, 4 * len(CFG.freqs)), layout='constrained')   # constrained: the colorbars leave room for the axis labels
+    span: float = min(FREQ_SPAN * float(max(CFG.freqs)), lim)                      # ONE range for every panel (the largest band's): the bands' ring sizes compare
     i: int
     f0: float
     for i, f0 in enumerate(CFG.freqs):
@@ -145,12 +146,11 @@ def fig_frequency_plane(out: Path) -> Path:
             im = ax[i, j].imshow(v, cmap='RdBu_r' if name != 'even' else 'viridis', vmin=-m if name != 'even' else 0, vmax=m,
                                  extent=ext, origin='lower')
             picture_axes(ax[i, j])
-            span: float = min(FREQ_SPAN * float(f0), lim)                          # this band's own range: the ring fills the panel
             ax[i, j].set(title=f'f0 = {f0:g}: {name}' + (' (Im)' if name != 'even' else ''), xlabel='fx (cycles / 256 px)',
                          ylabel='fy (cycles / 256 px)', xlim=(-span, span), ylim=(-span, span))
+            ax[i, j].set_aspect('equal')
             fig.colorbar(im, ax=ax[i, j], fraction=0.046)
     fig.suptitle('the filters in the frequency plane: even = log-Gabor; odd = log-Gabor x i f / |f| (the Riesz transform)')
-    fig.tight_layout()
     path: Path = save_figure(fig, out / '3_frequency_plane')
     plt.close(fig)
     return path
@@ -219,22 +219,47 @@ def fig_window_spectrum(out: Path) -> Path:
     rect: np.ndarray = np.ones(SIDE)
     tuk: np.ndarray = _taper(SIDE, CFG.taper_px, torch.device('cpu')).numpy()
     f: np.ndarray = np.fft.fftshift(np.fft.fftfreq(SIDE * 16)) * SIDE                # cycles per 256 px (the tile is 256 px)
-    fig = plt.figure(figsize=(16, 14))
-    a1 = fig.add_subplot(3, 2, 1)
+    fig = plt.figure(figsize=(18, 18), layout='constrained')
+    gs = fig.add_gridspec(4, 4, height_ratios=[1.0, 1.3, 1.1, 1.1])                      # each row: the picture in frequency (cols 0-1), beside it (cols 2-3) its picture in space
+    a1 = fig.add_subplot(gs[0, 0:2])
     a1.plot(f, spectrum_db(rect), color='#7f7f7f', lw=1.5, label='no taper (a rectangle: sinc)')
     a1.plot(f, spectrum_db(tuk), color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
     a1.set(xlim=(-12, 12), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB',
            title='(a) the windows\' spectra: what every frequency of the image is smeared by')
     a1.legend(fontsize=9)
+    a1s = fig.add_subplot(gs[0, 2:4])
+    a1s.plot(np.arange(SIDE), rect, color='#7f7f7f', lw=1.5, label='no taper (a rectangle)')
+    a1s.plot(np.arange(SIDE), tuk, color='#1f4e9c', lw=1.8, label=f'Tukey taper ({CFG.taper_px} px ramps)')
+    a1s.set(xlim=(0, SIDE), ylim=(-0.05, 1.1), xlabel='px across the tile', ylabel='weight',
+            title='(a) the same windows in space: a profile across the 256 px tile')
+    a1s.legend(fontsize=9, loc='center')
     x: np.ndarray = np.arange(SIDE)
     cosine: np.ndarray = np.cos(2 * np.pi * 8.5 * x / SIDE)
-    a2 = fig.add_subplot(3, 2, 2)
+    a2 = fig.add_subplot(gs[1, 0:2])
     a2.plot(f, spectrum_db(cosine * rect), color='#7f7f7f', lw=1.5, label='no taper: leaks far from 8.5')
     a2.plot(f, spectrum_db(cosine * tuk), color='#1f4e9c', lw=1.8, label='Tukey: a narrow peak at 8.5, a little wider')
     a2.axvline(8.5, color='#c0392b', ls=':', lw=1)
     a2.set(xlim=(0, 40), ylim=(-80, 3), xlabel='frequency (cycles / 256 px)', ylabel='dB',
            title='(b) a cosine of 8.5 cycles / 256 px (the tile\'s ends do not meet)')
     a2.legend(fontsize=9)
+    sub = gs[1, 2:4].subgridspec(2, 2, height_ratios=[1.0, 1.0])                          # the cosine as a tile without / with the taper, and its 1-D profile below
+    tile_cos: np.ndarray = np.tile(cosine[None, :], (SIDE, 1))
+    tile_imgs: List[Tuple[str, np.ndarray]] = [('no taper', tile_cos), ('Tukey taper', tile_cos * np.outer(tuk, tuk))]
+    k: int
+    tname: str
+    timg: np.ndarray
+    for k, (tname, timg) in enumerate(tile_imgs):
+        at = fig.add_subplot(sub[0, k])
+        at.imshow(timg, cmap='gray', vmin=-1, vmax=1)
+        picture_axes(at)
+        at.set(xlabel='x (px)', ylabel='y (px)', title=f'(b) the cosine as a {SIDE} px tile, {tname}')
+    ap = fig.add_subplot(sub[1, :])
+    ap.plot(x, cosine * rect, color='#7f7f7f', lw=1.5, label='no taper')
+    ap.plot(x, cosine * tuk, color='#1f4e9c', lw=1.8, label='Tukey taper')
+    ap.plot([0, SIDE - 1], [cosine[0], cosine[-1]], 'o', color='#c0392b', ms=6, label='the tile\'s left and right ends (the FFT joins them)')
+    ap.set(xlim=(0, SIDE - 1), ylim=(-1.15, 1.15), xlabel='px across the tile', ylabel='value',
+           title=f'(b) the same cosine in space: the left end {cosine[0]:.2f} jumps to the right end {cosine[-1]:.2f} without the taper')
+    ap.legend(fontsize=8, loc='lower center', ncol=3)
     g: torch.Generator = torch.Generator().manual_seed(SEED)
     tex: torch.Tensor = torch.zeros(1, 1, SIDE, SIDE)
     n: int
@@ -270,7 +295,7 @@ def fig_window_spectrum(out: Path) -> Path:
     s_hi: float = float(max(sp.max() for sp in spectra))
     s2: np.ndarray
     for j, (name, s2) in enumerate(zip(('no taper', 'Tukey taper'), spectra)):
-        ax = fig.add_subplot(3, 2, 3 + j)
+        ax = fig.add_subplot(gs[2, 2 * j:2 * j + 2])
         im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
         picture_axes(ax)
         ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)',
@@ -280,7 +305,7 @@ def fig_window_spectrum(out: Path) -> Path:
     vmax: float = float(max(a.max() for a in amps))
     for j, (name, amp) in enumerate(zip(('no taper', 'Tukey taper'), amps)):
         ratio: float = float(amp[border].mean() / amp[inner].mean())
-        ax = fig.add_subplot(3, 2, 5 + j)
+        ax = fig.add_subplot(gs[3, 2 * j:2 * j + 2])
         im = ax.imshow(amp, cmap='viridis', vmin=0, vmax=vmax)
         picture_axes(ax)
         ax.set(xlabel='x (px)', ylabel='y (px)',
@@ -291,7 +316,6 @@ def fig_window_spectrum(out: Path) -> Path:
         print(f'figure 5 (d): {name}: border / middle amplitude {ratio:.2f}', flush=True)
     fig.suptitle('why the taper: the FFT takes the tile as periodic, its ends jump; the jump leaks over the spectrum (a-c)\n'
                  'and the band-pass reads it as an edge along the border (d). The taper brings the ends to 0: no jump, no leak, no false edge.')
-    fig.tight_layout()
     path: Path = save_figure(fig, out / '5_window_spectrum')
     plt.close(fig)
     return path
