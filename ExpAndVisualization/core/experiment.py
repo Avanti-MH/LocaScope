@@ -24,7 +24,7 @@ from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, c
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
 from ExpAndVisualization.core.card.stats import QUERY_COLUMNS, per_query, per_twin
-from ExpAndVisualization.core.card.tables import TABLES, TableSpec, write_tables
+from ExpAndVisualization.core.card.tables import TABLES, TableSpec, table_name, write_tables
 from ExpAndVisualization.core.contract import TILE
 from ExpAndVisualization.core.evalsets.sets import EvalSet, query_topleft
 from ExpAndVisualization.core.figures import FIGURES, FigureSpec
@@ -43,12 +43,13 @@ class Experiment:
     turn_sources: Tuple[str, ...]              # the sources that also get the three wrong quarter turns: every source compared with another one in `realistic`
     features: Tuple[str, ...]                  # tile mode: Features.FEATURES specs
     recipes: Tuple[str, ...]                   # NEGATIVES keys; the first is the conclusions'
-    tables: Tuple[TableSpec, ...]
+    tables: Tuple[TableSpec, ...]              # always made: what the experiment's question needs, and every table a figure of it reads
     figures: Tuple[FigureSpec, ...]
     twin_groups: Tuple[Tuple[str, ...], ...] = ()      # groups of sources of one geometry that are scored against each other (twin scores)
     claim: str = ''                                    # the five items of the proof (claim, test, controls, not shown, what it becomes), printed at the head of the report
     groups: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()      # (name, feature specs) of what the reader compares; a feature in no group is a group of its own (`availability.resolve_groups`)
     probes: Tuple[Callable[[str], Optional[str]], ...] = ()   # report only: feature spec -> what it lacks outside the score files (e.g. a pipeline cache entry), None = nothing
+    more_tables: Tuple[Tuple[str, Tuple[TableSpec, ...]], ...] = ()     # (group name, tables) a report makes only when the group is asked (`TABLES_ENV`); `tables` are always made, and hold every table a figure reads
 
 
 #: the fixed head of every table.md
@@ -91,6 +92,26 @@ def fill_options() -> FillOptions:
     workers: int = int(os.environ.get('EXPVIS_WORKERS') or min(DEFAULT_WORKERS, cpus_available()))
     ahead: int = int(os.environ.get('EXPVIS_AHEAD') or 1)
     return FillOptions(cells, max(1, workers), max(0, ahead))
+
+
+TABLES_ENV: str = 'EXPVIS_TABLES'        # comma-separated group names of `Experiment.more_tables` a report also makes; ALL_TABLES = every group; unset = none
+ALL_TABLES: str = 'all'
+
+
+def table_groups() -> Tuple[str, ...]:
+    """The table groups asked in the environment (`TABLES_ENV`; the entry point reads it once); empty when it is unset."""
+    return tuple(g.strip() for g in os.environ.get(TABLES_ENV, '').split(',') if g.strip())
+
+
+def tables_of(exp: Experiment, asked: Sequence[str]) -> Tuple[TableSpec, ...]:
+    """The tables a report of `exp` makes: `exp.tables`, then the groups of `exp.more_tables` named in `asked`, in the experiment's order (ALL_TABLES = every group).
+    A name of `asked` that is no group of this experiment is another experiment's (one command reports several experiments): it is printed, not an error."""
+    groups: Dict[str, Tuple[TableSpec, ...]] = dict(exp.more_tables)
+    on: List[str] = [g for g in groups if ALL_TABLES in asked or g in asked]
+    other: List[str] = [g for g in asked if g != ALL_TABLES and g not in groups]
+    print(f'{exp.name}: {len(exp.tables)} tables always made; groups made {on or "none"}; groups not made {[g for g in groups if g not in on] or "none"}; '
+          f'asked and not a group of it {other or "none"} ({TABLES_ENV}=<group>,...|{ALL_TABLES})', flush=True)
+    return exp.tables + tuple(t for g in on for t in groups[g])
 
 
 def score(exps: Sequence[Experiment], run_kind: str) -> int:
@@ -363,6 +384,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
     missing groups named in the log, at the head of table.md and in red under every figure, exit PARTIAL_RC. A figure's note goes under the PNG files it adds: a figure that
     rewrote an earlier figure's file name would be missed (no experiment does)."""
     READS.clear()
+    exp = replace(exp, tables=tables_of(exp, table_groups()), more_tables=())
     es: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
     require_rankable(exp, es)
     groups: Groups = resolve_groups(exp.features, exp.groups)
@@ -397,7 +419,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
     skipped: List[Tuple[str, FrozenSet[str]]] = []
     ts: TableSpec
     for ts in exp.tables:
-        title: str = f'{ts.table} [{ts.recipe}]'
+        title: str = table_name(ts.table, ts.recipe, ts.tag)
         narrowed: Optional[TableSpec] = narrow_table(ts, av)
         if narrowed is None:
             skipped.append((title, table_needs(ts)))

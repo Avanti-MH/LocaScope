@@ -17,7 +17,7 @@ from matplotlib.lines import Line2D      # noqa: E402
 from ExpAndVisualization.core.card.boot import Boot, Z95                                                         # noqa: E402
 from ExpAndVisualization.core.card.cells import row_id, row_parts                                                # noqa: E402
 from ExpAndVisualization.core.card.stats import derived                                                          # noqa: E402
-from ExpAndVisualization.core.card.tables import ALL, TableSpec, population_arrays, population_side, select_rows     # noqa: E402
+from ExpAndVisualization.core.card.tables import ALL, TableSpec, population_arrays, population_side, select_rows, table_name     # noqa: E402
 from locascope.core.FigureFile import save_figure                                                      # noqa: E402
 from ExpAndVisualization.core.figures import (CURVE_DODGE_PX, CURVE_MARKER_PX, CURVE_RING_PX, ERROR_ALPHA, ERROR_PX, GRID, INK, INK_SOFT,   # noqa: E402
                                               LEGEND_FONT, LEGEND_OUTSIDE, MARKER_PX, MARKERS, PX, REFERENCE, FigureSpec, feature_label, feature_of, figure, legends, mark,
@@ -134,9 +134,9 @@ MARK_INK: str = '#0b5394'        # the title of a marked cell of a grid
 
 
 def long_rows(out: Path, table: str, recipe: str) -> pd.DataFrame:
-    """The rows of one table of the report (`<table> [<recipe>]`), read from the `long.tsv` the report wrote; the figures that draw the card's tables read them through here."""
+    """The rows of one table of the report (`tables.table_name(table, recipe)`), read from the `long.tsv` the report wrote; the figures that draw the card's tables read them through here."""
     long: pd.DataFrame = pd.read_csv(out / 'long.tsv', sep='\t')
-    return long[long['stage3'] == f'{table} [{recipe}]']
+    return long[long['stage3'] == table_name(table, recipe)]
 
 
 def arm_k(spec: FigureSpec) -> int:

@@ -3,6 +3,10 @@
     python -m ExpAndVisualization.domaingap_analysis.B_intervention card <score|report> [resume|fresh]
         B1: the card's R@100 grid of every feature of `coae_factors.FEATURES` under slidewin and WinViT vit1024 on each query domain, and A_phenomenon's `gain_by_domain`
         (WinViT - slidewin of the same feature, paired per query), a row of panels a feature (its folder in common/layout.py). The figure form is descriptive.
+
+    python -m ExpAndVisualization.domaingap_analysis.B_intervention cause <score|report> [resume|fresh]
+        B2: on uni2, what the real photo costs slidewin and WinViT each (paired, per scorer, photo against every domain), from the score files of A_phenomenon's setting
+        (`common/scorer_gap.py`); nothing more is scored. EXPVIS_TABLES=factors,decomposition|all adds the tables on the scan's grid (aligned by H: a ceiling) and the terms of the score.
 """
 from __future__ import annotations
 
@@ -13,10 +17,13 @@ from locascope import paths as _paths                                           
 
 from ExpAndVisualization.core.card.tables import TableSpec                                               # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                            # noqa: E402
+from ExpAndVisualization.core.evalsets.queries import grid_source                                          # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec                                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common import coae_factors                                    # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.arms import run as run_experiment                      # noqa: E402  (`run` is the harness's own entry)
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_YLIM, gain_tables                  # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.scorer_gap import DOMAINS, EVALSET, SLIDEWIN, SOURCES, WINVIT, did, row     # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.signals import paired                                  # noqa: E402
 
 REAL: str = 'realistic'
 X_ORDER: Tuple[str, ...] = ('wsi:invH', 'sim-ad-chroma4:invH', 'sim-ood-soft:invH', 'sim-ood-heavy:invH', 'photo:raw')     # the x axis of `arms_by_source`: a fixed list, not sorted
@@ -40,14 +47,40 @@ def card_experiment() -> Experiment:
 CARD: Experiment = card_experiment()
 
 
-def card(argv: List[str]) -> int:
-    """`card <score|report> [resume|fresh]`: B1 through the one harness (`core.experiment.run`)."""
-    mode: str = argv[0] if argv else 'report'
-    run_kind: str = argv[1] if len(argv) > 1 else 'resume'
-    return run_experiment(CARD, mode, run_kind)
+def cause_experiment() -> Experiment:
+    """B2: on uni2, what the real photo costs each window scorer, read from the score files A_phenomenon's setting fills (`scorer_gap`: nothing more is scored).
+    Always made: each scorer's own loss from every domain to the photo at the photo's own scale and turn (slidewin equal in every term, WinViT not = the simulation is aligned
+    with the photo in the FM's untrained statistics, and the trained head tells them apart). Groups: `factors` (the images back on the scan's grid, aligned by H: a ceiling) and
+    `decomposition` (which term of the score)."""
+    # what a domain costs each scorer: photo against each domain, per scorer
+    tables: Tuple[TableSpec, ...] = tuple(paired(REAL, row(f, 'photo:raw'), row(f, grid_source(d))) for f in (WINVIT, SLIDEWIN) for d in DOMAINS if d != 'photo')
+    more: Tuple[Tuple[str, Tuple[TableSpec, ...]], ...] = (
+        # which factor: the photo against the simulation and against the scan on the scan's grid (photometry alone), the photo as it is against the photo aligned (geometry alone),
+        # per scorer and as the difference of the scorer differences; the dose = the scorer difference against 1 - ncc of the photo's own H
+        ('factors', (*(paired(REAL, row(f, 'photo:H'), row(f, 'sim-ad-chroma4:invH-H')) for f in (WINVIT, SLIDEWIN)),
+                     *(paired(REAL, row(f, 'photo:H'), row(f, 'wsi:invH-H')) for f in (WINVIT, SLIDEWIN)),
+                     *(paired(REAL, row(f, 'photo:raw'), row(f, 'photo:H')) for f in (WINVIT, SLIDEWIN)),
+                     did(REAL, 'photo:H', 'wsi:invH-H'), did(REAL, 'photo:raw', 'photo:H'),
+                     *(TableSpec('dose', REAL, pair=(row(WINVIT, s), row(SLIDEWIN, s)), stat='neglog10rank', dose='ncc') for s in ('photo:raw', 'sim-ad-chroma4:invH')))),
+        # which term of the score: margin (base, loss, tail against wsi:raw), parts and decompose (spread, consumed)
+        ('decomposition', (TableSpec('margin', REAL), TableSpec('parts', REAL), TableSpec('decompose', REAL))))
+    return Experiment('B2_cause', 'On uni2, what does the real photo cost each window scorer, and which factor and which term of the score is it?', EVALSET,
+                      SOURCES, SOURCES, (SLIDEWIN, WINVIT), (REAL,), tables, (), more_tables=more)
 
 
-COMMANDS: Dict[str, Callable[[List[str]], int]] = {'card': card}
+CAUSE: Experiment = cause_experiment()
+
+
+def command(exp: Experiment) -> Callable[[List[str]], int]:
+    """`<name> <score|report> [resume|fresh]`: one experiment through the one harness (`core.experiment.run`)."""
+    def go(argv: List[str]) -> int:
+        mode: str = argv[0] if argv else 'report'
+        run_kind: str = argv[1] if len(argv) > 1 else 'resume'
+        return run_experiment(exp, mode, run_kind)
+    return go
+
+
+COMMANDS: Dict[str, Callable[[List[str]], int]] = {'card': command(CARD), 'cause': command(CAUSE)}
 
 
 def main() -> int:

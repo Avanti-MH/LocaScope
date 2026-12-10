@@ -1,15 +1,15 @@
 """A_phenomenon -- the observed phenomenon: the search trained on simulated photos gains on simulations and loses on the real photos, where the untrained search does not (spec_evalset 7, B).
 
 CONTEXT. Observation (A): at the same place and geometry, the search trained on simulated photos (uni2 + WinViT) finds the simulated photo and not the real one; the untrained uni2 + slidewin
-does not show the gap. B asks for the cause. Its result (even simulators that match the real photos in the FM's scalar statistics are not enough) goes to C.
+does not show the gap. B asks for the cause (B_intervention: `B2_cause` reads the same score files; B1 changes the feature). Its result (even simulators that match the real photos in the FM's scalar statistics are not enough) goes to C.
 
 1. CLAIM. What stops the WinViT trained on the FM's features is what is specific to the real photos: at the same place, geometry, features and candidates, WinViT does not lose to
    slidewin on simulated photos it has not seen, and loses on the real photos.
 2. THE MEASURES. R@30_lattice, R@100_lattice and -log10 rank (`realistic`); d(source) = y(WinViT) - y(slidewin) per query, with a 95 % interval over slides.
    The calibration: slidewin's score at the true place (the FM cosine, tile mean) per domain against the photo (`true_place`): position known, descriptive.
-3. CONTROLS. `wsi:invH` (geometry only), `photo-rt` (interpolation only), the `shift` table (the ground truth's position error: both scorers are flat to 96 px on photos and simulations),
-   seen and unseen simulators apart, `H` / `invH-H` against `raw` / `invH`, and the "scalars aligned" tables (slidewin equal in every term on the photo and on `sim-ad-chroma4`, WinViT not: in the FM's
-   untrained statistics the simulation is aligned with the real photo; the trained head tells them apart).
+3. CONTROLS. `wsi:invH` (geometry only), `photo-rt` (interpolation only), the `shift` table (table group `controls`; the ground truth's position error: both scorers are flat to 96 px on photos and simulations),
+   seen and unseen simulators apart, and `H` / `invH-H` against `raw` / `invH`; that the simulation is aligned with the real photo in the FM's untrained statistics is `true_place` here and the
+   per-scorer tables of `B2_cause`.
    Not excluded, said so: whether the evaluation slides overlap WinViT's training slides (to be checked in the lists), the split by `h_origin`, the removal of the 96 validation photos.
 4. NOT SHOWN. Which factor of the real photo it is; "unseen" means unseen parameters (the five simulators are one kind of generator); one microscope; photos inside the tissue only.
 
@@ -17,15 +17,15 @@ One experiment on the whole-photo set `fov`: the same places, the same geometry,
 scorer changes (sliding window mean against WinViT), and only the domain of the query. Every source is a turn source: the four quarter turns of a window are four candidates, as the
 pipeline counts them. Domains, all at the photo's own scale and turn (`raw` for the photo, `invH` for the WSI-side images: the conclusions): `wsi` (the scan on the photo's grid: geometry only), the simulators seen in training
 (`sim-bench`, `sim-bench-real`) and not seen (`sim-ad-chroma4`, `sim-ood-heavy`, `sim-ood-soft`), `photo-rt` (the real photo through one interpolation: the cost of the interpolation
-alone), `photo`; `wsi:raw` (the scan window itself) is the baseline of the self score and of the `margin` table. B3 adds the geometry back on the scan's grid (`H` of the photo, `invH-H` = H(H⁻¹(.)) of the WSI-side images) of photo / wsi /
-bench-real / ad-chroma4.
+alone), `photo`; `wsi:raw` (the scan window itself) is the baseline of the self score. The images back on the scan's grid (`H`, `invH-H`) are not sources of this experiment:
+`B2_cause` (B_intervention) scores and reads them.
 `<sim>:raw` (RAW_SIMS) is the simulator's OWN FoV (rotation, scale, stage shift and lens drawn as WinViT's training FoVs are drawn, one draw a query): it is scored beside each simulator's
 `invH` (scorer difference and the `gain_by_domain` figure) and is not pixel-paired with `photo:raw`, so it enters no photo-against-simulation pairing.
 EXAMPLES: the example images of `gain_examples` (two places: one where WinViT finds the place within rank 100 on `photo:raw` and slidewin does not, one the other way; the images of every source of `gain_by_domain` at that place) are descriptive: each is a seeded draw (`EXAMPLE_SEED`) among the queries the figure uses that qualify, or, when EXPVIS_EXAMPLE_PLACES=<slide8>_<index>,... is set, those named places in that order.
 
 THE READING RULES:
   1. crossing: d = y(WinViT) - y(slidewin) per query, per domain (see 2 above). z is secondary: the two scorers' z have other units.
-  2. no crossing: look at did = d(photo) - d(sim); it counts only when the measures agree in sign and every interval excludes 0.
+  2. no crossing: look at did (table group `interaction`) = d(photo) - d(sim); it counts only when the measures agree in sign and every interval excludes 0.
   3. seen and unseen simulators are listed apart: if WinViT already loses on the unseen simulators, what stops it is "not seen in training", not something of the real photo: the
      conclusion is rewritten.
 WHAT IT CAN AND CANNOT SAY: `photo - sim` is everything the simulator lacks (optics, focus, what happens between scan and photo) and one microscope only.
@@ -33,6 +33,8 @@ NOT BUILT: the split by `h_origin` and the removal of the validation photos (the
 training slides (not checked). Excluded by a table here: the ground truth's position error (`shift`), the interpolation (`photo-rt`).
 
     python -m ExpAndVisualization.domaingap_analysis.A_phenomenon <score|report> [all] [resume|fresh]
+    Tables: by default the report makes what the phenomenon needs (rank, the paired scorer difference a domain, true_place). More, when named:
+    EXPVIS_TABLES=<group>,...|all with group = interaction | controls | ceiling.
     python -m ExpAndVisualization.domaingap_analysis.A_phenomenon table     -> A/2_motivation (the motivating table, from the RealTest caches)
 """
 from __future__ import annotations
@@ -48,23 +50,17 @@ import pandas as pd
 
 from ExpAndVisualization.core.card.cells import row_id                                                    # noqa: E402
 from ExpAndVisualization.core.card.tables import TableSpec                                                 # noqa: E402
-from ExpAndVisualization.core.evalsets.queries import back_source, grid_source, native_source           # noqa: E402
+from ExpAndVisualization.core.evalsets.queries import grid_source, native_source                           # noqa: E402
 from ExpAndVisualization.core.experiment import Experiment                                                 # noqa: E402
 from ExpAndVisualization.core.figures import FigureSpec, figure                                            # noqa: E402
-from ExpAndVisualization.domaingap_analysis.common.arms import RAW_SIMS, SW_UNI2, WV_UNI2, run              # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.arms import RAW_SIMS, run                               # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.examples import ExampleImage, Place, domain_picture, source_picture, write_examples   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import GAIN_SOURCES, GAIN_YLIM                  # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.scorer_gap import (DOMAINS, EVALSET, KNOWN, MEASURE, PHENOMENON_SOURCES, REAL, SEEN, SLIDEWIN, UNSEEN, WINVIT,   # noqa: E402
+                                                                      did, row)
 from ExpAndVisualization.domaingap_analysis.common.screen_tables import TABLE_STEP, write_screen_table     # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common.signals import paired                                   # noqa: E402
 
-REAL: str = 'realistic'
-KNOWN: str = 'turn-known'
-SLIDEWIN: str = SW_UNI2
-WINVIT: str = WV_UNI2
-MEASURE: str = 'window score'
-SEEN: Tuple[str, ...] = ('sim-bench', 'sim-bench-real')                         # in WinViT's training
-UNSEEN: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')
-DOMAINS: Tuple[str, ...] = ('wsi',) + SEEN + UNSEEN + ('photo-rt', 'photo')
-H_DOMAINS: Tuple[str, ...] = ('photo', 'wsi', 'sim-bench-real', 'sim-ad-chroma4')
 #: the calibration: the FM cosine at the true place (slidewin's s_pos) of each domain against the real photo; photo-rt is left out (the photo through one interpolation,
 #: a control of A, not a domain, and it shares the photo's colour)
 CALIB_DOMAINS: Tuple[str, ...] = ('wsi',) + SEEN + UNSEEN + ('photo',)
@@ -84,49 +80,33 @@ EXAMPLE_IMAGES: Tuple[ExampleImage, ...] = (
     + (domain_picture('photo', 'photo-raw'), source_picture(EXAMPLE_PHOTO, 'photo-raw-turnknown')))
 
 
-def row(feature: str, source: str) -> str:
-    """The `feature|measure|source` row id of the card's tables."""
-    return row_id(feature, MEASURE, source)
+def scorer_gain(recipe: str) -> List[TableSpec]:
+    """WinViT - slidewin on each domain (and on each simulator's own FoV, never against photo:raw: not pixel-paired): the phenomenon, and what `gain_by_domain` reads."""
+    return ([paired(recipe, row(WINVIT, grid_source(d)), row(SLIDEWIN, grid_source(d))) for d in DOMAINS]
+            + [paired(recipe, row(WINVIT, s), row(SLIDEWIN, s)) for s in RAW_SIMS])
 
 
-def paired(recipe: str, a: str, b: str) -> TableSpec:
-    return TableSpec('paired', recipe, pair=(a, b))
-
-
-def did(recipe: str, c1: str, c2: str) -> TableSpec:
-    """d(c1) - d(c2) with d = WinViT - slidewin."""
-    return TableSpec('did', recipe, pair=(row(WINVIT, c1), row(SLIDEWIN, c1), row(WINVIT, c2), row(SLIDEWIN, c2)))
+def interaction(recipe: str) -> List[TableSpec]:
+    """d(photo) - d(domain) for every other domain, d = WinViT - slidewin: read when `gain_by_domain` shows no crossing (reading rule 2)."""
+    return [did(recipe, 'photo:raw', grid_source(d)) for d in DOMAINS if d != 'photo']
 
 
 def experiment() -> Experiment:
-    raw: Tuple[str, ...] = tuple(grid_source(d) for d in DOMAINS) + ('wsi:raw',)
-    sources: Tuple[str, ...] = raw + RAW_SIMS + tuple(back_source(d) for d in H_DOMAINS)
-    tables: List[TableSpec] = [TableSpec('rank', REAL), TableSpec('margin', REAL)]
-    d: str
-    r: str
-    for r in (REAL, KNOWN):
-        # B1: the scorer difference in each domain (WinViT - slidewin), and the interaction with the real photo
-        tables += [paired(r, row(WINVIT, grid_source(d)), row(SLIDEWIN, grid_source(d))) for d in DOMAINS]
-        tables += [paired(r, row(WINVIT, s), row(SLIDEWIN, s)) for s in RAW_SIMS]       # the simulators' own FoVs: the scorer difference on the same query's own draw (never against photo:raw: not pixel-paired)
-        tables += [did(r, 'photo:raw', grid_source(d)) for d in DOMAINS if d != 'photo']
-    tables += [TableSpec('parts', REAL), TableSpec('decompose', REAL), TableSpec('rank', KNOWN)]
-    # what a domain costs each scorer: photo against each simulator, per scorer (slidewin equal in every term, WinViT not = the scalar statistics of the simulation are aligned)
-    tables += [paired(REAL, row(f, 'photo:raw'), row(f, grid_source(d))) for f in (WINVIT, SLIDEWIN) for d in DOMAINS if d != 'photo']
-    tables += [paired(REAL, row(f, 'photo:H'), row(f, 'sim-ad-chroma4:invH-H')) for f in (WINVIT, SLIDEWIN)]
-    # B3: photometry alone (twins on the scan's grid), geometry alone (siblings), and the dose of the real gap
-    tables += [paired(REAL, row(f, 'photo:H'), row(f, 'wsi:invH-H')) for f in (WINVIT, SLIDEWIN)]
-    tables += [paired(REAL, row(f, 'photo:raw'), row(f, 'photo:H')) for f in (WINVIT, SLIDEWIN)]
-    tables += [did(REAL, 'photo:H', 'wsi:invH-H'), did(REAL, 'photo:raw', 'photo:H')]
-    # the dose: how much WinViT loses to slidewin on a photo against how far the photo's own H is from perfect (1 - ncc); on the simulation the two should be unrelated
-    tables += [TableSpec('dose', REAL, pair=(row(WINVIT, s), row(SLIDEWIN, s)), stat='neglog10rank', dose='ncc') for s in ('photo:raw', 'sim-ad-chroma4:invH')]
-    # the ground truth's position error: both scorers' share within the top 30 against the radius of the soft positives, on the photo and on the simulation
-    tables += [TableSpec('shift', REAL, rows=tuple(row(f, s) for f in (WINVIT, SLIDEWIN) for s in ('photo:raw', 'sim-ad-chroma4:invH')), stat='hit30')]
     calib: Tuple[str, ...] = tuple(row(SLIDEWIN, grid_source(c)) for c in CALIB_DOMAINS)
-    tables.append(TableSpec('true_place', REAL, rows=calib, pair=(row(SLIDEWIN, grid_source(CALIB_REF)),)))
+    # the phenomenon: each scorer's R@K on each domain, the scorer difference on each domain, and the calibration (how alike the domains are to the untrained scorer at the true place)
+    tables: Tuple[TableSpec, ...] = (TableSpec('rank', REAL), *scorer_gain(REAL), TableSpec('true_place', REAL, rows=calib, pair=(row(SLIDEWIN, grid_source(CALIB_REF)),)))
+    more: Tuple[Tuple[str, Tuple[TableSpec, ...]], ...] = (
+        # the difference of the scorer differences, photo against each domain
+        ('interaction', tuple(interaction(REAL))),
+        # the ground truth's position error: both scorers' share within the top 30 against the radius of the soft positives, on the photo and on the simulation
+        ('controls', (TableSpec('shift', REAL, rows=tuple(row(f, s) for f in (WINVIT, SLIDEWIN) for s in ('photo:raw', 'sim-ad-chroma4:invH')), stat='hit30'),)),
+        # the same with the quarter turn known: a ceiling, never a conclusion
+        ('ceiling', (*scorer_gain(KNOWN), *interaction(KNOWN), TableSpec('rank', KNOWN))))
     return Experiment(
         'A_phenomenon', 'Is what stops WinViT the domain gap (same places, same geometry, same features, same candidates; only the window scorer and the domain change)?',
-        'fov', sources, sources, (SLIDEWIN, WINVIT), (REAL, KNOWN), tuple(tables), (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM), FigureSpec('gain_examples', REAL, pairs=((WINVIT, SLIDEWIN),)), FigureSpec('true_place', REAL, rows=calib)),
-        claim=(__doc__ or '').split('THE READING RULES')[0].strip())
+        EVALSET, PHENOMENON_SOURCES, PHENOMENON_SOURCES, (SLIDEWIN, WINVIT), (REAL, KNOWN), tables,
+        (FigureSpec('gain_by_domain', REAL, pairs=((WINVIT, SLIDEWIN),), ylim=GAIN_YLIM), FigureSpec('gain_examples', REAL, pairs=((WINVIT, SLIDEWIN),)), FigureSpec('true_place', REAL, rows=calib)),
+        claim=(__doc__ or '').split('THE READING RULES')[0].strip(), more_tables=more)
 
 
 def given_places() -> List[str]:

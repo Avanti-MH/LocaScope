@@ -15,8 +15,9 @@ from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, 
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import KS, NEGATIVE_SETS, NEGATIVES, NegativePart, NegativeRecipe, NegTable, block_negatives, neg_table, negative_parts, weighted_stats
 from ExpAndVisualization.core.card.stats import LATTICE_KS, STATS, derived, lattice_weights, per_query
-from ExpAndVisualization.core.card.tables import (ALL, MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, paired_table, population_table,
-                                                 rank_table, true_place_table)
+from ExpAndVisualization.core.card.tables import (ALL, MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, merged, paired_table,
+                                                 population_table, rank_table, table_name, true_place_table)
+from ExpAndVisualization.core.experiment import Experiment, tables_of
 from ExpAndVisualization.tests.harness import Checks
 
 N: int = 60
@@ -126,6 +127,7 @@ def main() -> int:
     offset(ck)
     weights(ck)
     true_place(ck)
+    names(ck)
     return ck.finish()
 
 
@@ -383,6 +385,40 @@ def true_place(ck: Checks) -> None:
     ck.ok(bool(by.loc['f|m|ref', 'mean_lo'] <= by.loc['f|m|ref', 'mean'] <= by.loc['f|m|ref', 'mean_hi']), 'true_place: the interval holds the mean')
     ck.ok(bool(np.isnan(by.loc['f|m|ref', 'overlap'])), 'true_place: no overlap on the reference itself')
     ck.ok(bool(by.loc['f|m|same', 'overlap_lo'] <= 1.0 + 1e-12 and by.loc['f|m|far', 'overlap_hi'] <= 1e-12), 'true_place: the overlap intervals')
+
+
+def names(ck: Checks) -> None:
+    """The table name (`table_name`), the merge of the frames of one name (`merged`) and the table groups of an experiment (`tables_of`)."""
+    ck.ok(table_name('paired', 'realistic') == 'paired [realistic]', 'table_name: <table> [<recipe>]')
+    ck.ok(table_name('shift', 'realistic', 'z') == 'shift [realistic, z]', 'table_name: <table> [<recipe>, <tag>]')
+    a: pd.DataFrame = pd.DataFrame({'row': ['r1', 'r1'], 'col': ['all', 's=x'], 'v': [1.0, 2.0]})
+    b: pd.DataFrame = pd.DataFrame({'row': ['r2'], 'col': ['all'], 'v': [3.0]})
+    empty: pd.DataFrame = pd.DataFrame({'row': [], 'col': [], 'v': []})
+    out: List[Tuple[str, pd.DataFrame]] = merged([('t [x]', a), ('u [x]', empty), ('t [x]', b)])
+    ck.ok([n for n, _ in out] == ['t [x]'], 'merged: two frames of one name are one table; an empty frame is left out')
+    ck.ok(len(out[0][1]) == len(a) + len(b) and list(out[0][1]['row']) == ['r1', 'r1', 'r2'], 'merged: the rows add up, in the order given')
+    other: List[Tuple[str, pd.DataFrame]] = merged([('v [x]', a), ('t [x]', b)])
+    ck.ok([n for n, _ in other] == ['v [x]', 't [x]'] and other[0][1] is a and other[1][1] is b, 'merged: other names are left as they are, in order')
+    raised_columns: bool = False
+    try:
+        merged([('t [x]', a), ('t [x]', b.assign(w=1.0))])
+    except ValueError:
+        raised_columns = True
+    ck.ok(raised_columns, 'merged: one name with other columns raises')
+    raised_line: bool = False
+    try:
+        merged([('t [x]', a), ('t [x]', a)])
+    except ValueError:
+        raised_line = True
+    ck.ok(raised_line, 'merged: one name with the same (row, col) twice raises')
+    t0: TableSpec = TableSpec('rank', 'realistic')
+    t1: TableSpec = TableSpec('rank', 'turn-known')
+    t2: TableSpec = TableSpec('paired', 'realistic', pair=('a', 'b'))
+    exp: Experiment = Experiment('syn', 'q', 'set', (), (), (), ('realistic',), (t0,), (), more_tables=(('g1', (t1,)), ('g2', (t2,))))
+    ck.ok(tables_of(exp, ()) == (t0,), 'tables_of: no group asked = the always-made tables')
+    ck.ok(tables_of(exp, ('g2',)) == (t0, t2), 'tables_of: one group asked')
+    ck.ok(tables_of(exp, ('all',)) == (t0, t1, t2), 'tables_of: all = every group, in the experiment\'s order')
+    ck.ok(tables_of(exp, ('nope',)) == (t0,), 'tables_of: a name that is no group of the experiment is not an error')
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ XC (`XC3_signal_r100`, `XC4_confusion`, `XC5_offset`; `xc_r100`, `xc_confusion`,
 `score xc_r100,xc_offset` (XC4 reads the same leaves and is never scored), `report xc_r100,xc_confusion,xc_offset`.
 
     python -m ExpAndVisualization.domaingap_analysis.C_signals <score|report> [a|tol_sim|tol_photo|r100|confusion|offset|xc_r100|xc_confusion|xc_offset|all] [resume|fresh] [k/n]
+    EXPVIS_TABLES=<group>,...|all: C1 decomposition; C2 per_value, ceiling; C3 / XC3 lp_against, ceiling.
 """
 from __future__ import annotations
 
@@ -78,8 +79,9 @@ def exp_a() -> Experiment:
         'C1_phase_or_amplitude', 'Does a matcher follow the phase or the amplitude of an image? (photo / wsi / simulator swaps)', 'tile256',
         sources, turn_of(sources),
         matchers + ('sig:grad', 'sig:ngf', 'phase:cofig-pc', BP), (REAL, KNOWN),
-        (TableSpec('rank', REAL), TableSpec('parts', REAL), TableSpec('rank', KNOWN), *pairs),
-        (FigureSpec('swap_examples', REAL),), claim=CLAIMS['a'])
+        (TableSpec('rank', REAL), TableSpec('rank', KNOWN), *pairs),
+        (FigureSpec('swap_examples', REAL),), claim=CLAIMS['a'],
+        more_tables=(('decomposition', (TableSpec('parts', REAL),)),))
 
 
 CLAIMS: Dict[str, str] = {
@@ -164,9 +166,10 @@ def exp_r100(name: str = 'C3_signal_r100', evalset: str = EVALSET_KI67, claim: s
     rows: Dict[str, Tuple[str, ...]] = {r: tuple(row_of(f, s) for f in R100_ORDER) for r, s in (R100_CEILING, R100_REAL)}
     return Experiment(name, 'R@100 of each signal (one band) and of uni2 on the real photos: aligned by H (a ceiling) and as they are (the conclusion)', evalset,
                       R100_SOURCES, turn_of(R100_SOURCES), R100_ORDER, (REAL, KNOWN),
-                      (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN]),
-                       *(paired(r, row_of('sig:lp-8+24', s), row_of(f, s)) for r, s in (R100_REAL, R100_CEILING) for f in R100_ORDER if f != 'sig:lp-8+24')),
-                      (FigureSpec('signal_r100', REAL),), claim=claim)
+                      (TableSpec('rank', REAL, rows=rows[REAL]), TableSpec('rank', KNOWN, rows=rows[KNOWN])),
+                      (FigureSpec('signal_r100', REAL),), claim=claim,
+                      more_tables=(('lp_against', tuple(paired(R100_REAL[0], row_of('sig:lp-8+24', R100_REAL[1]), row_of(f, R100_REAL[1])) for f in R100_ORDER if f != 'sig:lp-8+24')),
+                                   ('ceiling', tuple(paired(R100_CEILING[0], row_of('sig:lp-8+24', R100_CEILING[1]), row_of(f, R100_CEILING[1])) for f in R100_ORDER if f != 'sig:lp-8+24'))))
 
 
 @figure('signal_r100')

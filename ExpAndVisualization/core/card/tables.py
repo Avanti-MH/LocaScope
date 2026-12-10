@@ -1,5 +1,5 @@
 """The tables of the factor card: a `TableSpec` names a table kind (`TABLES`), the rows and the strata it is made of; the per-query frame (`stats.per_query`) and the per-twin frame
-(`stats.per_twin`) go in, one frame a table comes out, and `write_tables` writes them as `long.tsv`, `table.md` (the sentence under a heading is `TABLE_NOTES`) and `tex/<table>.tex` (booktabs). Pure numpy and
+(`stats.per_twin`) go in, one frame a table comes out (frames of one name are the lines of one table: `merged`), and `write_tables` writes them as `long.tsv`, `table.md` (the sentence under a heading is `TABLE_NOTES`) and `tex/<table>.tex` (booktabs). Pure numpy and
 pandas (no torch, no locascope, no image)."""
 from __future__ import annotations
 
@@ -37,6 +37,7 @@ class TableSpec:
     y_source: str = 'photo:H'          # gap_plane: the source whose `consumed` is y; its geometry names the twin group of x
     sim_y: Tuple[str, ...] = ('sim-ad-chroma4:invH-H',)      # gap_plane: the simulation's y: the first of these sources the feature's file has; must be in the geometry of y_source's twin group (photo:H -> invH-H)
     sim_more: Tuple[str, ...] = ()     # gap_plane: further simulated sources drawn when the file has them
+    tag: str = ''                      # the table's name when two tables of one kind and recipe are not lines of one table (other columns): `<table> [<recipe>, <tag>]`
     splits: Tuple[str, ...] = ()       # queries.tsv columns the table is also split by (`<column>=<value>`, each query weight 1), set by the report
 
 
@@ -607,6 +608,40 @@ def true_place_table(pq: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
     return pd.DataFrame(out)
 
 
+def table_name(table: str, recipe: str, tag: str = '') -> str:
+    """The name of a card table: `<table> [<recipe>]`, or `<table> [<recipe>, <tag>]`. The one place that writes it: the report's headings, the `stage3` column of long.tsv,
+    the tex file names and the figures that look a table up all come from here."""
+    return f'{table} [{", ".join(p for p in (recipe, tag) if p)}]'
+
+
+KEY_COLUMNS: Tuple[str, str] = ('row', 'col')        # what names a line within a table (`lookup`)
+
+
+def merged(frames: Sequence[Tuple[str, pd.DataFrame]]) -> List[Tuple[str, pd.DataFrame]]:
+    """One frame a name, in first-seen order: the frames of one name are the lines of one table (an experiment lists a `paired` spec a pair; they are one `paired` table).
+    Empty frames are left out. Frames of one name with other columns, or with a (row, col) another frame of the name already has, are a ValueError: they are not one table
+    (give one of them a `TableSpec.tag`)."""
+    by_name: Dict[str, List[pd.DataFrame]] = {}
+    name: str
+    fr: pd.DataFrame
+    for name, fr in frames:
+        if len(fr):
+            by_name.setdefault(name, []).append(fr)
+    out: List[Tuple[str, pd.DataFrame]] = []
+    parts: List[pd.DataFrame]
+    for name, parts in by_name.items():
+        if len(parts) > 1:
+            columns: List[str] = list(parts[0].columns)
+            if any(list(p.columns) != columns for p in parts):
+                raise ValueError(f'{name}: {len(parts)} tables of this name do not have the same columns; they are not the lines of one table: give one a TableSpec.tag')
+            keys: pd.DataFrame = pd.concat([p[list(KEY_COLUMNS)].drop_duplicates() for p in parts], ignore_index=True)
+            twice: pd.DataFrame = keys[keys.duplicated()]
+            if len(twice):
+                raise ValueError(f'{name}: the line {tuple(twice.iloc[0])} is in two tables of this name: the same TableSpec twice, or two tables that need a TableSpec.tag')
+        out.append((name, pd.concat(parts, ignore_index=True) if len(parts) > 1 else parts[0]))
+    return out
+
+
 def long_table(frames: Sequence[Tuple[str, pd.DataFrame]]) -> pd.DataFrame:
     """All the tables one below the other: the columns row, col, stage3 (= the table's name), then the numbers of each."""
     longs: List[pd.DataFrame] = []
@@ -635,7 +670,8 @@ def tex_name(name: str) -> str:
 
 
 def write_tables(frames: Sequence[Tuple[str, pd.DataFrame]], out: Path, header: str = '') -> None:
-    """long.tsv (`long_table`) and table.md (`header` first, then each table with its note)."""
+    """long.tsv (`long_table`), table.md (`header` first, then each table with its note) and tex/ (`write_tex`), of the frames merged by name (`merged`)."""
+    frames = merged(frames)
     out.mkdir(parents=True, exist_ok=True)
     md: List[str] = [header, ''] if header else []
     name: str
@@ -657,7 +693,7 @@ def write_tables(frames: Sequence[Tuple[str, pd.DataFrame]], out: Path, header: 
 
 def write_tex(frames: Sequence[Tuple[str, pd.DataFrame]], tex_dir: Path) -> None:
     """One booktabs file a table in `tex_dir`, named by `tex_name`; the folder belongs to this function: the last report's files go first, so a renamed table leaves no
-    stale file. Two tables with one file name stop."""
+    stale file. Two names that make one file name stop."""
     names: List[str] = [tex_name(name) for name, fr in frames if len(fr)]
     if len(set(names)) != len(names):
         raise ValueError(f'write_tex: two tables share a file name: {sorted(n for n in names if names.count(n) > 1)}')

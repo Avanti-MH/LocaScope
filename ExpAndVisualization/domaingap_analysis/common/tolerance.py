@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import matplotlib
 
@@ -125,11 +125,15 @@ def raw_source(panel: str) -> Optional[str]:
     return None if axis.raw_x is None else grid_source(domain)
 
 
+def raw_sources(panels: Tuple[str, ...]) -> Tuple[str, ...]:
+    """The raw points' sources of the panels (the domain at its own scale and turn), once each."""
+    return tuple(dict.fromkeys(r for r in (raw_source(p) for p in panels) if r is not None))
+
+
 def experiment_sources(panels: Tuple[str, ...]) -> Tuple[str, ...]:
     """Every panel point's source, then each raw source, once each."""
     points: List[str] = [src for p in panels for _, _, src in panel_points(p)]
-    raws: List[str] = [r for r in (raw_source(p) for p in panels) if r is not None]
-    return tuple(dict.fromkeys(points + raws))
+    return tuple(dict.fromkeys(points + list(raw_sources(panels))))
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -144,13 +148,24 @@ def contrast_spec(panel: str, other: str) -> TableSpec:
                      signs=(1.0 / n,) * n + (-1.0 / n,) * n, frame='common')
 
 
+def lp_against(sources: Sequence[str]) -> Tuple[TableSpec, ...]:
+    """The paired table of lp against each other line on each source of `sources`."""
+    return tuple(TableSpec('paired', REAL, pair=(row_of(LP, s), row_of(o, s)), frame='common') for s in sources for o in OTHERS + REPORT_ONLY)
+
+
 def tolerance_tables(panels: Tuple[str, ...]) -> Tuple[TableSpec, ...]:
-    """The rank tables (both recipes), the paired table of lp against each other line at every source and the one contrast a (panel, other), for the signals of OTHERS and of REPORT_ONLY."""
-    sources: Tuple[str, ...] = experiment_sources(panels)
-    rows: Tuple[str, ...] = tuple(row_of(f, s) for f in LINES for s in sources)
-    return ((TableSpec('rank', REAL, rows=rows, frame='common'), TableSpec('rank', KNOWN, rows=rows, frame='common'))
-            + tuple(TableSpec('paired', REAL, pair=(row_of(LP, s), row_of(o, s)), frame='common') for s in sources for o in OTHERS + REPORT_ONLY)
+    """Always made: the rank table the figure draws, lp against each other line at the raw points, and the one contrast a (panel, other): the panel's test."""
+    rows: Tuple[str, ...] = tuple(row_of(f, s) for f in LINES for s in experiment_sources(panels))
+    return ((TableSpec('rank', REAL, rows=rows, frame='common'),) + lp_against(raw_sources(panels))
             + tuple(contrast_spec(p, o) for p in panels for o in OTHERS + REPORT_ONLY))
+
+
+def tolerance_more(panels: Tuple[str, ...]) -> Tuple[Tuple[str, Tuple[TableSpec, ...]], ...]:
+    """The table groups: `per_value` = lp against each other line at every error value of every panel; `ceiling` = the rank table with the quarter turn known."""
+    sources: Tuple[str, ...] = experiment_sources(panels)
+    raws: Tuple[str, ...] = raw_sources(panels)
+    rows: Tuple[str, ...] = tuple(row_of(f, s) for f in LINES for s in sources)
+    return (('per_value', lp_against(tuple(s for s in sources if s not in raws))), ('ceiling', (TableSpec('rank', KNOWN, rows=rows, frame='common'),)))
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------
@@ -182,7 +197,7 @@ def tolerance_experiment(name: str, question: str, panels: Tuple[str, ...], clai
     """One experiment of the tolerance curves: every source is a turn source."""
     sources: Tuple[str, ...] = experiment_sources(panels)
     return Experiment(name, question, EVALSET, sources, sources, LINES, (REAL, KNOWN), tolerance_tables(panels),
-                      (FigureSpec('tolerance', REAL, frame='common', panels=panels),), claim=claim)
+                      (FigureSpec('tolerance', REAL, frame='common', panels=panels),), claim=claim, more_tables=tolerance_more(panels))
 
 
 def sim_experiment() -> Experiment:
