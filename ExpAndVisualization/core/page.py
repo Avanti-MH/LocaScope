@@ -6,6 +6,7 @@ Importing this module applies PAGE_RC (as `locascope.core.PlotStyle` applies its
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 from weakref import WeakKeyDictionary
 
@@ -73,6 +74,18 @@ def check_height(height_in: float, what: str) -> None:
     """Raises when a figure is taller than the page allows."""
     if height_in > MAX_HEIGHT_IN:
         raise ValueError(f'{what}: {height_in:.2f} in high, the most is {MAX_HEIGHT_IN:.2f} in')
+
+
+def page_slices(n_rows: int, row_in: float, fixed_in: float) -> List[range]:
+    """The rows `0 .. n_rows - 1` of a figure whose height follows its row count, cut into pages: a page holds as many rows of `row_in` inches as fit under MAX_HEIGHT_IN next to
+    `fixed_in` inches of everything else (at least one); at least one page, empty when `n_rows` is 0."""
+    per_page: int = max(1, int((MAX_HEIGHT_IN - fixed_in) // row_in))
+    return [range(start, min(start + per_page, n_rows)) for start in range(0, n_rows, per_page)]
+
+
+def page_stems(stem: Path, n_pages: int) -> List[Path]:
+    """The file stems of a figure drawn on `n_pages` pages: `stem` itself for the first page, `<stem>_p2`, `<stem>_p3` ... for the others."""
+    return [stem] + [stem.with_name(f'{stem.name}_p{p}') for p in range(2, n_pages + 1)]
 
 
 def new_figure(width: str, height_in: float, nrows: int = 1, ncols: int = 1, **subplots_kw: Any) -> Tuple[Figure, List[List[Axes]]]:
