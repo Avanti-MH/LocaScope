@@ -207,6 +207,11 @@ def spectrum_db(x: np.ndarray) -> np.ndarray:
     return 20 * np.log10(np.maximum(s / s.max(), 1e-12))
 
 
+def log_spectrum(img: np.ndarray) -> np.ndarray:
+    """log10 |FFT| of a 2-D image, DC at the centre (the 2-D spectrum panels of fig 5 all use this)."""
+    return np.log10(np.abs(np.fft.fftshift(np.fft.fft2(img))) + 1e-6)
+
+
 def fig_window_spectrum(out: Path) -> Path:
     """5: WHY the taper: the frequency-domain problem it solves, as a chain.
     cause    the FFT takes the tile as periodic: its right end is followed by its left end; where they differ, it sees a JUMP
@@ -244,11 +249,10 @@ def fig_window_spectrum(out: Path) -> Path:
     a2.legend(fontsize=9)
     tile_cos: np.ndarray = np.tile(cosine[None, :], (SIDE, 1))
     tile_imgs: List[Tuple[str, np.ndarray]] = [('no taper', tile_cos), ('Tukey taper', tile_cos * np.outer(tuk, tuk))]
-    tile_specs: List[np.ndarray] = [np.log10(np.abs(np.fft.fftshift(np.fft.fft2(t))) + 1e-3) for _, t in tile_imgs]   # each tile's 2-D log |spectrum|, DC at the centre
-    t_lo: float = float(min(sp.min() for sp in tile_specs))                               # one colour scale for both: the leakage compares
+    tile_specs: List[np.ndarray] = [log_spectrum(t) for _, t in tile_imgs]
+    t_lo: float = float(min(np.percentile(sp, 5) for sp in tile_specs))                   # one colour scale for both spectra, as in (c)
     t_hi: float = float(max(sp.max() for sp in tile_specs))
     t_half: float = float(SIDE // 2)
-    t_notes: List[str] = ['the two points at (+-8.5, 0)\nleak along fx', 'two clean points']
     k: int
     tname: str
     timg: np.ndarray
@@ -262,7 +266,7 @@ def fig_window_spectrum(out: Path) -> Path:
         ims = asp.imshow(tile_specs[k], cmap='magma', extent=[-t_half - 0.5, t_half - 0.5, -t_half - 0.5, t_half - 0.5], origin='lower',
                          vmin=t_lo, vmax=t_hi)
         picture_axes(asp)
-        asp.set_title(f'(b) log |spectrum|, {tname}:\n{t_notes[k]}', fontsize=10)
+        asp.set_title(f'(b) log |spectrum| of the cosine tile, {"no taper" if k == 0 else "Tukey taper"}', fontsize=10)
         asp.set(xlim=(-16, 16), ylim=(-16, 16), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
         fig.colorbar(ims, ax=asp, fraction=0.046)
     ap = fig.add_subplot(gs[1, 2:4])
@@ -298,7 +302,7 @@ def fig_window_spectrum(out: Path) -> Path:
     w2: np.ndarray
     for j, (name, w2) in enumerate((('no taper', np.ones((SIDE, SIDE))), ('Tukey taper', np.outer(tuk, tuk)))):
         spec: np.ndarray = np.fft.fft2(img * w2)
-        spectra.append(np.log10(np.abs(np.fft.fftshift(spec)) + 1e-6))
+        spectra.append(log_spectrum(img * w2))
         fg: np.ndarray = spec * band
         amp: np.ndarray = np.sqrt(np.fft.ifft2(fg).real ** 2 + np.fft.ifft2(fg * (1j * fx.numpy() / r.numpy())).real ** 2
                                   + np.fft.ifft2(fg * (1j * fy.numpy() / r.numpy())).real ** 2)   # the band's local amplitude: |(even, odd x, odd y)|
@@ -306,12 +310,19 @@ def fig_window_spectrum(out: Path) -> Path:
     s_lo: float = float(min(np.percentile(sp, 5) for sp in spectra))                     # one colour scale for both spectra: the levels compare
     s_hi: float = float(max(sp.max() for sp in spectra))
     s2: np.ndarray
+    g_lo: float = float(img.min())                                                         # one grey scale for both source images
+    g_hi: float = float(img.max())
     for j, (name, s2) in enumerate(zip(('no taper', 'Tukey taper'), spectra)):
-        ax = fig.add_subplot(gs[4, 2 * j:2 * j + 2])
+        src: np.ndarray = img * (np.ones((SIDE, SIDE)) if j == 0 else np.outer(tuk, tuk))   # the tile as given to the FFT
+        axi = fig.add_subplot(gs[4, 2 * j])
+        axi.imshow(src, cmap='gray', vmin=g_lo, vmax=g_hi)
+        picture_axes(axi)
+        axi.set_title(f'(c) a DIFFERENT image, not the cosine: a textured tile\nwith a brightness gradient, {name}', fontsize=10)
+        axi.set(xlabel='x (px)', ylabel='y (px)')
+        ax = fig.add_subplot(gs[4, 2 * j + 1])
         im = ax.imshow(s2, cmap='magma', extent=[-lim, lim, -lim, lim], origin='lower', vmin=s_lo, vmax=s_hi)
         picture_axes(ax)
-        ax.set_title(f'(c) a DIFFERENT image, not the cosine: a textured tile with a brightness gradient,\n'
-                     f'log |spectrum|, {name}' + (': the cross = the jump leaking' if j == 0 else ': no cross'), fontsize=10)
+        ax.set_title(f'(c) its log |spectrum|, {name}' + (':\nthe cross = the jump leaking' if j == 0 else ':\nno cross'), fontsize=10)
         ax.set(xlim=(-64, 64), ylim=(-64, 64), xlabel='fx (cycles / 256 px)', ylabel='fy (cycles / 256 px)')
         fig.colorbar(im, ax=ax, fraction=0.046)
     vmax: float = float(max(a.max() for a in amps))
