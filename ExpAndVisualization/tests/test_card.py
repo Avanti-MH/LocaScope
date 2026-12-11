@@ -10,8 +10,8 @@ import pandas as pd
 
 from ExpAndVisualization.core.card.boot import Boot, mcnemar
 from ExpAndVisualization.core.card.cells import ScoreCell
-from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, HIT_K, PLACES, RANKED_STRATA, SEEDED, TOP, CellPlaces, chosen_label, confuser_band, confusers,
-                                                     outcomes_of, positive_points, score_dist, strata_order, stratum_draws)
+from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, EXAMPLE_MIN_TISSUE, PLACES, SEEDED, TOP, CellPlaces, confuser_band, confusers,
+                                                     outcomes_of, positive_points, score_dist, stratum_draws)
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import KS, NEGATIVE_SETS, NEGATIVES, NegativePart, NegativeRecipe, NegTable, block_negatives, neg_table, negative_parts, weighted_stats
 from ExpAndVisualization.core.card.stats import LATTICE_KS, STATS, derived, lattice_weights, per_query
@@ -208,8 +208,8 @@ def contrast(ck: Checks) -> None:
 
 
 def synthetic_places(c: ScoreCell, same_place_px: float) -> CellPlaces:
-    """Hand places of the synthetic file: pool tile n at (2n, 2n + 1), query q's true place at (2000q, 2000q + 1000), no soft shift."""
-    return CellPlaces('cell', c.arrays['qid'].astype(str), np.ones(Q), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
+    """Hand places of the synthetic file: pool tile n at (2n, 2n + 1), query q's true place at (2000q, 2000q + 1000), no soft shift, every query all tissue."""
+    return CellPlaces('cell', c.arrays['qid'].astype(str), np.ones(Q), np.ones(Q), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
                       np.arange(N * 2, dtype=np.float64).reshape(N, 2), np.zeros((Q, 2, 2, 2), dtype=np.int16), same_place_px)
 
 
@@ -260,7 +260,11 @@ def confusion(ck: Checks) -> None:
         zs: np.ndarray = got[(got['qid'] == qid) & (got['slot'] > 0)].sort_values('slot')['z'].to_numpy(dtype=np.float64)
         falling = falling and len(zs) == TOP and bool(np.all(np.diff(zs) <= 0.0))
     ck.ok(falling, f'confusers: {TOP} confusers a query, z falling with the slot')
-    ck.ok(set(got['chosen']) == {SEEDED}, 'confusers: with one row there is no ranked stratum, every query is seeded')
+    ck.ok(set(got['chosen']) == {SEEDED}, 'confusers: every query is a seeded draw')
+    tissue: np.ndarray = np.array([1.0, 0.5, EXAMPLE_MIN_TISSUE, EXAMPLE_MIN_TISSUE - 0.01, 1.0, 0.0])     # 3 queries pass, fewer than DRAWS a stratum: all are drawn
+    thin: pd.DataFrame = confusers([c], {'cell': dataclasses.replace(places['cell'], tissue=tissue)}, 'realistic', ('syn|m|a',))
+    ck.ok(set(thin['qid']) == {qids[0], qids[2], qids[4]}, 'confusers: no query below EXAMPLE_MIN_TISSUE is an example, one at it is')
+    ck.ok(int(thin.drop_duplicates('outcome')['stratum_n'].sum()) == 3, 'confusers: stratum_n counts the queries that pass the tissue share')
     pl: CellPlaces = places['cell']
     ck.ok(PLACES['pool_wrong'](pl, 0, 2 * N + 5) == (float(pl.pool_tl[5, 0]), float(pl.pool_tl[5, 1]), 3), 'place pool_wrong: index 2N + 5 is pool tile 5, turn 3')
     shifted: CellPlaces = synthetic_places(c, 1.0)
@@ -270,24 +274,17 @@ def confusion(ck: Checks) -> None:
 
 
 def example_choice(ck: Checks) -> None:
-    """The ranked stratum (first row misses, second hits) takes the largest first-row ranks, ties by qid, fewer when it is smaller, and is listed first; the others are the
-    seeded draw with the outcome's number in `outcomes_of`."""
-    qids: np.ndarray = np.array(['q3', 'q1', 'q5', 'q0', 'q4', 'q2', 'a2', 'a0', 'a1', 'e1', 'e0'])
-    first: np.ndarray = np.array([500.0, 900.0, 500.0, 101.0, 900.0, 300.0, 1.0, 2.0, 3.0, 200.0, 700.0])
-    outcomes: Dict[str, np.ndarray] = {'g': first <= HIT_K, 'l': np.ones(len(first), dtype=bool)}
-    got: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, first, qids, 2)
+    """Every stratum is the seeded draw of DRAWS over the qids in order, with the outcome's number in `outcomes_of`, all of it when it has fewer; the strata are listed as
+    `outcomes_of` enumerates them."""
+    qids: np.ndarray = np.array(['q3', 'q1', 'q5', 'a2', 'a0', 'a5', 'a1', 'a4', 'a3'])
+    outcomes: Dict[str, np.ndarray] = {'g': np.array([False] * 3 + [True] * 6), 'l': np.ones(len(qids), dtype=bool)}
+    got: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, qids, 2)
     by: Dict[Tuple[bool, ...], Tuple[int, List[str]]] = {o: (n, [str(qids[i]) for i in drawn]) for o, n, drawn in got}
-    ck.ok(RANKED_STRATA == {(False, True): 4}, 'examples: the one ranked stratum is first row misses, second hits, 4 queries')
-    ck.ok(by[(False, True)] == (8, ['q1', 'q4', 'e0', 'q3']), 'examples: the 4 largest first-row ranks, ties by qid')
-    small: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws({'g': np.array([False, False]), 'l': np.array([True, True])}, np.array([200.0, 700.0]), np.array(['e1', 'e0']), 2)
-    ck.ok({o: (n, [['e1', 'e0'][i] for i in d]) for o, n, d in small}[(False, True)] == (2, ['e0', 'e1']), 'examples: a ranked stratum smaller than its count gives all of it')
     oi: int = outcomes_of(2).index((True, True))
-    want: List[str] = [['a0', 'a1', 'a2'][i] for i in np.random.default_rng([DRAW_SEED, oi]).choice(3, size=DRAWS, replace=False)]
-    ck.ok(by[(True, True)] == (3, want), 'examples: another stratum is the seeded draw, numbered as outcomes_of enumerates it')
-    ck.ok(strata_order(2)[0] == (False, True) and [o for o, _, _ in got] == strata_order(2) and sorted(strata_order(2)) == sorted(outcomes_of(2)),
-          'examples: the ranked stratum first, every outcome once')
-    ck.ok(chosen_label(('sig:grey', 'sig:lp-8+24'), (False, True)) == 'worst grey rank' and chosen_label(('sig:grey', 'sig:lp-8+24'), (True, True)) == SEEDED,
-          'examples: how a query was chosen')
+    want: List[str] = [f'a{i}' for i in np.random.default_rng([DRAW_SEED, oi]).choice(6, size=DRAWS, replace=False)]
+    ck.ok(DRAWS == 4 and by[(True, True)] == (6, want), 'examples: 4 queries a stratum, the seeded draw, numbered as outcomes_of enumerates it')
+    ck.ok(by[(False, True)][0] == 3 and sorted(by[(False, True)][1]) == ['q1', 'q3', 'q5'], 'examples: a stratum smaller than DRAWS gives all of it')
+    ck.ok([o for o, _, _ in got] == outcomes_of(2), 'examples: every outcome once, as outcomes_of enumerates them')
 
 
 def offset(ck: Checks) -> None:

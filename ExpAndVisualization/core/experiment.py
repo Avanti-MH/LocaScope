@@ -304,8 +304,8 @@ def places_of(es: EvalSet, cells: Sequence[ScoreCell]) -> Dict[str, CellPlaces]:
     for name in dict.fromkeys(c.cell for c in cells):
         rows: np.ndarray = es.rows_of(name)
         qs: pd.DataFrame = es.queries.iloc[rows]
-        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['qweight'].to_numpy(np.float64), query_topleft(qs), es.pool(name).centres.astype(np.float64),
-                               es.soft[rows], float(es.config['same_place']) * TILE)
+        out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['qweight'].to_numpy(np.float64), qs['mask_frac'].to_numpy(np.float64), query_topleft(qs),
+                               es.pool(name).centres.astype(np.float64), es.soft[rows], float(es.config['same_place']) * TILE)
     return out
 
 

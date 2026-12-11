@@ -21,12 +21,10 @@ DIST_EDGES: np.ndarray = np.arange(-6.0, 30.0 + 1e-9, 0.25)   # z bins; z outsid
 DIST_K: int = 100                                              # the rank line drawn and the R@K the figure prints
 HIT_K: int = 100                                               # the outcome of a stratum of the examples: centre rank <= HIT_K
 TOP: int = 3                                                   # confusers a (query, row) of the examples
-DRAWS: int = 2                                                 # queries drawn a stratum of the examples
+DRAWS: int = 4                                                 # queries drawn a stratum of the examples
+EXAMPLE_MIN_TISSUE: float = 0.8                                # the examples are drawn only from queries whose tissue share is at least this
 DRAW_SEED: int = 0
-#: the strata of the examples that are not drawn: outcome (hit of each row, in the rows' order) -> how many queries, those with the LARGEST rank of the first row (ties by qid).
-#: They are listed first. (False, True): the first row (grey) misses, the second (lp) hits; chosen to show the failure.
-RANKED_STRATA: Dict[Tuple[bool, ...], int] = {(False, True): 4}
-SEEDED: str = 'seeded'                                         # `chosen` of a drawn query; a ranked one: `chosen_label`
+SEEDED: str = 'seeded'                                         # `chosen` of an example: every one is a seeded draw
 KINDS: Tuple[str, str] = ('positive', 'confuser')
 DIST_COLUMNS: Tuple[str, ...] = ('row', 'recipe', 'kind', 'bin_lo', 'bin_hi', 'share', 'n_queries', 't100_p25', 't100_p50', 't100_p75')
 CONFUSER_COLUMNS: Tuple[str, ...] = ('recipe', 'row', 'feature', 'source', 'cell', 'qid', 'outcome', 'stratum_n', 'draw', 'chosen', 'select', 'slot', 'label', 'index',
@@ -39,6 +37,7 @@ class CellPlaces:
     cell: str
     qid: np.ndarray            # str [Q]
     weight: np.ndarray         # float64 [Q]: the query's weight (the set's `qweight`)
+    tissue: np.ndarray         # float64 [Q]: the query's tissue share (the set's `mask_frac`)
     query_tl: np.ndarray       # float64 [Q, 2]
     pool_tl: np.ndarray        # float64 [N, 2]
     soft: np.ndarray           # int16 [Q, R, D, 2]
@@ -342,28 +341,15 @@ def outcome_label(features: Sequence[str], outcome: Sequence[bool]) -> str:
     return ' '.join(f'{f}{"+" if hit else "-"}' for f, hit in zip(features, outcome))
 
 
-def strata_order(n_rows: int) -> List[Tuple[bool, ...]]:
-    """The strata in the order they are listed: those of RANKED_STRATA first, then the others as `outcomes_of` enumerates them."""
-    return sorted(outcomes_of(n_rows), key=lambda outcome: outcome not in RANKED_STRATA)
-
-
-def chosen_label(features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
-    """How the queries of a stratum are chosen: 'worst <first row's signal> rank' (RANKED_STRATA) or SEEDED."""
-    return f'worst {features[0].rpartition(":")[2]} rank' if outcome in RANKED_STRATA else SEEDED
-
-
 class Selection(Protocol):
     """Which queries the examples show (a strategy of `confusers`, registered in SELECTIONS by the `select` of the FigureSpec): the strata (outcomes) it lists, how
-    the queries of a stratum are chosen, and the sentences the figure prints about its rule."""
+    the queries of a stratum are drawn, and the sentences the figure prints about its rule."""
 
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
         """The strata (hit or miss of each row, in the rows' order) listed, in order."""
 
-    def pick(self, members: np.ndarray, first_rank: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
-        """The chosen positions out of `members` (positions of the stratum's queries, sorted by qid as strings), in their order."""
-
-    def chosen(self, features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
-        """How the queries of a stratum were chosen (the `chosen` column)."""
+    def pick(self, members: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
+        """The drawn positions out of `members` (positions of the stratum's queries, sorted by qid as strings), in their order."""
 
     def rule(self, features: Sequence[str]) -> str:
         """The sentences of the figure's note that say how the queries are chosen."""
@@ -372,35 +358,28 @@ class Selection(Protocol):
         """What the figure's title adds: `counts` = outcome label -> how many queries qualify (empty: nothing)."""
 
 
-class RankedAndSeeded:
-    """The strata of RANKED_STRATA first (the queries of the largest rank of the first row), every outcome listed, the others a seeded draw of DRAWS (numpy generator seeded with
+class EveryStratum:
+    """Every outcome listed, as `outcomes_of` enumerates them; of each a seeded draw of DRAWS, all of a stratum that has fewer (numpy generator seeded with
     (DRAW_SEED, outcome number in `outcomes_of`))."""
 
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
-        return strata_order(n_rows)
+        return outcomes_of(n_rows)
 
-    def pick(self, members: np.ndarray, first_rank: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
-        if outcome in RANKED_STRATA:
-            return [int(i) for i in members[np.argsort(-first_rank[members], kind='stable')][:RANKED_STRATA[outcome]]]
+    def pick(self, members: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
         if not len(members):
             return []
         rng: np.random.Generator = np.random.default_rng([DRAW_SEED, outcomes_of(len(features)).index(outcome)])
         return [int(members[i]) for i in rng.choice(len(members), size=min(DRAWS, len(members)), replace=False)]
 
-    def chosen(self, features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
-        return chosen_label(features, outcome)
-
     def rule(self, features: Sequence[str]) -> str:
-        ranked: str = ''.join(f'{outcome_label(features, o)} (listed first): the {n} queries of the largest {features[0]} rank, ties by qid ("{chosen_label(features, o)}"); '
-                              'chosen to show the failure, not a random sample. '
-                              for o, n in RANKED_STRATA.items() if len(o) == len(features))
-        return f'{ranked}Every other stratum ("{SEEDED}"): {DRAWS} queries drawn without replacement from the qids in order (seed {DRAW_SEED}). '
+        return (f'Examples are drawn only from queries with tissue share >= {EXAMPLE_MIN_TISSUE:g}. Every stratum: {DRAWS} queries (all when fewer) drawn without '
+                f'replacement from the qids in order (seed {DRAW_SEED}). ')
 
     def title(self, features: Sequence[str], counts: Mapping[str, int]) -> str:
         return ''
 
 
-FAMILY_DRAWS: int = 2                                          # photos drawn a stratum of the one-finds-the-other examples
+FAMILY_DRAWS: int = 4                                          # photos drawn a stratum of the one-finds-the-other examples
 FAMILY_SEED: int = 20261205                                     # the draws' seed
 
 
@@ -411,31 +390,27 @@ class OneFindsTheOther:
     def outcomes(self, n_rows: int) -> List[Tuple[bool, ...]]:
         return [o for o in outcomes_of(n_rows) if sum(o) == 1]
 
-    def pick(self, members: np.ndarray, first_rank: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
+    def pick(self, members: np.ndarray, outcome: Tuple[bool, ...], features: Sequence[str]) -> List[int]:
         rng: random.Random = random.Random(f'{FAMILY_SEED}:{outcome_label(features, outcome)}')
         return [int(i) for i in rng.sample([int(m) for m in members], min(FAMILY_DRAWS, len(members)))]
 
-    def chosen(self, features: Sequence[str], outcome: Tuple[bool, ...]) -> str:
-        return SEEDED
-
     def rule(self, features: Sequence[str]) -> str:
-        return (f'Only the strata where one signal finds and the other does not: {FAMILY_DRAWS} photos a stratum, a seeded draw '
-                f'(random.Random("{FAMILY_SEED}:<stratum label>")) among those that qualify, over the qids in order. ')
+        return (f'Examples are drawn only from queries with tissue share >= {EXAMPLE_MIN_TISSUE:g}. Only the strata where one signal finds and the other does not: '
+                f'{FAMILY_DRAWS} photos a stratum (all when fewer), a seeded draw (random.Random("{FAMILY_SEED}:<stratum label>")) among those that qualify, over the qids in order. ')
 
     def title(self, features: Sequence[str], counts: Mapping[str, int]) -> str:
         return '. Qualifying: ' + '; '.join(f'{name} {n}' for name, n in counts.items()) + '.'
 
 
-SELECTIONS: Dict[str, Selection] = {}                          # FigureSpec.select -> its strategy ('' = RankedAndSeeded)
-register(SELECTIONS, '')(RankedAndSeeded())
+SELECTIONS: Dict[str, Selection] = {}                          # FigureSpec.select -> its strategy ('' = EveryStratum)
+register(SELECTIONS, '')(EveryStratum())
 register(SELECTIONS, 'one-finds-the-other')(OneFindsTheOther())
 
 
-def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids: np.ndarray, n_rows: int,
+def stratum_draws(outcomes: Dict[str, np.ndarray], qids: np.ndarray, n_rows: int,
                   selection: Selection = SELECTIONS['']) -> List[Tuple[Tuple[bool, ...], int, List[int]]]:
-    """Per outcome the `selection` lists, the eligible count and the chosen positions (into the eligible queries `qids`), in their order. `outcomes`: row id -> bool [n],
-    the hit of each eligible query, in the rows' order; `first_rank` [n]: the first row's rank. Within a stratum the queries are sorted by qid (as strings) before
-    `selection.pick` chooses (RankedAndSeeded: a stratum of RANKED_STRATA its count of the largest `first_rank`, any other `min(DRAWS, n)` seeded draws)."""
+    """Per outcome the `selection` lists, the eligible count and the drawn positions (into the eligible queries `qids`), in their order. `outcomes`: row id -> bool [n],
+    the hit of each eligible query, in the rows' order. Within a stratum the queries are sorted by qid (as strings) before `selection.pick` draws."""
     hit: np.ndarray = np.stack(list(outcomes.values()), axis=1)          # [n, n_rows]
     features: List[str] = [row_parts(r)[0] for r in outcomes]
     out: List[Tuple[Tuple[bool, ...], int, List[int]]] = []
@@ -443,16 +418,17 @@ def stratum_draws(outcomes: Dict[str, np.ndarray], first_rank: np.ndarray, qids:
     for outcome in selection.outcomes(n_rows):
         members: np.ndarray = np.nonzero((hit == np.array(outcome)).all(axis=1))[0]
         members = members[np.argsort(qids[members].astype(str), kind='stable')]
-        out.append((outcome, len(members), selection.pick(members, first_rank, outcome, features)))
+        out.append((outcome, len(members), selection.pick(members, outcome, features)))
     return out
 
 
 def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], recipe_name: str, rows: Sequence[str], select: str = '') -> pd.DataFrame:
-    """The examples (`stratum_draws` of `SELECTIONS[select]` over the queries whose centre-aligned rank is finite in every row of `rows`; outcome = rank <= HIT_K; the column
+    """The examples (`stratum_draws` of `SELECTIONS[select]` over the queries whose centre-aligned rank is finite in every row of `rows` and whose tissue share is at least
+    EXAMPLE_MIN_TISSUE (how many that share leaves out is printed); outcome = rank <= HIT_K; the column
     `select` says which figure's rows these are). One row per (chosen query,
     row id, slot): slot 0 = the true place (its centre-aligned score, z and rank), slots 1..TOP = its confusers, the negatives from the highest score down, one whose top-left
     is within `same_place_px` (Chebyshev) of a higher one skipped. A confuser's rank is on the true place's scale: 1 + the weight of the negatives above it, + 1 when the true
-    place's score is above it, so a confuser below the true place ranks after it. `chosen` says how the query was taken (`chosen_label`), `draw` its place in that order."""
+    place's score is above it, so a confuser below the true place ranks after it. `chosen` says how the query was taken (SEEDED), `draw` its place in that order."""
     if not rows:
         return pd.DataFrame(columns=list(CONFUSER_COLUMNS))
     selection: Selection = SELECTIONS[select]
@@ -475,16 +451,18 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
             q: int
             for q in range(len(ranks)):
                 by_q.setdefault((c.cell, q), {})[rid] = float(ranks[q])
-    eligible: List[Tuple[str, int]] = [k for k, v in by_q.items() if all(r in v and np.isfinite(v[r]) for r in rows)]
+    ranked: List[Tuple[str, int]] = [k for k, v in by_q.items() if all(r in v and np.isfinite(v[r]) for r in rows)]
+    eligible: List[Tuple[str, int]] = [(cell, qi) for cell, qi in ranked if places[cell].tissue[qi] >= EXAMPLE_MIN_TISSUE]
+    print(f'confusers [{recipe_name}, {select or "every stratum"}]: {len(ranked) - len(eligible)} queries with tissue share < {EXAMPLE_MIN_TISSUE:g} left out, '
+          f'{len(eligible)} left', flush=True)
     qids: np.ndarray = np.array([str(places[cell].qid[qi]) for cell, qi in eligible], dtype=str)
     outcomes: Dict[str, np.ndarray] = {r: np.array([by_q[k][r] <= HIT_K for k in eligible], dtype=bool) for r in rows}
     features: List[str] = [row_parts(r)[0] for r in rows]
-    first_rank: np.ndarray = np.array([by_q[k][rows[0]] for k in eligible], dtype=np.float64)
     out: List[Dict[str, Any]] = []
     outcome: Tuple[bool, ...]
     n_stratum: int
     drawn: List[int]
-    for outcome, n_stratum, drawn in stratum_draws(outcomes, first_rank, qids, len(rows), selection):
+    for outcome, n_stratum, drawn in stratum_draws(outcomes, qids, len(rows), selection):
         draw: int
         pos: int
         for draw, pos in enumerate(drawn):
@@ -501,7 +479,7 @@ def confusers(cells: Sequence[ScoreCell], places: Mapping[str, CellPlaces], reci
                 mu: float = float(nt.mu[m, qi, si])
                 sd: float = float(nt.sd[m, qi, si])
                 head: Dict[str, Any] = {'recipe': recipe_name, 'row': rid, 'feature': feature, 'source': source, 'cell': cell, 'qid': str(pl.qid[qi]),
-                                        'outcome': outcome_label(features, outcome), 'stratum_n': n_stratum, 'draw': draw, 'chosen': selection.chosen(features, outcome), 'select': select}
+                                        'outcome': outcome_label(features, outcome), 'stratum_n': n_stratum, 'draw': draw, 'chosen': SEEDED, 'select': select}
                 score: float = float(c.arrays['s_pos'][m, qi, si, 0])
                 out.append({**head, 'slot': 0, 'label': 'true', 'index': -1, 'turn': 0, 'top': float(pl.query_tl[qi, 0]), 'left': float(pl.query_tl[qi, 1]), 'score': score,
                             'z': (score - mu) / sd, 'rank': float(nt.rank[m, qi, si]), 'weight': float('nan')})
