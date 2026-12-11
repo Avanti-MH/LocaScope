@@ -21,7 +21,7 @@ from matplotlib.colorbar import Colorbar                                # noqa: 
 from matplotlib.figure import Figure                                    # noqa: E402
 from matplotlib.legend import Legend                                    # noqa: E402
 from matplotlib.lines import Line2D                                     # noqa: E402
-from matplotlib.ticker import MaxNLocator, PercentFormatter                            # noqa: E402
+from matplotlib.ticker import FuncFormatter, MaxNLocator                            # noqa: E402
 
 #: the text width of the thesis in inches (the paper's is a little wider and takes the same file at 6.50 / 6.10 of its size)
 TEXT_WIDTH_IN: float = 6.10
@@ -31,7 +31,8 @@ MAX_HEIGHT_IN: float = 8.0                       # the text height less the room
 FONT_PT: float = 8.0                             # axis labels, tick labels, panel titles, legends, colourbar labels
 SMALL_PT: float = 7.0                            # crowded tick labels, notes inside a panel, scale bar labels
 LEGEND_ROW_IN: float = 0.20                      # the height one row of the legend under a figure adds
-LEGEND_MARKER_PT: float = 5.0                    # the size of a marker in the legend under a figure
+LEGEND_SIDE_IN: float = 0.10                     # the room a legend leaves at the sides of the figure, in all
+LEGEND_MARKER_PT: float = 5.0                   # the size of a marker in the legend under a figure
 HALF_MARKER_PX: float = 12.0                     # a data marker's diameter on a half-width figure (output px of core.figures.MARK_DPI), its error bars' line width and cap length: points of a narrow plot crowd
 HALF_ERROR_PX: float = 1.0
 HALF_CAP_PT: float = 1.0
@@ -49,7 +50,7 @@ CBAR_TICKS: int = 4                              # the most tick intervals of a 
 SCALE_LENGTHS: Tuple[float, ...] = tuple(sorted({m * 10.0 ** k for k in range(-3, 8) for m in (1.0, 2.0, 5.0)} | {float(2 ** n) for n in range(0, 21)}))
 
 PAGE_RC: Dict[str, Any] = {
-    'font.family': 'serif', 'font.serif': ['cmr10'], 'mathtext.fontset': 'cm', 'axes.formatter.use_mathtext': True,
+    'font.family': 'sans-serif', 'font.sans-serif': ['DejaVu Sans'], 'mathtext.fontset': 'dejavusans',
     'font.size': FONT_PT, 'axes.labelsize': FONT_PT, 'axes.titlesize': FONT_PT, 'xtick.labelsize': FONT_PT, 'ytick.labelsize': FONT_PT,
     'legend.fontsize': FONT_PT, 'legend.title_fontsize': FONT_PT, 'legend.frameon': False,
     'axes.titlelocation': 'left', 'axes.titlepad': 3.0, 'axes.titleweight': 'normal', 'axes.linewidth': 0.6, 'lines.linewidth': 1.2}
@@ -129,16 +130,35 @@ def percent_axis(ax: Axes, which: str = 'y', decimals: Optional[int] = 0) -> Non
     """Shows the `which` axis ('x' | 'y') of `ax` in percent: the data stay fractions, the tick labels are 0, 20, ... without a percent sign (the axis label says `(%)`, or `(pp)` for
     a difference of two rates). `decimals`: the digits after the point; None lets the tick range choose (a log axis whose ticks run down to small shares)."""
     axis: Any = ax.yaxis if which == 'y' else ax.xaxis
-    axis.set_major_formatter(PercentFormatter(xmax=1.0, decimals=decimals, symbol=''))
+
+    def label(value: float, _: int) -> str:
+        percent: float = round(value * 100.0, decimals if decimals is not None else 10) + 0.0     # a tick that rounds to zero is 0, never -0
+        shown: str = f'{percent:.{decimals}f}' if decimals is not None else f'{percent:.10f}'.rstrip('0').rstrip('.')
+        return f'${shown}$'                                # mathtext: the minus sign is the true one
+    axis.set_major_formatter(FuncFormatter(label))
 
 
 def legend_below(fig: Figure, handles: Sequence[Artist], ncol: int, title: str = '') -> Legend:
-    """The one legend of a figure, under it (the constrained layout leaves the room); its line markers are LEGEND_MARKER_PT, about the height of the text, whatever size they have in the plot."""
-    leg: Legend = fig.legend(handles=list(handles), loc='outside lower center', ncol=ncol, title=title if title else None, frameon=False)
-    handle: Any
-    for handle in leg.legend_handles:
-        if isinstance(handle, Line2D):
-            handle.set_markersize(LEGEND_MARKER_PT)
+    """The one legend of a figure, under it (the constrained layout leaves the room); its line markers are LEGEND_MARKER_PT, about the height of the text, whatever size they have in the
+    plot. It has at most `ncol` columns: the legend is measured after a draw and the columns are cut one by one until it fits the figure's width, and the figure grows by LEGEND_ROW_IN
+    for each row that adds (not past MAX_HEIGHT_IN)."""
+    columns: int = ncol
+    leg: Legend
+    while True:
+        leg = fig.legend(handles=list(handles), loc='outside lower center', ncol=columns, title=title if title else None, frameon=False)
+        handle: Any
+        for handle in leg.legend_handles:
+            if isinstance(handle, Line2D):
+                handle.set_markersize(LEGEND_MARKER_PT)
+        fig.canvas.draw()
+        if columns == 1 or leg.get_window_extent(fig.canvas.get_renderer()).width / fig.dpi <= fig.get_figwidth() - LEGEND_SIDE_IN:
+            break
+        leg.remove()
+        columns -= 1
+    added: int = -(-len(handles) // columns) - (-(-len(handles) // ncol))
+    if added > 0:
+        check_height(fig.get_figheight() + LEGEND_ROW_IN * added, 'figure with its legend')
+        fig.set_figheight(fig.get_figheight() + LEGEND_ROW_IN * added)
     return leg
 
 

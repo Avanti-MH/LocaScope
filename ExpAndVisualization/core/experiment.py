@@ -379,10 +379,38 @@ def json_value(o: object) -> str:
     return getattr(o, '__qualname__', None) or str(o)
 
 
+def draw_figures(exp: Experiment, frames: Dict[str, pd.DataFrame], groups: Groups, av: Availability, labels: Mapping[str, str], out: Path) -> None:
+    """Every figure of the experiment, drawn into `out` from its frames; a partial report's notes go under each."""
+    notes: List[str] = note_lines(av, dict(labels)) if av.partial else []
+    fs: FigureSpec
+    memo: FigureMemo = {}
+    for fs in exp.figures:
+        frame: pd.DataFrame
+        lacking: Tuple[str, ...]
+        frame, lacking = figure_input(fs, frames, memo, groups)
+        shown: FigureSpec = narrow_figure(fs, av.dropped_features | frozenset(lacking))
+        extra: List[str] = notes + ([f'PARTIAL DATA: no score files in {fs.evalset} for {", ".join(lacking)}; not drawn.'] if lacking else [])
+        FIGURES[fs.figure](frame, replace(shown, labels=tuple(labels.items()), notes=tuple(extra)), out)
+
+
+FIGURES_ONLY_ENV: str = 'EXPVIS_FIGURES_ONLY'    # '1': a report only redraws the figures, from the frames saved in its `out`
+TEXT_COLUMNS: Tuple[str, ...] = ('chosen', 'select')    # text columns of a frame that may be empty strings from top to bottom
+
+
+def saved_frame(path: Path) -> pd.DataFrame:
+    """A frame as `report` wrote it: empty text cells come back as '' (read_csv gives NaN)."""
+    frame: pd.DataFrame = pd.read_csv(path, sep='\t', low_memory=False, float_precision='round_trip')
+    c: str
+    for c in frame.columns:
+        if c in TEXT_COLUMNS or frame[c].dtype == object:
+            frame[c] = frame[c].fillna('')
+    return frame
+
+
 def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
     """The tables and figures of the experiment from its score files, written to `out` (the caller says where). With a group lacking data (`scan_cells`) and at least MIN_GROUPS left, a partial report: the
     missing groups named in the log, at the head of table.md and in red under every figure, exit PARTIAL_RC. A figure's note goes under the PNG files it adds: a figure that
-    rewrote an earlier figure's file name would be missed (no experiment does)."""
+    rewrote an earlier figure's file name would be missed (no experiment does). With EXPVIS_FIGURES_ONLY=1 the figures are only redrawn, from the frames saved in `out`."""
     READS.clear()
     exp = replace(exp, tables=tables_of(exp, table_groups()), more_tables=())
     es: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
@@ -408,6 +436,11 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
         return 1
     out.mkdir(parents=True, exist_ok=True)
     before: Dict[Path, float] = figure_snapshot(out)        # the report's own figures only (either format)
+    if os.environ.get(FIGURES_ONLY_ENV) == '1':
+        saved: Dict[str, pd.DataFrame] = {n: saved_frame(out / s.file) for n, s in FRAME_SOURCES.items() if s.wanted(exp)}
+        draw_figures(exp, saved, groups, av, labels, out)
+        print(f'{exp.name}: figures only, {len(remove_stale_figures(out, before))} stale figures removed', flush=True)
+        return PARTIAL_RC if av.partial else 0
     frames: Dict[str, pd.DataFrame] = {}
     name: str
     src: FrameSource
@@ -432,16 +465,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
     if exp.claim:
         head += '\n\n' + exp.claim
     write_tables(tables, out, head)
-    notes: List[str] = note_lines(av, dict(labels)) if av.partial else []
-    fs: FigureSpec
-    memo: FigureMemo = {}
-    for fs in exp.figures:
-        frame: pd.DataFrame
-        lacking: Tuple[str, ...]
-        frame, lacking = figure_input(fs, frames, memo, groups)
-        shown: FigureSpec = narrow_figure(fs, av.dropped_features | frozenset(lacking))
-        extra: List[str] = notes + ([f'PARTIAL DATA: no score files in {fs.evalset} for {", ".join(lacking)}; not drawn.'] if lacking else [])
-        FIGURES[fs.figure](frame, replace(shown, labels=tuple(labels.items()), notes=tuple(extra)), out)
+    draw_figures(exp, frames, groups, av, labels, out)
     write_inputs(READS, out)
     mixed = mixed_identities(READS)
     if mixed:

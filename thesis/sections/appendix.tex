@@ -50,9 +50,9 @@ score is formed. \todo{results of the latent-map variant on the current stage 3:
 \todo{numbers: found / 2009 of \slidewin{} and \WinConv{} on the Prov-GigaPath \CoAE{} \texttt{RN3}, against \slidewin{} on Prov-GigaPath and on UNI2}
 Trained on reference views only (no simulator source), it already reduced the score shift between views to 11--17\% of the
 FM's, which locates the invariance in the target rather than in the simulator.
-Removing the descriptor loss lowered the probe hit rate from 0.698 / 0.440 to 0.311 / 0.210.
-Replacing both signal targets by contrastive ones lowered the real-photo tile R@100 of the head from 0.539 to 0.440 and its
-R@1 from 0.168 to 0.053.
+Removing the descriptor loss lowered the probe hit rate from 69.8\% / 44.0\% to 31.1\% / 21.0\%.
+Replacing both signal targets by contrastive ones lowered the real-photo tile R@100 of the head from 53.9\% to 44.0\% and its
+R@1 from 16.8\% to 5.3\%.
 A query tower that sees only the analysed signals and is trained to answer in the frozen FM's feature space can at best
 reproduce the FM: its target is the FM's space, so it cannot rank better than the FM, and on real photo tiles it tied the FM.
 \CoAE{} instead takes the signals themselves as targets and is not bounded by the FM's space.

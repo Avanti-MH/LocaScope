@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from matplotlib import font_manager
@@ -55,6 +55,7 @@ def in_view(ax: Axes, x: float, y: float) -> bool:
 
 def _texts(fig: Figure) -> List[Tuple[str, Text]]:
     """Every visible, non-empty text artist of `fig` (titles, suptitle, axis labels, tick labels in view, legends, texts), named by kind and content."""
+    fig.canvas.draw()                                  # formatter tick labels and legend places exist only after a draw
     found: List[Tuple[str, Text]] = []
 
     def add(kind: str, t: Text) -> None:
@@ -76,9 +77,11 @@ def _texts(fig: Figure) -> List[Tuple[str, Text]]:
         for axis in (a.xaxis, a.yaxis):
             lo, hi = sorted(axis.get_view_interval())
             eps: float = 1e-9 * max(1.0, abs(hi - lo))
-            for tick in axis.get_major_ticks():
-                if lo - eps <= tick.get_loc() <= hi + eps:
-                    add('tick label', tick.label1)
+            tick_labels: List[Text] = list(axis.get_majorticklabels())              # updates the labels from the formatter
+            locs: Any = axis.get_majorticklocs()
+            for loc, label in zip(locs, tick_labels):
+                if lo - eps <= loc <= hi + eps:
+                    add('tick label', label)
         if a.get_legend() is not None:
             for t in a.get_legend().get_texts():
                 add('legend text', t)
@@ -218,21 +221,17 @@ def fonts_report(fig: Figure) -> List[str]:
     return problems
 
 
-@register(CHECKS, 'ascii')
-def ascii_report(fig: Figure) -> List[str]:
-    """Outside `$...$` every character is ASCII (the font has no other glyphs)."""
-    return [f'{name} has a non-ASCII character outside mathtext' for name, t in _texts(fig) if any(ord(ch) >= 128 for ch in MATHTEXT.sub('', t.get_text()))]
+#: (font file, character) -> whether the font has a glyph for it
+GLYPH_ASKED: Dict[Tuple[str, str], bool] = {}
 
 
-#: font file -> the code points it has a glyph for
-CHARMAPS: Dict[str, Set[int]] = {}
-
-
-def _glyphs_of(path: str) -> Set[int]:
-    """The code points the font file `path` draws (read once)."""
-    if path not in CHARMAPS:
-        CHARMAPS[path] = set(FT2Font(path).get_charmap().keys())
-    return CHARMAPS[path]
+def _has_glyph(path: str, ch: str) -> bool:
+    """Whether the font file `path` has a glyph for `ch` (the char index text layout itself asks; 0 = no glyph), asked once per character."""
+    key: Tuple[str, str] = (path, ch)
+    if key not in GLYPH_ASKED:
+        font: FT2Font = font_manager.get_font(path)
+        GLYPH_ASKED[key] = font.get_char_index(ord(ch)) != 0
+    return GLYPH_ASKED[key]
 
 
 @register(CHECKS, 'glyphs')
@@ -242,8 +241,8 @@ def glyphs_report(fig: Figure) -> List[str]:
     name: str
     t: Text
     for name, t in _texts(fig):
-        have: Set[int] = _glyphs_of(font_manager.findfont(t.get_fontproperties()))
-        lost: List[str] = sorted({ch for ch in MATHTEXT.sub('', t.get_text()) if not ch.isspace() and ord(ch) not in have})
+        path: str = font_manager.findfont(t.get_fontproperties())
+        lost: List[str] = sorted({ch for ch in MATHTEXT.sub('', t.get_text()) if not ch.isspace() and not _has_glyph(path, ch)})
         if lost:
             problems.append(f'{name} has no glyph for {"".join(lost)!r} in its font')
     return problems
@@ -329,6 +328,9 @@ def legend_report(fig: Figure) -> List[str]:
             problems.append(f'{name} title "{title[:28]}" is over {LEGEND_TITLE_WORDS} words')
         if ax is not None and _overlap(leg.get_window_extent(renderer), ax.get_window_extent(renderer)):
             problems.append(f'{name} lies over its axes')
+        box: Bbox = leg.get_window_extent(renderer)
+        if box.x0 < fig.bbox.x0 - OVERLAP_PX or box.x1 > fig.bbox.x1 + OVERLAP_PX or box.y0 < fig.bbox.y0 - OVERLAP_PX or box.y1 > fig.bbox.y1 + OVERLAP_PX:
+            problems.append(f'{name} runs outside the figure')
     return problems
 
 

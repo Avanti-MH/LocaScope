@@ -10,7 +10,7 @@ import matplotlib.pyplot as plt
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from ExpAndVisualization.core.page import CBAR_PAD_IN, CBAR_W_IN, FONT_PT, check_height, width_of
+from ExpAndVisualization.core.page import CBAR_PAD_IN, CBAR_W_IN, FONT_PT, MAX_HEIGHT_IN, check_height, width_of
 
 #: inches, for text of FONT_PT; one place to tune them
 EDGE_IN: float = 0.02                            # the margin between the outermost panel or text and the figure's edge
@@ -28,6 +28,7 @@ CBAR_LABEL_PAD_PT: float = 4.0                   # the space between the tick la
 CBAR_IN: float = (CBAR_PAD_IN + CBAR_W_IN + (CBAR_TICK_CHARS * FONT_PT * CBAR_CHAR_EM + CBAR_TICK_PT) / 72.0 + (FONT_PT * LINE_EM + CBAR_LABEL_PAD_PT) / 72.0)
 GAP_IN: float = 0.10                             # the gap between columns
 TITLE_LOCS: Tuple[str, ...] = ('left', 'center')    # where a panel's title may stand over it
+FIT_STEPS: int = 40                              # halvings of the search for the column width of a grid too tall for the page
 
 
 @dataclass(frozen=True, eq=False)
@@ -37,10 +38,27 @@ class PictureGrid:
     axes: List[List[Axes]]                       # [row][panel], the panels in the order of the grid's `rows`
     cbar: Optional[Axes]                         # the shared colourbar on the right (when asked for)
     cbars: Dict[Tuple[int, int], Axes]           # (row, panel) -> the colourbar right of that panel
-    panel_in: float                              # the width of one column, derived from the figure's width
+    panel_in: float                              # the width of one column: derived from the figure's width, narrower where the height would pass MAX_HEIGHT_IN
     side_x: float                                # the left of the side band (figure fraction)
     top_y: float                                 # the top of the first row's title band (figure fraction)
     legend_y: float                              # the top of the legend band under the grid (figure fraction)
+
+
+@dataclass(frozen=True)
+class _Sizes:
+    """The panels' sizes in inches at one column width."""
+    widths: List[List[float]]                    # [row][panel]
+    known: List[List[Optional[float]]]           # [row][panel] the height its aspect gives, None where it takes the row's
+    row_h: List[float]
+
+
+def _sizes(rows: Sequence[Sequence[int]], aspects: Optional[Sequence[Sequence[Optional[float]]]], panel_in: float, gap_in: float) -> _Sizes:
+    n_rows: int = len(rows)
+    widths: List[List[float]] = [[rows[r][k] * panel_in + (rows[r][k] - 1) * gap_in for k in range(len(rows[r]))] for r in range(n_rows)]
+    known: List[List[Optional[float]]] = [[None if aspects is None or aspects[r][k] is None else float(aspects[r][k]) * widths[r][k]      # type: ignore[arg-type]
+                                           for k in range(len(rows[r]))] for r in range(n_rows)]
+    row_h: List[float] = [max([h for h in known[r] if h is not None], default=panel_in) for r in range(n_rows)]
+    return _Sizes(widths=widths, known=known, row_h=row_h)
 
 
 def picture_grid(width: str, rows: Sequence[Sequence[int]], titles: Sequence[Sequence[str]], foot_in: Sequence[float], gap_in: float = GAP_IN,
@@ -55,7 +73,8 @@ def picture_grid(width: str, rows: Sequence[Sequence[int]], titles: Sequence[Seq
     `foot_in[r]`: room under row r for tick labels, an x label and anything hung below. `cbar`: one colourbar axes of fixed width right of the grid over the rows
     `cbar_rows` (all by default); `cbar_cells`: (row, panel) cells that get a colourbar right of the panel (their column gets CBAR_IN more).
     `side_in`: a band right of everything for a legend; `legend_in`: a band under everything. `title_loc`: where the panels' titles stand over them, one of TITLE_LOCS ('left' for
-    panels that draw different things, 'center' for the column titles of a homogeneous grid). The figure's height is the sum of these and must not pass MAX_HEIGHT_IN."""
+    panels that draw different things, 'center' for the column titles of a homogeneous grid). The figure's height is the sum of these; where it would pass MAX_HEIGHT_IN the
+    columns are narrowed until it fits and the grid is centred, and it raises only when the bands alone are too tall."""
     if title_loc not in TITLE_LOCS:
         raise ValueError(f'picture grid {list(rows)}: title_loc {title_loc!r}, the places are {TITLE_LOCS}')
     n_rows: int = len(rows)
@@ -79,13 +98,31 @@ def picture_grid(width: str, rows: Sequence[Sequence[int]], titles: Sequence[Seq
         x_left.append(x)
         x += panel_in + extra[c] + gap_in
     grid_right: float = x_left[-1] + panel_in + extra[-1]
-    widths: List[List[float]] = [[rows[r][k] * panel_in + (rows[r][k] - 1) * gap_in for k in range(len(rows[r]))] for r in range(n_rows)]
-    known: List[List[Optional[float]]] = [[None if aspects is None or aspects[r][k] is None else float(aspects[r][k]) * widths[r][k]      # type: ignore[arg-type]
-                                           for k in range(len(rows[r]))] for r in range(n_rows)]
-    row_h: List[float] = [max([h for h in known[r] if h is not None], default=panel_in) for r in range(n_rows)]
     title_h: List[float] = [TITLE_PAD_IN + FONT_PT * LINE_EM / 72.0 if any(t.strip() for t in titles[r]) else 0.0 for r in range(n_rows)]
-    height: float = EDGE_IN + sum(title_h) + sum(row_h) + sum(foot_in) + ROW_GAP_IN * (n_rows - 1) + legend_in + EDGE_IN
-    check_height(height, f'picture grid {list(rows)}')
+    bands: float = EDGE_IN + sum(title_h) + sum(foot_in) + ROW_GAP_IN * (n_rows - 1) + legend_in + EDGE_IN     # the height that does not scale with the panels
+    sizes: _Sizes = _sizes(rows, aspects, panel_in, gap_in)
+    if bands + sum(sizes.row_h) > MAX_HEIGHT_IN:
+        # too tall at the width's panel size: the widest panels that fit (the rows' height grows with panel_in)
+        low: float = 0.0
+        high: float = panel_in
+        for _ in range(FIT_STEPS):
+            mid: float = (low + high) / 2.0
+            if bands + sum(_sizes(rows, aspects, mid, gap_in).row_h) > MAX_HEIGHT_IN:
+                high = mid
+            else:
+                low = mid
+        if low > 0.0:
+            # the narrower grid stands in the middle of the figure
+            shift: float = n_cols * (panel_in - low) / 2.0
+            x_left = [left + shift - c * (panel_in - low) for c, left in enumerate(x_left)]
+            panel_in = low
+            grid_right = x_left[-1] + panel_in + extra[-1]
+            sizes = _sizes(rows, aspects, panel_in, gap_in)
+    widths: List[List[float]] = sizes.widths
+    known: List[List[Optional[float]]] = sizes.known
+    row_h: List[float] = sizes.row_h
+    height: float = bands + sum(row_h)
+    check_height(height, f'picture grid {list(rows)}')      # raises only when the bands alone leave no room for panels
     fig: Figure = plt.figure(figsize=(fig_w, height))
     axes: List[List[Axes]] = []
     cbars: Dict[Tuple[int, int], Axes] = {}

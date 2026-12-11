@@ -1,7 +1,6 @@
 """The figures of an experiment: they draw per-query frames and the card's tables, they compute no statistic of their own (the means and intervals come from `core.card`)."""
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -53,18 +52,9 @@ def figure(name: str) -> Callable[[Figure], Figure]:
     return register(FIGURES, name)
 
 
-MATH_SPANS: 're.Pattern[str]' = re.compile(r'(\$[^$]*\$)')
-
-
-def font_safe(text: str) -> str:
-    """`text` with every character the figure font has no glyph for written as mathtext (outside `$...$`): the underscore, which cmr10 lacks, becomes `$\\_$`."""
-    parts: List[str] = MATH_SPANS.split(text)
-    return ''.join(part if k % 2 else part.replace('_', r'$\_$') for k, part in enumerate(parts))
-
-
 def feature_label(feature: str, labels: Dict[str, str]) -> str:
-    """The short name of a feature spec: its entry of `labels`, else what follows the first colon; font-safe (`font_safe`): the one place a feature name becomes display text."""
-    return font_safe(labels.get(feature, feature.partition(':')[2] or feature))
+    """The short name of a feature spec: its entry of `labels`, else what follows the first colon: the one place a feature name becomes display text."""
+    return labels.get(feature, feature.partition(':')[2] or feature)
 
 
 #   H maps the photo onto the WSI: H(photo) is the photo in the WSI's geometry, H⁻¹(x) is a WSI-side image x in the photo's geometry

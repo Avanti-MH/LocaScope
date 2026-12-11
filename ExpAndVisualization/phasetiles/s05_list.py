@@ -33,7 +33,7 @@ from locascope.core.tiles.PatchingLib import PatchGrid                          
 from ExpAndVisualization.core.figures import marker_style                              # noqa: E402
 from ExpAndVisualization.core import figure_check, page                              # noqa: E402
 from ExpAndVisualization.core.figure_check import in_view                            # noqa: E402
-from ExpAndVisualization.core.picture_grid import TICK_IN, PictureGrid, picture_grid   # noqa: E402
+from ExpAndVisualization.core.picture_grid import LABEL_IN, TICK_IN, PictureGrid, picture_grid   # noqa: E402
 from ExpAndVisualization.phasetiles import demo                                      # noqa: E402
 from ExpAndVisualization.phasetiles.demo import CFG, Pick                            # noqa: E402
 

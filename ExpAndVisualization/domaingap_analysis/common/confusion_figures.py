@@ -19,7 +19,7 @@ from ExpAndVisualization.core.card.cells import row_parts                       
 from ExpAndVisualization.core.card.tables import ALL                                                                         # noqa: E402
 from ExpAndVisualization.core.card.confusion import (DIST_EDGES, DIST_K, HIT_K, SELECTIONS, TOP, Selection,   # noqa: E402
                                                      outcome_label)
-from ExpAndVisualization.core.figures import INK, REFERENCE, FigureSpec, feature_label, figure, font_safe, marker_style, source_label   # noqa: E402
+from ExpAndVisualization.core.figures import INK, REFERENCE, FigureSpec, feature_label, figure, marker_style, source_label   # noqa: E402
 from ExpAndVisualization.core.picture_grid import EDGE_IN, GAP_IN, LINE_EM, ROW_GAP_IN, TITLE_PAD_IN, PictureGrid, picture_grid   # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.figures import long_rows                                                  # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.outside import ink_of                                                     # noqa: E402
@@ -190,7 +190,7 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 shown: np.ndarray = np.isfinite(vals)
                 vals = vals[shown]
                 hx.hist(vals, weights=wt[shown], bins=np.linspace(0.0 if col == 'top_overlap' else -1.0, 1.0, PAIRS_BINS + 1), color=INK, alpha=PAIRS_HIST_ALPHA)
-                hx.set_xlabel(font_safe(col))
+                hx.set_xlabel(col)
                 if ci == 0:
                     hx.set_ylabel('queries')
                 values[f'median_{col}'] = f'{float(np.median(vals)):.2f}' if len(vals) else 'none'

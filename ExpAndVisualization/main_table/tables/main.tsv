@@ -1,6 +1,6 @@
 row	col	stage3	s2	s3	cache	s1	seg	sample	dataset	pending	ranked
 Exhaustive Scan ds4	tissue box	own scan	fullscan-8192px-ds4-	sift-nn-ratio-magsac-ncc-stop-	RealTest	level0	hest	full	ki67		no
 Exhaustive Scan ds8	tissue box	own scan	fullscan-16384px-ds8-	sift-nn-ratio-magsac-ncc-stop-	RealTest	level0	hest	full	ki67		no
-prototype + Sliding-Window Retrieval	UNI2 cls_avg	Cascaded Lists	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft	
-prototype + Sliding-Window Retrieval	Prov-GigaPath cls_avg	Cascaded Lists	slidewin-gigapath-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft	
-prototype + WinViT vit512	CoAE xP2	Cascaded Lists	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft	
+prototype + Sliding-Window Retrieval	UNI2 cls_avg	Cascaded Lists	slidewin-uni2-cls-avg-expedge-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft	
+prototype + Sliding-Window Retrieval	Prov-GigaPath cls_avg	Cascaded Lists	slidewin-gigapath-cls-avg-expedge-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft	
+prototype + WinViT vit512	CoAE xP2	Cascaded Lists	winembed-Uni2CoAE-xP2-cls-expedge-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest		hest_ft	full	ki67	RealTest on hest_ft	

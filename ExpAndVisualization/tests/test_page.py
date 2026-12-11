@@ -21,6 +21,7 @@ from matplotlib.axes import Axes                        # noqa: E402
 from matplotlib.figure import Figure                    # noqa: E402
 from matplotlib.image import AxesImage                  # noqa: E402
 from matplotlib.lines import Line2D                     # noqa: E402
+from matplotlib.ticker import FuncFormatter             # noqa: E402
 
 from ExpAndVisualization.core import figure_check, page                                          # noqa: E402
 from ExpAndVisualization.core.figure_check import layout_report, style_report                   # noqa: E402
@@ -115,20 +116,12 @@ def with_legend_over_axes() -> Figure:
     return fig
 
 
-def with_non_ascii() -> Figure:
+def with_missing_glyph() -> Figure:
+    """A character that the figure font (DejaVu Sans) has no glyph for: U+0710, a Syriac letter."""
     fig: Figure
     ax: Axes
     fig, ax = base_figure()
-    ax.set_xlabel('scale ×')
-    return fig
-
-
-def with_underscore() -> Figure:
-    """An underscore is ASCII, but the figure font has no glyph for it."""
-    fig: Figure
-    ax: Axes
-    fig, ax = base_figure()
-    ax.set_xlabel('cls_avg')
+    ax.set_xlabel('scale ܐ')
     return fig
 
 
@@ -170,12 +163,9 @@ def with_letter_gap() -> Figure:
 #: check name -> builders of a figure that breaks that check's rule and no other
 VIOLATIONS: List[Tuple[str, Callable[[], Figure]]] = [
     ('suptitle', with_suptitle), ('fonts', with_big_font), ('fonts', with_bold), ('titles', with_long_title), ('titles', with_decimal_title),
-    ('legend', with_long_legend_entry), ('legend', with_legend_over_axes), ('ascii', with_non_ascii), ('glyphs', with_underscore), ('words', with_judging_word),
+    ('legend', with_long_legend_entry), ('legend', with_legend_over_axes), ('glyphs', with_missing_glyph), ('words', with_judging_word),
     ('pictures', with_undeclared_image), ('pictures', with_ticked_picture), ('labels', with_letter_gap)]
 
-
-#: builder name -> the checks besides its own that its figure may also be reported by (a character that is not ASCII is usually no glyph of the font either)
-ALSO_FLAGGED: Dict[str, Set[str]] = {'with_non_ascii': {'glyphs'}}
 
 
 def tick_row(count: int) -> Figure:
@@ -249,7 +239,11 @@ def grid_checks(ck: Checks) -> None:
     ck.ok(abs(spanned.axes[0][0].get_position().x0 - spanned.axes[1][0].get_position().x0) <= EDGE_TOL_IN, 'picture_grid: a spanning panel starts on its column')
     ck.ok(abs(spanned.axes[0][1].get_position().x0 - spanned.axes[1][2].get_position().x0) <= EDGE_TOL_IN, 'picture_grid: the panel after a span is on the third column')
     ck.ok(spanned.cbar is not None and spanned.legend_y > 0.0, 'picture_grid: the shared colourbar axes exists and the legend band has a top')
-    ck.ok(raises_value_error(lambda: picture_grid('half', [[1]] * 4, [['x']] * 4, [0.0] * 4)), 'picture_grid: a grid over MAX_HEIGHT_IN raises')
+    tall: PictureGrid = picture_grid('half', [[1]] * 4, [['x']] * 4, [0.0] * 4)
+    ck.ok(tall.fig.get_size_inches()[1] <= page.MAX_HEIGHT_IN + EDGE_TOL_IN, 'picture_grid: a grid too tall for the page is narrowed to fit')
+    box = tall.axes[0][0].get_position()
+    ck.ok(abs(box.x0 - (1.0 - box.x1)) * tall.fig.get_size_inches()[0] <= EDGE_TOL_IN, 'picture_grid: the narrowed grid is centred')
+    ck.ok(raises_value_error(lambda: picture_grid('half', [[1]] * 4, [['x']] * 4, [3.0] * 4)), 'picture_grid: bands taller than the page raise')
     ck.ok(raises_value_error(lambda: picture_grid('half', [[1, 1]], [['x']], [0.0])), 'picture_grid: titles that do not match the rows raise')
     ck.ok(raises_value_error(lambda: picture_grid('nope', [[1]], [['x']], [0.0])), 'picture_grid: an unknown width raises')
     ck.ok(raises_value_error(lambda: picture_grid('half', [[1]], [['x']], [0.0], title_loc='right')), 'picture_grid: an unknown title_loc raises')
@@ -268,8 +262,37 @@ def style_checks(ck: Checks) -> None:
     for check, build in VIOLATIONS:
         broken: Figure = build()
         got: Set[str] = named(style_report(broken))
-        also: Set[str] = ALSO_FLAGGED.get(build.__name__, set())
-        ck.ok(got - also == {check}, f'style_report: {build.__name__} is reported as {check} only (got {sorted(got)})')
+        ck.ok(got == {check}, f'style_report: {build.__name__} is reported as {check} only (got {sorted(got)})')
+    signed: Figure
+    signed_ax: Axes
+    signed, signed_ax = base_figure()
+    signed_ax.plot([-1.0, 1.0], [-0.5, 0.5])
+    page.percent_axis(signed_ax)
+    ck.ok(style_report(signed) == [], f'percent_axis: negative ticks pass every check ({style_report(signed)})')
+    minus: Figure
+    minus_ax: Axes
+    minus, minus_ax = base_figure()
+    minus_ax.plot([-1.0, 1.0], [-0.5, 0.5])
+    minus_ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:g}'.replace('-', '−')))
+    ck.ok(style_report(minus) == [], f'style_report: a formatter that writes the true minus U+2212 (a glyph of DejaVu Sans) passes every check ({style_report(minus)})')
+    lost: Figure
+    lost_ax: Axes
+    lost, lost_ax = base_figure()
+    lost_ax.plot([-1.0, 1.0], [-0.5, 0.5])
+    lost_ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f'{v:g}'.replace('-', 'ܐ')))
+    ck.ok('glyphs' in named(style_report(lost)), 'style_report: a formatter that writes a character DejaVu Sans has no glyph for is reported as glyphs')
+    zero: Figure
+    zero_ax: Axes
+    zero, zero_ax = base_figure()
+    zero_ax.plot([-1.0, 1.0], [-0.001, 0.001])
+    page.percent_axis(zero_ax, decimals=0)
+    zero_ax.figure.canvas.draw()
+    shown: List[str] = [t.get_text() for t in zero_ax.get_yticklabels()]
+    ck.ok(all('-0$' not in t and '−0$' not in t for t in shown), f'percent_axis: a tick that rounds to zero reads 0, never -0 ({shown})')
+    wide: Figure = page.new_figure('half', page.plot_height(1, 1))[0]
+    page.legend_below(wide, [line_handle(f'entry number {k} of a long legend', SAMPLE_COLOURS[0]) for k in range(7)], 7)
+    wide.canvas.draw()
+    ck.ok(wide.legends[0].get_window_extent().width <= wide.get_figwidth() * wide.dpi, 'legend_below: a legend wider than the figure drops columns until it fits')
     two: Figure = page.new_figure('full', 3.0, 1, 2)[0]
     two.axes[0].set_title('(a) one')
     two.axes[1].set_title('two')

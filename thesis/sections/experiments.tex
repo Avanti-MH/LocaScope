@@ -12,8 +12,10 @@
 \subsection{Data and protocol}
 \label{sec:protocol}
 \paragraph{Ki67 test set.} 2009 microscope photos of 16 Ki67 slides whose WSIs are known.
-A photo is \emph{found} when stage 3 accepts it with NCC $\ge0.6$ and the photo's centre lies within 32\,px of its confirmed
-position.
+A photo is counted as \emph{found} when stage 3 accepts it with an NCC (\Cref{sec:problem}) of at least 0.6. We checked
+this rule against the positions of 1635 photos that we confirmed by eye. At the confirmed position (within 32\,px, the
+highest NCC over our runs), 1632 of them (99.8\% [99.5, 99.9]) reach an NCC of 0.6, one has 0.55, and for the remaining two no run
+placed the photo there. In the other direction, at most two positions accepted by the rule were wrong on inspection.
 \todo{how the photos were taken (microscope, camera); slide and stain details; the train / validation slides of the simulated training (\texttt{@pure-train}, \texttt{@pure-half-val}) and whether any test slide is a training slide}
 By the photo's footprint relative to the tissue regions of its slide (from HEST-1k~\cite{jaume2024hest}), 1618 photos lie completely inside
 (\emph{in}), 201 on the border (\emph{edge}) and 190 outside (\emph{out}).

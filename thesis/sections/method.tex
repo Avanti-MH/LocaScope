@@ -106,7 +106,7 @@ Both are trained on simulated photos (\SimGeneric{} and \SimLab{}, alternating b
 over the candidate windows of each photo (the retriever's top windows and random windows of the level as negatives), soft
 targets $0.3\exp(-d^2/2)$ for windows whose centre is within two tiles of the truth, and a sub-tile shift of each training
 photo (\texttt{RankInfoNCE+SubJitter}). The checkpoint is the epoch with the best simulated R@1.
-Two runs with the same seed gave best simulated R@1 0.973 and 0.976.
+Two runs with the same seed gave best simulated R@1 97.3\% and 97.6\%.
 
 % ---------------------------------------------------------------------------------------------------------------
 \subsection{Motivating experiment: contrastive training on simulated photos}

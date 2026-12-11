@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Tuple
 
-from ExpAndVisualization.domaingap_analysis.common.arms import COAE_RP2, COAE_RPV2, COAE_RV2, COAE_XP2, COAE_XV, LABELS, WINVIT_NAME
+from ExpAndVisualization.domaingap_analysis.common.arms import arm_label, COAE_RP2, COAE_RPV2, COAE_RV2, COAE_XP2, COAE_XV, LABELS, WINVIT_NAME
 
 EVALSET: str = 'fov'
 UNSEEN: Tuple[str, ...] = ('sim-ad-chroma4', 'sim-ood-heavy', 'sim-ood-soft')
@@ -52,5 +52,5 @@ GAIN_PAIRS: Tuple[Tuple[str, str], ...] = tuple((f.wv, f.sw) for f in FEATURES.v
 
 _f: Feature
 for _f in FEATURES.values():      # the legend names of the new scorers (`common/arms.py: LABELS`, which the report hands to every figure)
-    LABELS.setdefault(_f.sw, f'{_f.name} + slidewin')
-    LABELS.setdefault(_f.wv, f'{_f.name} + {WINVIT_NAME}')
+    LABELS.setdefault(_f.sw, arm_label(_f.name, 'slidewin'))
+    LABELS.setdefault(_f.wv, arm_label(_f.name, WINVIT_NAME))

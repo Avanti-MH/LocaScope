@@ -138,7 +138,7 @@ def note_checks(ck: Checks) -> None:
 
 def box_checks(ck: Checks) -> None:
     """`box='page'`: the file is the canvas at its own size (a note only makes it taller); an unknown box raises; the vector file keeps TrueType fonts under PAGE_RC."""
-    from ExpAndVisualization.core import page                      # noqa: F401  (applies PAGE_RC: cmr10 and mathtext, as every ExpVis figure has)
+    from ExpAndVisualization.core import page                      # noqa: F401  (applies PAGE_RC: DejaVu Sans and mathtext, as every ExpVis figure has)
     out: Path = TEST_OUT / 'partial'
     out.mkdir(parents=True, exist_ok=True)
     fmt: FigureFormat = FORMATS['raster']
@@ -173,7 +173,7 @@ def box_checks(ck: Checks) -> None:
     vpath: Path = write_figure(vec, out / 'page_vector', FORMATS['vector'], ('PARTIAL DATA: one line',), box='page')
     plt.close(vec)
     pdf: bytes = vpath.read_bytes()
-    ck.ok(pdf.startswith(b'%PDF') and b'/FontFile2' in pdf and b'/Type3' not in pdf, 'vector under PAGE_RC (cmr10, mathtext): TrueType fonts, no Type 3')
+    ck.ok(pdf.startswith(b'%PDF') and b'/FontFile2' in pdf and b'/Type3' not in pdf, 'vector under PAGE_RC (DejaVu Sans, mathtext): TrueType fonts, no Type 3')
 
 
 def main() -> int:

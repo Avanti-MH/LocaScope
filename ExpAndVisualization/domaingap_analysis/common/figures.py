@@ -384,6 +384,7 @@ def true_place(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             values.update({'overlap': f'{t["overlap"]:.2f}', 'overlap_lo': f'{t["overlap_lo"]:.2f}', 'overlap_hi': f'{t["overlap_hi"]:.2f}'})
         page.log_values(f'true_place{spec.tag}_{spec.recipe}', values)
     ax.axvline(float(tab.loc[tab['row'] == ref, 'p50'].iloc[0]), color=REFERENCE, ls='--', lw=0.8)
+    handles.append(Line2D([], [], color=REFERENCE, ls='--', lw=0.8, label='reference median'))
     ax.set_ylim(0.0, 1.0)
     ax.set_xlabel('score at true place')
     ax.set_ylabel('share of queries (%)')

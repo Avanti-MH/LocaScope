@@ -1,4 +1,4 @@
 row	col	stage3	s2	s3	cache	sample	seg	pending
-Sliding-Window Retrieval	UNI2	Cascaded Lists	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
-WinConv	UNI2	Cascaded Lists	winembed-uni2-cls-avg-edge1024-01a7299f	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
-WinViT vit512	UNI2	Cascaded Lists	winembed-uni2-cls-avg-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+Sliding-Window Retrieval	UNI2	Cascaded Lists	slidewin-uni2-cls-avg-expedge-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+WinConv	UNI2	Cascaded Lists	winembed-uni2-cls-avg-expedge-e57f56ea	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft
+WinViT vit512	UNI2	Cascaded Lists	winembed-uni2-cls-avg-expedge-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	RealTest	full	hest_ft	RealTest on hest_ft

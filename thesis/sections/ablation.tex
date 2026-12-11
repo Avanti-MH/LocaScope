@@ -18,9 +18,9 @@ a 95\% Wilson interval, R@K as a share of the 729 photos, stage 3 \cascade.
 \label{sec:ablation-stage2}
 On the FM's \texttt{cls\_avg}, the trained window encoders find fewer photos than the untrained window mean: \slidewin{}
 678 / 729 (93.0\% [90.9, 94.6]), \WinConv{} 645 / 729 (88.5\% [86.0, 90.6]), \WinViT{} 628 / 729 (86.1\% [83.4, 88.5])
-(\texttt{vit1024}); R@1 67.1, 49.0, 47.1.
+(\texttt{vit1024}); R@1 67.1\%, 49.0\%, 47.1\%.
 On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 433 / 729 (59.4\% [55.8, 62.9]), \WinConv{}
-699 / 729 (95.9\% [94.2, 97.1]), \WinViT{} 707 / 729 (97.0\% [95.5, 98.0]); R@1 39.0, 54.6, 76.3.
+699 / 729 (95.9\% [94.2, 97.1]), \WinViT{} 707 / 729 (97.0\% [95.5, 98.0]); R@1 39.0\%, 54.6\%, 76.3\%.
 \begin{table}[H]
   \centering
   \todo{table: \slidewin, \WinConv{} and \WinViT{} on the FM feature and on \CoAE{} xP2: found / 729 with 95\% interval, R@1, R@10, seconds per photo; the numbers of this section are to be re-measured}
@@ -64,8 +64,8 @@ The direct signal search \phasetiles{} finds 706 / 729 (96.8\% [95.3, 97.9]) aga
 \subsection{Stage 3: one SIFT list against \cascade; \nccstop}
 \label{sec:ablation-stage3}
 With the same stage 2 lists, a single SIFT list (300 windows) and the \cascade{} find nearly the same photos (ours
-706 and 707 of 729; \slidewin{} on UNI2 678 and 678), and the \cascade{} raises R@100 (96.7 against 95.9; 93.0 against
-89.4). The stage 3 time falls from 3.31 to 0.55\,s for ours and from 6.19 to 0.58\,s for \slidewin{} on UNI2, with 10.1
+706 and 707 of 729; \slidewin{} on UNI2 678 and 678), and the \cascade{} raises R@100 (96.7\% against 95.9\%; 93.0\% against
+89.4\%). The stage 3 time falls from 3.31 to 0.55\,s for ours and from 6.19 to 0.58\,s for \slidewin{} on UNI2, with 10.1
 against 4.8 and 27.9 against 6.4 windows checked.
 For the three deployed arms the single list takes 3.7\,s (ours, \texttt{vit512}), 6.2\,s (\slidewin{} UNI2) and 17.2\,s
 (\slidewin{} Prov-GigaPath) in stage 3 on 12 CPU cores. On all 2009 photos, ours finds 1819 with either list; each list finds one photo the
@@ -76,6 +76,6 @@ Appendix~\ref{app:stage3} gives the read downsampling and box merging that the \
 \subsection{\texttt{vit512} against \texttt{vit1024}}
 \label{sec:ablation-vit}
 Truncating \WinViT's output to 512 dimensions keeps the accuracy: 708 / 729 (97.1\% [95.6, 98.1]) against 707 / 729
-(97.0\% [95.5, 98.0]), R@1 75.9 against 76.3; stage 2 search 0.26 against 0.29\,s and stage 3 0.52 against 0.55\,s per photo.
+(97.0\% [95.5, 98.0]), R@1 75.9\% against 76.3\%; stage 2 search 0.26 against 0.29\,s and stage 3 0.52 against 0.55\,s per photo.
 On PLISM, 638 against 634 photos.
 \todo{map memory per slide for vit512 and vit1024}

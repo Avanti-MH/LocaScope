@@ -25,12 +25,21 @@ WV_UNI2: str = 'winembed:uni2:WinEmbed::cls_avg-expedge+vit1024-RankInfoNCE+SubJ
 SW_XP2: str = 'slidewin:Uni2CoAE+xP2:SlidingWindow::cls-expedge+mean'
 WV_XP2: str = 'winembed:Uni2CoAE+xP2:WinEmbed::cls-expedge+vit1024-RankInfoNCE+SubJitter'
 
-WINVIT_NAME: str = 'WinViT vit1024'      # the legend name of the trained window search: every WinViT scorer's label is built from it
+WINVIT_NAME: str = 'WinViT1024'      # the legend name of the trained window search (its ViT size appended): every WinViT scorer's label is built from it
+#: a backbone's name in an arm label
+BACKBONE_NAMES: Dict[str, str] = {'uni2': 'Uni2'}
+
+
+def arm_label(backbone: str, method: str) -> str:
+    """The legend name of an arm: `<backbone>-<method>` (e.g. Uni2-slidewin, xP2-WinViT1024)."""
+    return f'{BACKBONE_NAMES.get(backbone, backbone)}-{method}'
+
+
 
 #: feature spec -> its short name in a legend (a spec that is not here is shown as what follows its first colon)
 LABELS: Dict[str, str] = {
     'fm:uni2-cls_avg': 'uni2 cls_avg', 'fm:uni2-cls': 'uni2 cls', 'fm:gigapath-cls_avg': 'gigapath cls_avg', 'fm:gigapath-cls': 'gigapath cls',
-    COAE_XP2: 'CoAE xP2', COAE_XV: 'CoAE xV', COAE_RP2: 'CoAE RP2', COAE_RV2: 'CoAE RV2', COAE_RPV2: 'CoAE RPV2', COAE_XPV2: 'CoAE xPV2', COAE_SIGGREY: 'CoAE siggrey', SW_UNI2: 'uni2 + slidewin', WV_UNI2: f'uni2 + {WINVIT_NAME}', SW_XP2: 'xP2 + slidewin', WV_XP2: f'xP2 + {WINVIT_NAME}',
+    COAE_XP2: 'CoAE xP2', COAE_XV: 'CoAE xV', COAE_RP2: 'CoAE RP2', COAE_RV2: 'CoAE RV2', COAE_RPV2: 'CoAE RPV2', COAE_XPV2: 'CoAE xPV2', COAE_SIGGREY: 'CoAE siggrey', SW_UNI2: arm_label('uni2', 'slidewin'), WV_UNI2: arm_label('uni2', WINVIT_NAME), SW_XP2: arm_label('xP2', 'slidewin'), WV_XP2: arm_label('xP2', WINVIT_NAME),
     'phase:cofig-pc': 'phase congruency', 'phase:cofig-tw1-8': 'bp1-8-wimg', P_GROUP: 'P group (lp, pc, bp1-8-wimg)'}
 
 #: the simulators' own FoVs (`<sim>:raw`, one draw a query): the simulators A_phenomenon uses, seen in WinViT's training (bench, bench-real) and not seen. Scored on tile256 by M1Real,
