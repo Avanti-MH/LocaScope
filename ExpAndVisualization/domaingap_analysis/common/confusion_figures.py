@@ -266,7 +266,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         page.log_values(base, said)
         print(f'{CONFUSERS} [{spec.recipe}]: no drawn example of the rows {rids}; no figure', flush=True)
         return out
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / str(data['evalset'].iloc[0]))
+    es: EvalSet = EvalSet.load(EVALSET_ROOT / str(data['evalset'].iloc[0])).reported()
     page.log_values(base, {**said, 'same_place_px': f'{float(es.config["same_place"]) * TILE:g}'})
     panel_in: float = (page.WIDTHS['full'] - 2.0 * EDGE_IN - (n_cols - 1) * GAP_IN) / n_cols
     row_in: float = panel_in + FOOT_IN + ROW_GAP_IN

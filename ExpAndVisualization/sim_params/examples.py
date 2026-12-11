@@ -44,8 +44,8 @@ def named_simulators() -> Tuple[str, ...]:
 
 
 def chosen_qid() -> str:
-    """The field of view: a seeded draw among the sorted query ids of EXAMPLE_EVALSET."""
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / EXAMPLE_EVALSET)
+    """The field of view: a seeded draw among the sorted ids of the reported queries of EXAMPLE_EVALSET."""
+    es: EvalSet = EvalSet.load(EVALSET_ROOT / EXAMPLE_EVALSET).reported()
     qids: List[str] = sorted(es.queries['qid'].astype(str))
     return random.Random(f'{EXAMPLE_SEED}').choice(qids)
 

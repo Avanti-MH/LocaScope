@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import dataclasses
 import sys
+from pathlib import Path
 from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
 
 from ExpAndVisualization.core.card.boot import Boot, mcnemar
-from ExpAndVisualization.core.card.cells import ScoreCell
+from ExpAndVisualization.core.card.cells import ScoreCell, TwinCell, keep_queries
 from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, EXAMPLE_MIN_TISSUE, FAMILY_MIN_KEYPOINTS, PLACES, SEEDED, SELECTIONS, TOP, CellPlaces,
                                                      Selection, confuser_band, confusers, outcomes_of, positive_points, score_dist, stratum_draws)
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
@@ -17,6 +18,7 @@ from ExpAndVisualization.core.card.negatives import KS, NEGATIVE_SETS, NEGATIVES
 from ExpAndVisualization.core.card.stats import LATTICE_KS, STATS, derived, lattice_weights, per_query
 from ExpAndVisualization.core.card.tables import (ALL, MARGIN_KS, TableSpec, contrast_table, decompose_table, did_table, margin_table, margin_terms, merged, paired_table,
                                                  population_table, rank_table, table_name, true_place_table)
+from ExpAndVisualization.core.evalsets.sets import EvalSet
 from ExpAndVisualization.core.experiment import Experiment, tables_of
 from ExpAndVisualization.tests.harness import Checks
 
@@ -129,6 +131,7 @@ def main() -> int:
     weights(ck)
     true_place(ck)
     names(ck)
+    reported_queries(ck)
     return ck.finish()
 
 
@@ -441,6 +444,41 @@ def names(ck: Checks) -> None:
     ck.ok(tables_of(exp, ('g2',)) == (t0, t2), 'tables_of: one group asked')
     ck.ok(tables_of(exp, ('all',)) == (t0, t1, t2), 'tables_of: all = every group, in the experiment\'s order')
     ck.ok(tables_of(exp, ('nope',)) == (t0,), 'tables_of: a name that is no group of the experiment is not an error')
+
+
+def reported_queries(ck: Checks) -> None:
+    """A query whose photo scale is below MIN_LEVEL_SCALE leaves the reported set (queries, soft) and every query axis of the score and twin cells alike."""
+    c: ScoreCell = synthetic()
+    bad: int = 2
+    queries: pd.DataFrame = synthetic_queries(c).assign(cell='cell', s=[0.45 if q == bad else 0.89 for q in range(Q)])
+    soft: np.ndarray = np.arange(Q * 2 * 2 * 2, dtype=np.int16).reshape(Q, 2, 2, 2)
+    whole: EvalSet = EvalSet(Path('syn'), {'set_id': 'syn', 'config': {}}, queries, soft)
+    es: EvalSet = whole.reported()
+    left: List[str] = [str(s) for q, s in enumerate(c.arrays['qid']) if q != bad]
+    ck.ok(list(es.queries['qid']) == left and list(es.queries.index) == list(range(Q - 1)), 'reported: the query below MIN_LEVEL_SCALE is left out, the index is reset')
+    ck.ok(np.array_equal(es.soft, np.delete(soft, bad, axis=0)), 'reported: soft loses the same query')
+    ck.ok(np.array_equal(es.rows_of('cell'), np.arange(Q - 1)), 'reported: rows_of is in step with the filtered queries')
+    ck.ok(len(whole.queries) == Q and len(whole.soft) == Q, 'reported: the whole set is unchanged')
+    got: ScoreCell = keep_queries([c], es.qids)[0]
+    axes: Dict[str, Tuple[int, ...]] = {'qid': (0,), 'valid': (0,), 'other_valid': (0, 1), 's_self': (1,), 's_pos': (1,), 's_soft': (1,), 's_pool': (1,), 's_pool_wrong': (1,),
+                                        's_other_pos': (1, 3), 's_other_soft': (1, 3)}
+    name: str
+    for name, whole_array in c.arrays.items():
+        want: np.ndarray = whole_array
+        axis: int
+        for axis in axes.get(name, ()):
+            want = np.delete(want, bad, axis=axis)
+        ck.ok(np.array_equal(got.arrays[name], want), f'keep_queries: {name} loses the same query on every query axis')
+    ck.ok(list(got.arrays['qid'][es.rows_of('cell')]) == list(es.queries['qid']), 'keep_queries: the cell and the reported set hold the same queries in the same order')
+    pq: pd.DataFrame = per_query([got], 'realistic', es.queries)
+    ck.ok(list(pq['qid']) == left, 'keep_queries: the card reads the filtered cell')
+    s_twin: np.ndarray = np.arange(Q * 4, dtype=np.float32).reshape(1, Q, 2, 2)
+    twin: TwinCell = TwinCell('syn', 'cell', {'measures': np.array(['m']), 'qid': c.arrays['qid'], 'sources_g0': np.array(['a', 'b']), 's_twin_g0': s_twin},
+                              {'groups': [['a', 'b']]})
+    kept: TwinCell = keep_queries([twin], es.qids)[0]
+    ck.ok(kept.qids == left and np.array_equal(kept.twin(0), np.delete(s_twin, bad, axis=1)) and kept.sources_of(0) == ['a', 'b'],
+          'keep_queries: a twin cell loses the same query, its sources stay')
+    ck.ok(keep_queries([c], frozenset()) == [], 'keep_queries: a cell without a query left is not in the list')
 
 
 if __name__ == '__main__':

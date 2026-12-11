@@ -24,7 +24,7 @@ import pandas as pd                      # noqa: E402
 from matplotlib.lines import Line2D      # noqa: E402
 
 from ExpAndVisualization.core.card.boot import Boot, wmean, wquantile                                                     # noqa: E402
-from ExpAndVisualization.core.card.cells import ScoreCell, TwinCell, row_id                                          # noqa: E402
+from ExpAndVisualization.core.card.cells import ScoreCell, TwinCell, keep_queries, row_id                            # noqa: E402
 from ExpAndVisualization.core.card.stats import nanmean, per_query, per_twin, twin_stat              # noqa: E402
 from ExpAndVisualization.core.card.tables import ALL, TableSpec, counts_columns, population_arrays, population_gap, population_side, table   # noqa: E402
 from ExpAndVisualization.core.features.registry import score_kind                                                    # noqa: E402
@@ -328,7 +328,7 @@ def gap_measure(feature: str, measures: Sequence[str]) -> str:
 
 
 def read_gap_files(es: Any, features: Sequence[str], recipe: str, sources: Sequence[str]) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, str]]:
-    """The per-query frame (pool leaves of `sources`, `recipe`) and the per-twin frame (twin leaves) of `features` in the evaluation set `es`, read now (nothing is scored), and per feature
+    """The per-query frame (pool leaves of `sources`, `recipe`) and the per-twin frame (twin leaves) of `features` on the queries of the evaluation set `es`, read now (nothing is scored), and per feature
     which axis has no complete set of leaves (`x` twins, `y` pool; '' = both). A feature whose two kinds of leaves do not hold the same queries is an error."""
     cells: List[str] = list(es.cells())
     pool: List[ScoreCell] = []
@@ -345,6 +345,8 @@ def read_gap_files(es: Any, features: Sequence[str], recipe: str, sources: Seque
             pool += [y for y in ys if y is not None]
         if has_x:
             twins += [x for x in xs if x is not None]
+    pool = keep_queries(pool, es.qids)
+    twins = keep_queries(twins, es.qids)
     pq: pd.DataFrame = per_query(pool, recipe, es.queries) if pool else pd.DataFrame()
     pt: pd.DataFrame = per_twin(twins, es.queries) if twins else pd.DataFrame()
     for f in features:
@@ -538,7 +540,7 @@ def gap_plane_table(_: pd.DataFrame, spec: TableSpec) -> pd.DataFrame:
                          'a circle from another geometry is not comparable to the photo')
     sources: Dict[str, str] = {'p': spec.y_source, 'i': 'wsi:raw', 'c': roles.wsi[-1], **{f's{j}': s for j, s in enumerate(sim_src)}}
     feats: List[str] = list(spec.features) + [e for e in spec.echo if e not in spec.features]
-    es: Any = EvalSet.load(EVALSET_ROOT / GAP_EVALSET)
+    es: Any = EvalSet.load(EVALSET_ROOT / GAP_EVALSET).reported()
     pq: pd.DataFrame
     pt: pd.DataFrame
     absent: Dict[str, str]

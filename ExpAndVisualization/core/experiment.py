@@ -21,7 +21,7 @@ from locascope.host.cpu import cpus_available
 
 from ExpAndVisualization.core.availability import (MIN_GROUPS, PARTIAL_RC, Availability, Groups, Lack, availability_of, enough, log_lines, narrow_figure, narrow_table,
                                                    note_lines, partial_head, resolve_groups, table_needs)
-from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell, row_parts
+from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell, keep_queries, row_parts
 from ExpAndVisualization.core.card.confusion import CellPlaces, Content, confuser_band, confusers, pair_frame, score_dist
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
@@ -29,7 +29,7 @@ from ExpAndVisualization.core.card.stats import QUERY_COLUMNS, per_query, per_tw
 from ExpAndVisualization.core.card.tables import TABLES, TableSpec, table_name, write_tables
 from ExpAndVisualization.core.contract import TILE
 from ExpAndVisualization.core.evalsets.context import read_tiles
-from ExpAndVisualization.core.evalsets.sets import EvalSet, query_topleft
+from ExpAndVisualization.core.evalsets.sets import MIN_LEVEL_SCALE, EvalSet, query_topleft
 from ExpAndVisualization.core.figures import FIGURES, FigureSpec
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORE_CACHE
 from ExpAndVisualization.core.registry import register
@@ -139,7 +139,8 @@ def score(exps: Sequence[Experiment], run_kind: str) -> int:
 def scan_cells(exp: Experiment, es: EvalSet, groups: Groups) -> Tuple[Availability, List[ScoreCell], List[TwinCell]]:
     """The experiment's leaves that exist (pool scores when it has sources, twin scores when it has twin groups), what each feature lacks (`Lack`: a leaf, a source its
     leaves miss that another feature's leaves all have, a probe), and the cells of the groups that lack nothing, in the order feature, cell. The leaves of a dropped group that do
-    exist are read too (`READS`: they are listed like the others)."""
+    exist are read too (`READS`: they are listed like the others). What is lacking is judged on the files as they are; the cells returned hold only the queries of `es`, and a
+    cell without one is not returned."""
     loaded: Dict[str, List[ScoreCell]] = {f: [] for f in exp.features}
     twinned: Dict[str, List[TwinCell]] = {f: [] for f in exp.features}
     lacks: List[Lack] = []
@@ -177,8 +178,8 @@ def scan_cells(exp: Experiment, es: EvalSet, groups: Groups) -> Tuple[Availabili
             if why:
                 lacks.append(Lack(f, why, why))
     av: Availability = availability_of(groups, lacks)
-    cells: List[ScoreCell] = [c for f in exp.features if f not in av.dropped_features for c in loaded[f]]
-    twins: List[TwinCell] = [t for f in exp.features if f not in av.dropped_features for t in twinned[f]]
+    cells: List[ScoreCell] = keep_queries([c for f in exp.features if f not in av.dropped_features for c in loaded[f]], es.qids)
+    twins: List[TwinCell] = keep_queries([t for f in exp.features if f not in av.dropped_features for t in twinned[f]], es.qids)
     return av, cells, twins
 
 
@@ -219,7 +220,7 @@ def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], memo: FigureMe
         return frames[fs.frame], ()
     key: Tuple[str, Tuple[str, ...], str] = (fs.evalset, fs.features, fs.recipe)
     if key not in memo:
-        es: EvalSet = EvalSet.load(EVALSET_ROOT / fs.evalset)
+        es: EvalSet = EvalSet.load(EVALSET_ROOT / fs.evalset).reported()
         groups: Groups = resolve_groups(fs.features, tuple((g, tuple(f for f in m if f in fs.features)) for g, m in exp_groups if any(f in fs.features for f in m)))
         lacks: List[Lack] = []
         f: str
@@ -241,7 +242,7 @@ def figure_input(fs: FigureSpec, frames: Dict[str, pd.DataFrame], memo: FigureMe
                 fetched: Optional[ScoreCell] = got[(f, cell)]
                 if fetched is not None:
                     cells.append(fetched)
-        memo[key] = (per_query(cells, fs.recipe, es.queries, QUERY_COLUMNS + es.splits), tuple(f for f in fs.features if f in av.dropped_features))
+        memo[key] = (per_query(keep_queries(cells, es.qids), fs.recipe, es.queries, QUERY_COLUMNS + es.splits), tuple(f for f in fs.features if f in av.dropped_features))
     return memo[key]
 
 
@@ -435,10 +436,12 @@ def saved_frame(path: Path) -> pd.DataFrame:
 def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
     """The tables and figures of the experiment from its score files, written to `out` (the caller says where). With a group lacking data (`scan_cells`) and at least MIN_GROUPS left, a partial report: the
     missing groups named in the log, at the head of table.md and in red under every figure, exit PARTIAL_RC. A figure's note goes under the PNG files it adds: a figure that
-    rewrote an earlier figure's file name would be missed (no experiment does). With EXPVIS_FIGURES_ONLY=1 the figures are only redrawn, from the frames saved in `out`."""
+    rewrote an earlier figure's file name would be missed (no experiment does). With EXPVIS_FIGURES_ONLY=1 the figures are only redrawn, from the frames saved in `out`.
+    Tables and figures read the set's reported queries (`EvalSet.reported`)."""
     READS.clear()
     exp = replace(exp, tables=tables_of(exp, table_groups()), more_tables=())
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
+    whole: EvalSet = EvalSet.load(EVALSET_ROOT / exp.evalset)
+    es: EvalSet = whole.reported()
     require_rankable(exp, es)
     groups: Groups = resolve_groups(exp.features, exp.groups)
     av: Availability
@@ -466,6 +469,9 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
         draw_figures(exp, saved, groups, av, labels, out)
         print(f'{exp.name}: figures only, {len(remove_stale_figures(out, before))} stale figures removed', flush=True)
         return PARTIAL_RC if av.partial else 0
+    left_out: str = (f'{len(whole.queries) - len(es.queries)} of {len(whole.queries)} queries left out (photo scale < {MIN_LEVEL_SCALE:g} of its level), '
+                     f'{len(es.queries)} reported')
+    print(f'{exp.name}: {left_out}', flush=True)
     frames: Dict[str, pd.DataFrame] = {}
     name: str
     src: FrameSource
@@ -484,7 +490,7 @@ def report(exp: Experiment, out: Path, labels: Mapping[str, str]) -> int:
             print(f'MISSING {exp.name}: table {title} skipped: it needs {sorted(table_needs(ts) & av.dropped_features)}', flush=True)
             continue
         tables.append((title, TABLES[ts.table](frames[ts.frame], replace(narrowed, splits=es.splits))))
-    head: str = REPORT_HEADER
+    head: str = f'{REPORT_HEADER}\n\n**Queries of the set:** {left_out}.'
     if av.partial:
         head = partial_head(av, skipped, dict(labels)) + '\n\n' + head
     if exp.claim:

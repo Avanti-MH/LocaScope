@@ -225,7 +225,7 @@ def tolerance_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     from ExpAndVisualization.core.paths import EVALSET_ROOT                         # noqa: PLC0415
     rank: pd.DataFrame = long_rows(out, 'rank', spec.recipe)
     labels: Dict[str, str] = dict(spec.labels)
-    queries: pd.DataFrame = EvalSet.load(EVALSET_ROOT / EVALSET).queries
+    queries: pd.DataFrame = EvalSet.load(EVALSET_ROOT / EVALSET).reported().queries
     raws: List[str] = list(dict.fromkeys(s for s in (raw_source(p) for p in spec.panels) if s is not None))
     n_entries: int = len(LINES) + 1 + len(raws)
     fig: plt.Figure

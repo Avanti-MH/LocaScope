@@ -6,7 +6,7 @@ tissue region and on the mask. Its positive is the scan tile (window) centred on
 place by `radii` x `dirs` offsets. The negatives of a CELL (a slide at a level: a query is ranked against its own cell only) are a pool of lattice
 positions of the cell's regions; a sampled pool stands for the whole population, each pool entry for `weight = n_population / n_drawn` real candidates.
 
-    EvalSet.load(dir)  ->  queries (a DataFrame), soft, pool(cell), cells()
+    EvalSet.load(dir)  ->  queries (a DataFrame), soft, pool(cell), cells(), reported()
     build(cfg, dir)    ->  queries.tsv, soft.npy, pool_<cell>.npz, left_out.tsv, manifest.json
 
 How the photos are put on their slide, the scope of the same-place dedupe and which picked queries a place keeps are decided by `PLACERS`, `dedupe_key` and `PLACE_RULES`.
@@ -20,7 +20,7 @@ import time
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, ClassVar, Dict, List, Optional, Protocol, Sequence, Tuple, Union
+from typing import Any, Callable, ClassVar, Dict, FrozenSet, List, Optional, Protocol, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
@@ -897,8 +897,13 @@ def query_topleft(qs: pd.DataFrame) -> np.ndarray:
     return np.stack([qs['cy'].to_numpy(dtype=np.float64) - (TILE - 1) / 2, qs['cx'].to_numpy(dtype=np.float64) - (TILE - 1) / 2], axis=1)
 
 
+#: a query whose photo scale `s` (level px a photo px) is below this has a photo that is not at the magnification of the level it is recorded at: no report reads it
+MIN_LEVEL_SCALE: float = 0.65
+
+
 class EvalSet:
-    """A built set: `queries` (the rows of queries.tsv), `soft` int16 [Q, R, D, 2], `pool(cell)`, `cells()`, the `manifest` (and in it the settings the cells were built with)."""
+    """A built set: `queries` (the rows of queries.tsv), `soft` int16 [Q, R, D, 2], `pool(cell)`, `cells()`, the `manifest` (and in it the settings the cells were built with).
+    Scoring reads the whole set; a report reads `reported()`."""
 
     def __init__(self, root: Path, manifest: Dict[str, Any], queries: pd.DataFrame, soft: np.ndarray) -> None:
         self.root: Path = root
@@ -928,6 +933,18 @@ class EvalSet:
         es: EvalSet = EvalSet(root, manifest, queries, np.load(root / 'soft.npy'))
         queries['qweight'] = GROUP_SOURCES[es.settings['groups']].weights(queries)            # the weight of each query, set by the set's group source
         return es
+
+    def reported(self) -> 'EvalSet':
+        """The set as the reports read it: only the queries with `s` >= MIN_LEVEL_SCALE, `queries` (index reset, so `rows_of` holds; `qweight` set over the queries left) and
+        `soft` filtered together. The cells and their pools are the set's."""
+        keep: np.ndarray = self.queries['s'].to_numpy(dtype=np.float64) >= MIN_LEVEL_SCALE
+        queries: pd.DataFrame = self.queries[keep].reset_index(drop=True)
+        queries['qweight'] = GROUP_SOURCES[self.settings['groups']].weights(queries)
+        return EvalSet(self.root, self.manifest, queries, self.soft[keep])
+
+    @property
+    def qids(self) -> FrozenSet[str]:
+        return frozenset(self.queries['qid'].astype(str))
 
     def cells(self) -> List[str]:
         return list(self.manifest['cells'])

@@ -49,13 +49,13 @@ def source_picture(source: str, name: str = '') -> ExampleImage:
 
 def write_examples(tag: str, evalset: str, places: Sequence[Place], images: Sequence[ExampleImage], out: Path) -> List[Path]:
     """One PNG per (place, image) in `out`: `<prefix>_<slide8>_<index>_<image name>.png` (`<slide8>` the first 8 characters of the slide name), the image at its native pixels. `places`
-    are queries of the evaluation set `evalset`; a place that is not a query of it raises. An image a place does not have is said (one line, with `tag`) and not written. Returns the
+    are reported queries of the evaluation set `evalset` (`EvalSet.reported`); a place that is not one raises. An image a place does not have is said (one line, with `tag`) and not written. Returns the
     paths written, in order."""
     from ExpAndVisualization.core.evalsets.context import QueryContext, load_geometry             # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.sets import EvalSet                                             # noqa: PLC0415
     from ExpAndVisualization.core.paths import EVALSET_ROOT                                                # noqa: PLC0415
     from ExpAndVisualization.core.slides.reading import open_slide                                         # noqa: PLC0415
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / evalset)
+    es: EvalSet = EvalSet.load(EVALSET_ROOT / evalset).reported()
     written: List[Path] = []
     prefix: str
     qid: str

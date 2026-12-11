@@ -3,7 +3,7 @@ No torch (the cache classes of locascope import none)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import AbstractSet, Any, Dict, List, Mapping, Optional, Sequence, Tuple, TypeVar
 
 import numpy as np
 
@@ -33,6 +33,32 @@ def stored_names(entry: ScoreEntry) -> List[str]:
 
 def note_read(entry: ScoreEntry, variant: str, stored: Dict[str, Any], set_id: str, feature: str, cell: str) -> None:
     READS.append(ScoreRead(str(leaf_path(entry, variant)), entry.kind, set_id, feature, cell, identity_text(stored), str(stored.get('job', ''))))
+
+
+#: array of a `ScoreCell` -> its axes that run over the cell's queries (`other_*`: the query, and the other queries that are its negatives); an array not named has none
+SCORE_QUERY_AXES: Dict[str, Tuple[int, ...]] = {
+    'qid': (0,),                    # [Q]
+    's_pos': (1,),                  # [M, Q, S, 4]
+    's_soft': (1,),                 # [M, Q, S, R, D]
+    's_pool': (1,),                 # [M, Q, S, N]
+    's_pool_wrong': (1,),           # [M, Q, T, 3, N]
+    's_other_pos': (1, 3),          # [M, Q, S, Q]
+    's_other_soft': (1, 3),         # [M, Q, S, Q, R * D]
+    's_self': (1,),                 # [M, Q]
+    'valid': (0,),                  # [Q, N]
+    'other_valid': (0, 1)}          # [Q, Q]
+
+
+def take_queries(arrays: Mapping[str, np.ndarray], query_axes: Mapping[str, Tuple[int, ...]], keep: np.ndarray) -> Dict[str, np.ndarray]:
+    """`arrays` with only the queries of `keep` (bool [Q]) along every query axis of `query_axes`."""
+    out: Dict[str, np.ndarray] = dict(arrays)
+    name: str
+    axes: Tuple[int, ...]
+    for name, axes in query_axes.items():
+        axis: int
+        for axis in axes:
+            out[name] = np.compress(keep, out[name], axis=axis)
+    return out
 
 
 @dataclass
@@ -118,6 +144,10 @@ class ScoreCell:
                                 'sources': have, 'turn_sources': turn, 'measures': measures}
         return ScoreCell(feature, cell, arrays, meta)
 
+    def with_queries(self, keep: np.ndarray) -> 'ScoreCell':
+        """The cell with only the queries of `keep` (bool [Q]); its negatives' tables are made anew."""
+        return ScoreCell(self.feature, self.cell, take_queries(self.arrays, SCORE_QUERY_AXES, keep), self.meta)
+
     @property
     def sources(self) -> List[str]:
         return [str(s) for s in self.arrays['sources']]
@@ -181,6 +211,11 @@ class TwinCell:
                                 **recs[0].get('info', {})}
         return TwinCell(feature, cell, arrays, meta)
 
+    def with_queries(self, keep: np.ndarray) -> 'TwinCell':
+        """The cell with only the queries of `keep` (bool [Q])."""
+        query_axes: Dict[str, Tuple[int, ...]] = {'qid': (0,), **{f's_twin_g{g}': (1,) for g in range(self.n_groups)}}
+        return TwinCell(self.feature, self.cell, take_queries(self.arrays, query_axes, keep), self.meta)
+
     @property
     def measures(self) -> List[str]:
         return [str(s) for s in self.arrays['measures']]
@@ -198,6 +233,22 @@ class TwinCell:
 
     def twin(self, g: int) -> np.ndarray:
         return self.arrays[f's_twin_g{g}']
+
+
+CellT = TypeVar('CellT', ScoreCell, TwinCell)
+
+
+def keep_queries(cells: Sequence[CellT], qids: AbstractSet[str]) -> List[CellT]:
+    """The cells with only their queries that are in `qids`, in order; a cell left without a query is not in the list."""
+    out: List[CellT] = []
+    c: CellT
+    for c in cells:
+        keep: np.ndarray = np.array([str(q) in qids for q in c.arrays['qid']], dtype=bool)
+        if keep.all():
+            out.append(c)
+        elif keep.any():
+            out.append(c.with_queries(keep))
+    return out
 
 
 def row_id(feature: str, measure: str, source: str) -> str:

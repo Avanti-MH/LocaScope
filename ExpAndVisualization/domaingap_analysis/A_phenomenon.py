@@ -133,7 +133,7 @@ def chosen_places(given: List[str], cands: List[str], photo_rank: pd.DataFrame) 
     A name that is no candidate raises a ValueError naming it."""
     from ExpAndVisualization.core.evalsets.sets import EvalSet                                             # noqa: PLC0415
     from ExpAndVisualization.core.paths import EVALSET_ROOT                                                # noqa: PLC0415
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / EXAMPLE_EVALSET)
+    es: EvalSet = EvalSet.load(EVALSET_ROOT / EXAMPLE_EVALSET).reported()
     qs: pd.DataFrame = es.queries.drop_duplicates('qid')
     names: pd.Series = qs['slide'].astype(str).str[:8] + '_' + qs['index'].astype(int).astype(str)
     by_name: Dict[str, str] = {}
