@@ -12,8 +12,7 @@ manner of prototypical networks~\cite{snell2017prototypical}.
 \paragraph{Scoring the photo.}
 The photo's tiles are encoded and pooled the same way. A learned attention-score head compares each tile with every
 prototype (queries and keys from two-layer residual MLPs, eight heads, a learned temperature) and gives a distribution
-over the slide's levels; the tiles' log-probabilities are summed and the level with the largest sum is chosen. Stage 1
-takes about 0.2\,s per photo.
+over the slide's levels; the tiles' log-probabilities are summed and the level with the largest sum is chosen.
 
 \paragraph{Training.}
 The FM stays frozen; the pooling, the Set Transformer and the head are trained on episodes. An episode takes three to

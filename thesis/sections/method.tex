@@ -189,7 +189,7 @@ simulator. We therefore look for it in the signals themselves.
 
 \subsection{Routes of window retrieval}
 \label{sec:routes}
-The co-figure can enter stage 2 in four ways: \slidewin{} on the FM's tile vectors; \slidewin{} on the \CoAE{} latent map,
+We compare four routes of window retrieval: \slidewin{} on the FM's tile vectors; \slidewin{} on the \CoAE{} latent map,
 where each tile may move before the window score is formed (Appendix~\ref{app:latentmap}); \phasetiles, which ranks windows
 by the signals directly; and \WinViT{} on \CoAE{} tile vectors. Table~\ref{tab:routes} compares their found rate, seconds per
 photo and map size per slide.
@@ -199,7 +199,7 @@ photo and map size per slide.
     {\adjustbox{max width=\textwidth}{\input{tables/method/routes.tex}}}%
     {\todo{routes table: per route of window retrieval, found / 729, seconds per photo, map size}}
   \caption{Routes of window retrieval: found rate (of 2009 photos), seconds per photo and map size per slide, each with the
-  \cascade.}
+  \cascade. Seconds are from other hardware than those of Table~\ref{tab:main}.}
   \label{tab:routes}
 \end{table}
 \todo{routes text, once the hest\_ft runs are in: why \WinViT{} (accurate, fast, small map)}

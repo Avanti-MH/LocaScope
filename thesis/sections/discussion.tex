@@ -9,7 +9,7 @@
 \paragraph{Why the design should transfer to photos it has not seen.}
 A contrastive loss on simulated views learns whatever separates those views; what separates a real photo from its scan
 is not in them, and the trained ranker on the FM gains on every simulator and loses on real photos
-(\Cref{sec:signals-coae}). The $P$ target is different in kind: it is computed on the scan, at the place, from
+(\Cref{sec:motivation}). The $P$ target is different in kind: it is computed on the scan, at the place, from
 signals that change little with contrast and illumination, and every perturbed view of the place must reproduce the same
 target; nothing in it depends on how the simulator differs from the scan. Under the same ranker the $P$ feature keeps its
 recall from the simulators to the real photos, and the share of the margin consumed by the domain shift is smaller than
@@ -35,8 +35,8 @@ dominated by noise where the amplitude is low~\cite{kovesi1999image}, and amplit
 complementary~\cite{felsberg2001monogenic}. The target of \CoAE{} uses them together.
 
 \paragraph{Speed.}
-Per photo the cost of the pipeline is dominated by stage 3; the \cascade{} and \nccstop{} keep the number of windows
-matched small (4.8 on average for ours), whereas a whole-slide scan matches tens of large crops or thousands of boxes.
+Per photo the largest part of the pipeline's cost is stage 3; the \cascade{} and \nccstop{} keep the number of windows
+matched small (3.2 on average for ours on the 2009 photos), whereas a whole-slide scan matches tens of large crops or thousands of boxes.
 
 \subsection{Limitations}
 \label{sec:limits}

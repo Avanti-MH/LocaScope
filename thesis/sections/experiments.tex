@@ -33,8 +33,9 @@ true place to the nearest candidate window. Intervals are 95\% over slides.
 by the homography stage 3 found) is a ceiling.
 \paragraph{PLISM.} 780 photos of 13 H\&E staining conditions taken with 6 phones~\cite{ochi2024registered}; found = NCC $\ge0.6$. PLISM is used only
 for validation, never for design or training.
-\paragraph{Hardware.} Times are per photo with the slide's map built in advance, on 1 GPU + 12 CPU cores, and as a
-single-worker estimate (the stage 3 checks of a photo summed as if run one after another).
+\paragraph{Hardware.} Times are per photo with the slide's map built in advance, on 1 GPU + 12 CPU cores. The tables
+that compare whole methods (\Cref{tab:main,tab:routes,tab:stage2}) give instead the single-worker estimate, 1 GPU + 1
+CPU (the stage 3 checks of a photo summed as if run one after another).
 
 \subsection{Main comparison}
 \label{sec:exp-main}

@@ -4,7 +4,7 @@
 % ---------------------------------------------------------------------------------------------------------------
 \section{Conclusion}
 \label{sec:conclusion}
-Locating a microscope photo in its whole-slide image splits into three stages, each improved here: a prototype network
+Locating a microscope photo in its whole-slide image splits into three stages: a prototype network
 estimates the level; a window embedding retrieves candidates; SIFT, MAGSAC and an NCC test localize the photo in them
 through a two-list cascade with early stopping. Training the window embedding contrastively on simulated photos improves it on simulations and
 lowers it on real photos, and calibrating the simulator to summary statistics does not close that gap. A target built
