@@ -148,6 +148,10 @@ def main() -> int:
     ck.ok(r'\multicolumn' not in tex(plain, 'lrr') and r'\cmidrule' not in tex(plain, 'lrr'), 'tex without groups has no upper header')
     ck.ok(r'\multicolumn{2}{c}{G}' in tex(grouped, 'lrr') and r'\cmidrule(lr){2-3}' in tex(grouped, 'lrr'), 'tex with groups has \\multicolumn and \\cmidrule')
     ck.ok(tex_cell('≥ 80.1') == r'$\ge$ 80.1', 'tex_cell >=')
+    marks: pd.DataFrame = pd.DataFrame({'parts': ['P', 'V', 'P,V', '']})
+    ck.ok(screen_layouts.shown_parts(marks) == ('P', 'V'), 'shown_parts: a table without R has no R column')
+    ck.ok(screen_layouts.shown_parts(pd.DataFrame({'parts': ['R,P', '']})) == ('R', 'P'), 'shown_parts: in PARTS order')
+    ck.ok(screen_layouts.parts_mid(marks) == 2 and screen_layouts.no_mid(marks) == 0, 'mid columns follow the parts shown')
     return ck.finish()
 
 

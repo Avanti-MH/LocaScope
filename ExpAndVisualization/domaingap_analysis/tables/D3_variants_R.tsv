@@ -1,0 +1,10 @@
+row	col	stage3	s2	s3	cache	sample	parts	pending
+CoAE xP2	Sliding-Window Retrieval	Cascaded Lists	slidewin-Uni2CoAE-xP2-cls-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	P	
+CoAE xP2	WinViT vit512	Cascaded Lists	winembed-Uni2CoAE-xP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	P	
+CoAE xV2.weightV1	Sliding-Window Retrieval	Cascaded Lists	slidewin-Uni2CoAE-xV2-weightV1-cls-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	V	
+CoAE xV2.weightV1	WinViT vit512	Cascaded Lists	winembed-Uni2CoAE-xV2-weightV1-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	V	
+CoAE xPV2.weightV1	Sliding-Window Retrieval	Cascaded Lists	slidewin-Uni2CoAE-xPV2-weightV1-cls-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	P,V	RealTest of CoAE xPV2.weightV1 slidewin (screening list)
+CoAE RP2	Sliding-Window Retrieval	Cascaded Lists	slidewin-Uni2CoAE-RP2-cls-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	R,P	
+CoAE RP2	WinViT vit512	Cascaded Lists	winembed-Uni2CoAE-RP2-cls-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen	R,P	
+UNI2	Sliding-Window Retrieval	Cascaded Lists	slidewin-uni2-cls-avg-edge1024-mean-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen		
+UNI2	WinViT vit512	Cascaded Lists	winembed-uni2-cls-avg-edge1024-vit512-RankInfoNCE-SubJitter-	cascade-list-nms-x4-seed-x2-sift-magsac-ncc-stop-	ExpRealTest	screen		

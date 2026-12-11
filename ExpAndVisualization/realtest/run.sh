@@ -3,7 +3,7 @@
 #   sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh                       -> every generator of TABLES
 #   TABLES="main matcher" sbatch -J ExpScreenTable ExpAndVisualization/realtest/run.sh  -> some of them
 #   A        domaingap_analysis/A_phenomenon.py table   -> results/domaingap_analysis/A/2_motivation/
-#   D        domaingap_analysis/D_coae.py table         -> results/domaingap_analysis/D/3_variants/
+#   D        domaingap_analysis/D_coae.py table         -> results/domaingap_analysis/D/3_variants/ and D/R/3_variants/
 #   S        domaingap_analysis/S_phasetiles.py         -> results/domaingap_analysis/S/{1_phasetiles_search,2_routes,3_ladder}/
 #   main     main_table/report.py all                   -> results/main_table/{main,stage1,stage3,vit_size}/
 #   matcher  matcher_scope/report.py                    -> results/matcher_scope/

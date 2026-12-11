@@ -31,7 +31,7 @@ class FigureSpec:
     x_order: Tuple[str, ...] = ()        # arms_by_source: the sources on the x axis, in this order
     labels: Tuple[Tuple[str, str], ...] = ()          # feature spec -> its short name (set by the experiment's report)
     frame: str = 'query'                 # 'query' | 'twin': the per-query or the per-twin frame it draws
-    cells: Tuple[Tuple[str, ...], ...] = ()      # arms_by_source: a grid, a row of the grid per tuple and a cell per feature spec in it (one figure); empty: one cell of every feature
+    cells: Tuple[Tuple[str, ...], ...] = ()      # arms_by_source: a grid, a row of the grid per tuple and a cell per feature spec in it (one figure); empty: one cell of every feature. A row shorter than the widest leaves its last cells blank (not drawn); the same position in every row is one column
     evalset: str = ''                    # draw the score files of this evaluation set (read by the report, with `features`) instead of the experiment's own frame; empty: the experiment's
     features: Tuple[str, ...] = ()       # with `evalset`: the feature specs whose score files are read
     tag: str = ''                        # added to the file name of scatter_e30 / shift / confusers, so two specs of one figure kind do not write one file

@@ -29,6 +29,9 @@ FOLDERS: Dict[str, str] = {
     'D1_zplane': 'D/1_zplane',                                  # step D, the CoAE check: D_coae.py
     'D2_offset': 'D/2_offset',
     'D3_variants': 'D/3_variants',                              # D's variants table: D_coae.py table
+    'D1_zplane_R': 'D/R/1_zplane',                              # D's discussion batch (with the reconstruction term R): D_coae.py
+    'D2_offset_R': 'D/R/2_offset',
+    'D3_variants_R': 'D/R/3_variants',
     'S_phasetiles': 'S/1_phasetiles_search',                    # not in the story
     'S2_routes': 'S/2_routes',
     'S3_ladder': 'S/3_ladder',

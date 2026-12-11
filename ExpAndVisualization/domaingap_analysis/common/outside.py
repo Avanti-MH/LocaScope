@@ -285,6 +285,7 @@ GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#000000', 'fm:gigapath-cls_avg': 
                            'coae:large-mix-vref-sims-bench+bench-real-uni2:cls': '#7b1fa2',              # CoAE RP2, purple
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#0d47a1',     # CoAE xV, blue
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls': '#e67700',  # CoAE RV2, orange
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1:cls': '#2e7d32',   # CoAE xPV2.weightV1, dark green
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#5d3a1a'}         # CoAE RPV2, dark brown
 Z_FILLED_LABEL: str = 'with V'                        # z_plane: the fill of a mark (`FigureSpec.marked`): the encoder's recipe has the V (view contrast) term
 Z_HOLLOW_LABEL: str = 'without V'

@@ -161,10 +161,13 @@ def arm_k(spec: FigureSpec) -> int:
 def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """How to read it: the grid of `arms_by_source`: a row per tuple of `spec.cells`, a cell per feature spec in it (the cell's title; in the title colour MARK_INK for a model of
     `spec.marked`), x = the sources of `spec.x_order`, y = R@K_lattice (the positive at a uniform offset from the nearest candidate window) with its interval; a cell is one
-    model, so every point is a circle and the colour is the source; one file (`arms_by_source<tag>_<recipe>.png`)."""
+    model, so every point is a circle and the colour is the source; one file (`arms_by_source<tag>_<recipe>.png`). A row shorter than the widest leaves its last cells blank;
+    the source names of the x axis are under the lowest cell of each column."""
     k: int = arm_k(spec)
     labels: Dict[str, str] = dict(spec.labels)
     n_cols: int = max(len(r) for r in spec.cells)
+    # the lowest row that has a cell in each column: its cell carries the x tick labels
+    bottom: List[int] = [max(ri for ri, r in enumerate(spec.cells) if len(r) > ci) for ci in range(n_cols)]
     fig: plt.Figure
     axes: List[List[plt.Axes]]
     fig, axes = page.new_figure('full', page.plot_height(len(spec.cells), 1), nrows=len(spec.cells), ncols=n_cols, sharey=True)
@@ -173,6 +176,8 @@ def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     for ri, row_cells in enumerate(spec.cells):
         ci: int
         feature: str
+        for ci in range(len(row_cells), n_cols):
+            axes[ri][ci].set_visible(False)            # a row shorter than the widest: its last cells stay blank (figure_check skips invisible axes)
         for ci, feature in enumerate(row_cells):
             ax: plt.Axes = axes[ri][ci]
             ys: List[float] = []
@@ -191,7 +196,7 @@ def arms_grid(rank: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             for j, source in enumerate(spec.x_order):
                 mark(ax, float(x[j]), float(y[j]), 'o', source_colour(source), None, (y[j] - lo[j], hi[j] - y[j]), capsize=1.5, size=CURVE_MARKER_PX)
             ax.set_xticks(x)
-            ax.set_xticklabels([source_label(s) for s in spec.x_order] if ri == len(spec.cells) - 1 else [], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
+            ax.set_xticklabels([source_label(s) for s in spec.x_order] if ri == bottom[ci] else [], rotation=40, ha='right', rotation_mode='anchor', fontsize=page.SMALL_PT)
             ax.set_ylim(0.0, 1.02)
             ax.set_title(feature_label(feature, labels), loc='center', color=MARK_INK if feature in spec.marked else INK)
             page.percent_axis(ax)

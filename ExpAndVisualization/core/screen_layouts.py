@@ -8,7 +8,7 @@ import sys
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import pandas as pd
 
@@ -134,19 +134,36 @@ def grid_metrics(for_tex: bool) -> Tuple[Tuple[str, str, bool], ...]:
     return tuple(m for m in GRID_METRICS if not for_tex or m[0] == 'found' or int(m[0].split('@')[1]) in TEX_GRID_KS)
 
 
+def shown_parts(long: pd.DataFrame) -> Tuple[str, ...]:
+    """The parts of PARTS that at least one row of the table has, in PARTS' order (a table of no R variant has no R column)."""
+    have: Set[str] = {p for s in long['parts'] for p in str(s).split(',') if p}
+    return tuple(p for p in PARTS if p in have)
+
+
+def no_mid(long: pd.DataFrame) -> int:
+    """No centred column."""
+    return 0
+
+
+def parts_mid(long: pd.DataFrame) -> int:
+    """A centred column a part the table shows."""
+    return len(shown_parts(long))
+
+
 def grid_cells(long: pd.DataFrame, with_parts: bool, for_tex: bool = False) -> Cells:
     """A line a row (in the order of `long`), then per col (in the order of `long`) the found rate and R@K (`grid_metrics`); with `with_parts` a check / cross a part of
-    PARTS (a dash for a row with none: an FM) after the row label. The best of each metric column over the lines that have the number is bold (every tie). For the .tex
-    the header is two-level: the col name over its metrics ('Found (%)', 'R@K (%)'), the parts under 'Loss terms'."""
+    `shown_parts` (a dash for a row with none: an FM) after the row label. The best of each metric column over the lines that have the number is bold (every tie). For the
+    .tex the header is two-level: the col name over its metrics ('Found (%)', 'R@K (%)'), the parts under 'Loss terms'."""
     rows: List[str] = list(dict.fromkeys(long['row']))
     cols: List[str] = list(dict.fromkeys(long['col']))
     metrics: Tuple[Tuple[str, str, bool], ...] = grid_metrics(for_tex)
     cell: Dict[Tuple[str, str], pd.Series] = {(str(r['row']), str(r['col'])): r for _, r in long.iterrows()}
-    head: List[str] = ['Feature'] + (list(PARTS) if with_parts else [])
+    parts: Tuple[str, ...] = shown_parts(long) if with_parts else ()
+    head: List[str] = ['Feature'] + list(parts)
     groups: List[Tuple[str, int]] = []
     if for_tex:
         head += [f'{"Found" if name == "found" else name} (%)' for _ in cols for name, _, _ in metrics]
-        groups = [('', 1)] + ([('Loss terms', len(PARTS))] if with_parts else []) + [(c, len(metrics)) for c in cols]
+        groups = [('', 1)] + ([('Loss terms', len(parts))] if parts else []) + [(c, len(metrics)) for c in cols]
     else:
         head += [f'{c} {name}' for c in cols for name, _, _ in metrics]
     best: Dict[Tuple[str, str], float] = {}
@@ -161,8 +178,8 @@ def grid_cells(long: pd.DataFrame, with_parts: bool, for_tex: bool = False) -> C
     out: List[List[str]] = []
     row: str
     for row in rows:
-        parts: List[str] = [p for p in str(long[long['row'] == row]['parts'].iloc[0]).split(',') if p]
-        cells: List[str] = [row] + ([DASH if not parts else '✓' if p in parts else '✗' for p in PARTS] if with_parts else [])
+        row_parts: List[str] = [p for p in str(long[long['row'] == row]['parts'].iloc[0]).split(',') if p]
+        cells: List[str] = [row] + [DASH if not row_parts else '✓' if p in row_parts else '✗' for p in parts]
         for c in cols:
             for _, key, is_rank in metrics:
                 if (row, c) not in cell:
@@ -211,14 +228,14 @@ def readscale_cells(long: pd.DataFrame) -> Cells:
 class LayoutSpec:
     cells: Callable[[pd.DataFrame], Cells]
     text_cols: int                     # leading columns aligned left
-    mid_cols: int = 0                  # then columns centred (the R / P / V marks); the rest right
+    mid_cols: Callable[[pd.DataFrame], int] = no_mid      # then the centred columns (the R / P / V marks the table has); the rest right
     tex_cells: Optional[Callable[[pd.DataFrame], Cells]] = None      # the cells of the .tex when they differ from table.md's
 
 
 LAYOUTS: Dict[str, LayoutSpec] = {
     'long': LayoutSpec(long_cells, 5), 'time': LayoutSpec(time_cells, 3), 'found': LayoutSpec(found_cells, 1),
-    'variants': LayoutSpec(partial(grid_cells, with_parts=True), 1, len(PARTS), partial(grid_cells, with_parts=True, for_tex=True)),
-    'grid': LayoutSpec(partial(grid_cells, with_parts=False), 1, 0, partial(grid_cells, with_parts=False, for_tex=True)),
+    'variants': LayoutSpec(partial(grid_cells, with_parts=True), 1, parts_mid, partial(grid_cells, with_parts=True, for_tex=True)),
+    'grid': LayoutSpec(partial(grid_cells, with_parts=False), 1, no_mid, partial(grid_cells, with_parts=False, for_tex=True)),
     'routes': LayoutSpec(routes_cells, 1), 'main': LayoutSpec(main_cells, 1), 'stage3': LayoutSpec(stage3_cells, 1), 'size': LayoutSpec(size_cells, 1),
     'readscale': LayoutSpec(readscale_cells, 2)}
 
@@ -258,7 +275,8 @@ def render(long: pd.DataFrame, pops: Dict[str, Population], layouts: Sequence[st
         md += [f'## {name}', ''] + markdown(cells) + ['']
         tex_cells: Cells = Cells(*(spec.tex_cells(long) if spec.tex_cells is not None else cells))
         n: int = len(tex_cells.head)
-        (out / f'table_{name}.tex').write_text(tex(tex_cells, 'l' * spec.text_cols + 'c' * spec.mid_cols + 'r' * (n - spec.text_cols - spec.mid_cols)))
+        mid: int = spec.mid_cols(long)
+        (out / f'table_{name}.tex').write_text(tex(tex_cells, 'l' * spec.text_cols + 'c' * mid + 'r' * (n - spec.text_cols - mid)))
     (out / 'table.md').write_text('\n'.join(md) + '\n')
     print('\n'.join(md), flush=True)
 
