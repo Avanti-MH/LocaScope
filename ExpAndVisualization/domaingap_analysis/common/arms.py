@@ -20,8 +20,8 @@ COAE_RPV2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls'      
 COAE_XPV2: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1:cls'   # CoAE xPV2.weightV1 (descriptor loss + view contrast at weight 1, no local loss)
 COAE_SIGGREY: str = 'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0-siggrey:cls'     # CoAE xP2 whose only signal is grey (the control target)
 #: the four window scorers of the whole-photo set (`windows.py`; the screening's arm text without `arm:` and `@300`)
-SW_UNI2: str = 'slidewin:uni2:SlidingWindow::cls_avg-expedge+mean'
-WV_UNI2: str = 'winembed:uni2:WinEmbed::cls_avg-expedge+vit1024-RankInfoNCE+SubJitter'
+SW_UNI2: str = 'slidewin@bf16:uni2:SlidingWindow::cls_avg-expedge+mean'
+WV_UNI2: str = 'winembed@bf16:uni2:WinEmbed::cls_avg-expedge+vit1024-RankInfoNCE+SubJitter'
 SW_XP2: str = 'slidewin:Uni2CoAE+xP2:SlidingWindow::cls-expedge+mean'
 WV_XP2: str = 'winembed:Uni2CoAE+xP2:WinEmbed::cls-expedge+vit1024-RankInfoNCE+SubJitter'
 
