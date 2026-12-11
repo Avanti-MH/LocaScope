@@ -164,9 +164,10 @@ class Placed:
     extra: Dict[str, str] = field(default_factory=dict)      # extra queries.tsv columns of the photo (tile256: none)
 
 
-def place_photo(slide: str, index: int, row: pd.Series, files: Dict[int, Path], chain: List[HSource], reader: SlideReader) -> Union[PlacedPhoto, str]:
-    """The photo's geometry on its own level (the checklist row's level and ds): the first homography of the chain that puts the photo's centre within `SAME_PX`
-    of the confirmed place, whose box reads and that correlates with its scan (invH) by what its source requires. A reason string says why there is none."""
+def place_photo(slide: str, index: int, row: pd.Series, files: Dict[int, Path], chain: List[HSource], reader: SlideReader) -> Union[Tuple[PlacedPhoto, int, float], str]:
+    """`(photo, level, ds)`: the photo's geometry on the level nearest its own magnification (`scan_read`), by the first homography of the chain that puts the photo's
+    centre within `SAME_PX` of the confirmed place, whose box reads and that correlates with its scan (invH) by what its source requires. A reason string says why there
+    is none."""
     path: Optional[Path] = files.get(index)
     if path is None:
         return 'no photo file'
@@ -183,14 +184,17 @@ def place_photo(slide: str, index: int, row: pd.Series, files: Dict[int, Path], 
             if math.hypot(centre[0] - float(row['x0']), centre[1] - float(row['y0'])) > SAME_PX:
                 why = 'H off the confirmed place'
                 continue
-            geo: Optional[PhotoGeometry] = photo_geometry(real, c.h_l0, centre, reader, int(row['level']), float(row['ds']), BOX_MARGIN)
+            level: int
+            ds: float
+            level, ds = scan_read(c.h_l0, w_img, h_img, reader)
+            geo: Optional[PhotoGeometry] = photo_geometry(real, c.h_l0, centre, reader, level, ds, BOX_MARGIN)
             if geo is None:
                 why = 'box does not read'
                 continue
             if geo.ncc < c.min_ncc:
                 why = 'low ncc'
                 continue
-            return PlacedPhoto(index, real, geo, c.origin, c.h_l0)
+            return PlacedPhoto(index, real, geo, c.origin, c.h_l0), level, ds
     return why
 
 
@@ -666,11 +670,15 @@ class ChecklistPlacer:
                 left.append((slide, index, 'not confirmed'))
                 continue
             row: pd.Series = ck.loc[index]
-            got: Union[PlacedPhoto, str] = place_photo(slide, index, row, files, self.chain, reader)
+            got: Union[Tuple[PlacedPhoto, int, float], str] = place_photo(slide, index, row, files, self.chain, reader)
             if isinstance(got, str):
                 left.append((slide, index, got))
             else:
-                placed.append(Placed(got, slide, int(row['level']), float(row['ds']), self.info[(slide, index)][0], self.info[(slide, index)][1]))
+                photo: PlacedPhoto
+                level: int
+                ds: float
+                photo, level, ds = got
+                placed.append(Placed(photo, slide, level, ds, self.info[(slide, index)][0], self.info[(slide, index)][1]))
         return placed, left
 
     def upstream(self, slides: Sequence[str]) -> Dict[str, str]:
@@ -898,6 +906,8 @@ def query_topleft(qs: pd.DataFrame) -> np.ndarray:
 
 
 #: a query whose photo scale `s` (level px a photo px) is below this has a photo that is not at the magnification of the level it is recorded at: no report reads it
+# TODO: remove this filter (`MIN_LEVEL_SCALE`, `reported()`) once every set on disk takes its level from the homography (`place_photo`) and has been scored on it.
+#       Rebuild the set AND score it with `fresh`: `set_id` does not see the level, so `resume` reuses the scores made at the old one.
 MIN_LEVEL_SCALE: float = 0.65
 
 
