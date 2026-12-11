@@ -104,8 +104,8 @@ class EvalSetConfig(IdentifiedConfig):
 
 
 EVALSETS: Dict[str, EvalSetConfig] = {
-    'tile256': EvalSetConfig(),
-    'fov': EvalSetConfig(mode='fov', picker='whole-photo', radii=(16, 32, 64, 96, 128, 256)),
+    'tile256': EvalSetConfig(picker='most-keypoints', mask='hest_ft'),
+    'fov': EvalSetConfig(mode='fov', picker='whole-photo', mask='hest_ft', radii=(16, 32, 64, 96, 128, 256)),
     'plism256': EvalSetConfig(placer='plism-at2', slide_dataset='plism', photos='@plism-photo1560', groups='plism-phone', dedupe_key='device',
                               place_rule='all-devices', frame_job='ExpPlismAt2Frame', frame_photos='@plism-at2-260',
                               frame_stage2='slidewin-uni2-cls-avg-edge1024-mean-*'),
@@ -249,7 +249,7 @@ class Picked:
 
 
 Picker = Callable[[Placed, List[Any], TissueMask, SlideReader, EvalSetConfig], Union[Picked, str]]
-TILE_PICKERS: Dict[str, Picker] = {}      # 'centre-first' (tile) | 'whole-photo' (fov)
+TILE_PICKERS: Dict[str, Picker] = {}      # 'centre-first' (tile) | 'most-keypoints' (tile) | 'whole-photo' (fov)
 
 
 def h_dims(geo: PhotoGeometry, hw: Tuple[int, int], tile: int) -> Tuple[int, int]:
@@ -276,18 +276,29 @@ def h_dims(geo: PhotoGeometry, hw: Tuple[int, int], tile: int) -> Tuple[int, int
     return best[1], best[2]
 
 
-@register(TILE_PICKERS, 'centre-first')
-def pick_centre_first(p: Placed, regions: List[Any], mask: TissueMask, reader: SlideReader, cfg: EvalSetConfig) -> Union[Picked, str]:
-    """The tile centred on the photo first, then the photo grid's tiles nearest the centre: the first whose tile lies in the photo's valid area, whose H tile is
-    covered, whose place lies wholly in one region, on the mask, with a scan tile there. The reason of the last tile tried is the photo's if none does."""
-    photo: PlacedPhoto = p.photo
+def keypoint_count(sift: cv2.SIFT, rgb: np.ndarray) -> int:
+    """The number of SIFT keypoints of an RGB image."""
+    return len(sift.detect(cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY), None))
+
+
+def tile_order(photo: PlacedPhoto) -> List[Tuple[int, int]]:
+    """The candidate tiles (top-left y, x; photo px) of a photo: the tile centred on it first, then the photo grid's tiles nearest the centre."""
     geo: PhotoGeometry = photo.geo
     h_img: int = photo.real.shape[0]
     w_img: int = photo.real.shape[1]
     cy0: int
     cx0: int
     cy0, cx0 = centre_tile(h_img, w_img)
-    order: List[Tuple[int, int]] = [(cy0, cx0)] + sorted(photo_grid(geo.hb, h_img, w_img, geo.valid), key=lambda t: (t[0] - cy0) ** 2 + (t[1] - cx0) ** 2)
+    return [(cy0, cx0)] + sorted(photo_grid(geo.hb, h_img, w_img, geo.valid), key=lambda t: (t[0] - cy0) ** 2 + (t[1] - cx0) ** 2)
+
+
+def first_passing_tile(p: Placed, order: List[Tuple[int, int]], regions: List[Any], mask: TissueMask, reader: SlideReader, cfg: EvalSetConfig) -> Union[Picked, str]:
+    """The first tile of `order` that lies in the photo's valid area, whose H tile is covered, whose place lies wholly in one region, on the mask, with a scan tile
+    there. The reason of the last tile tried is the photo's if none does."""
+    photo: PlacedPhoto = p.photo
+    geo: PhotoGeometry = photo.geo
+    h_img: int = photo.real.shape[0]
+    w_img: int = photo.real.shape[1]
     why: str = 'no valid tile'
     half: float = TILE / 2.0
     y: int
@@ -318,6 +329,33 @@ def pick_centre_first(p: Placed, regions: List[Any], mask: TissueMask, reader: S
         rows_h, cols_h = h_dims(geo, (h_img, w_img), TILE)
         return Picked(p, float(y), float(x), float(raw.cy), float(raw.cx), rg, frac, 0, 0, rows_h, cols_h)
     return why
+
+
+@register(TILE_PICKERS, 'centre-first')
+def pick_centre_first(p: Placed, regions: List[Any], mask: TissueMask, reader: SlideReader, cfg: EvalSetConfig) -> Union[Picked, str]:
+    """The passing tile (`first_passing_tile`) tried from the photo's centre outwards."""
+    return first_passing_tile(p, tile_order(p.photo), regions, mask, reader, cfg)
+
+
+@register(TILE_PICKERS, 'most-keypoints')
+def pick_most_keypoints(p: Placed, regions: List[Any], mask: TissueMask, reader: SlideReader, cfg: EvalSetConfig) -> Union[Picked, str]:
+    """The passing tile (`first_passing_tile`) tried from the most SIFT keypoints on the photo to the fewest; tiles with as many stay centre first."""
+    real: np.ndarray = p.photo.real
+    h_img: int = real.shape[0]
+    w_img: int = real.shape[1]
+    sift: cv2.SIFT = cv2.SIFT_create()
+
+    def count(t: Tuple[int, int]) -> int:
+        """-1 for a tile that leaves the photo: it has no pixels to count and goes last."""
+        y: int
+        x: int
+        y, x = t
+        if y < 0 or x < 0 or y + TILE > h_img or x + TILE > w_img:
+            return -1
+        return keypoint_count(sift, real[y:y + TILE, x:x + TILE])
+
+    order: List[Tuple[int, int]] = sorted(tile_order(p.photo), key=lambda t: -count(t))
+    return first_passing_tile(p, order, regions, mask, reader, cfg)
 
 
 @register(TILE_PICKERS, 'whole-photo')
@@ -906,8 +944,7 @@ def query_topleft(qs: pd.DataFrame) -> np.ndarray:
 
 
 #: a query whose photo scale `s` (level px a photo px) is below this has a photo that is not at the magnification of the level it is recorded at: no report reads it
-# TODO: remove this filter (`MIN_LEVEL_SCALE`, `reported()`) once every set on disk takes its level from the homography (`place_photo`) and has been scored on it.
-#       Rebuild the set AND score it with `fresh`: `set_id` does not see the level, so `resume` reuses the scores made at the old one.
+# TODO: remove this filter (`MIN_LEVEL_SCALE`, `reported()`) once `tile256` and `fov` are rebuilt and scored.
 MIN_LEVEL_SCALE: float = 0.65
 
 

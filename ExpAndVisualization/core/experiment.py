@@ -29,7 +29,7 @@ from ExpAndVisualization.core.card.stats import QUERY_COLUMNS, per_query, per_tw
 from ExpAndVisualization.core.card.tables import TABLES, TableSpec, table_name, write_tables
 from ExpAndVisualization.core.contract import TILE
 from ExpAndVisualization.core.evalsets.context import read_tiles
-from ExpAndVisualization.core.evalsets.sets import MIN_LEVEL_SCALE, EvalSet, query_topleft
+from ExpAndVisualization.core.evalsets.sets import MIN_LEVEL_SCALE, EvalSet, keypoint_count, query_topleft
 from ExpAndVisualization.core.figures import FIGURES, FigureSpec
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORE_CACHE
 from ExpAndVisualization.core.registry import register
@@ -328,7 +328,7 @@ def content_of(es: EvalSet, places: Mapping[str, CellPlaces]) -> Content:
             tiles: np.ndarray
             ok: np.ndarray
             _, tiles, ok = next(read_tiles(reader, places[cell].query_tl[qi:qi + 1], int(q['level']), float(q['ds']), TILE))
-            seen[(cell, qi)] = len(sift.detect(cv2.cvtColor(tiles[0], cv2.COLOR_RGB2GRAY), None)) if ok[0] else 0
+            seen[(cell, qi)] = keypoint_count(sift, tiles[0]) if ok[0] else 0
         return seen[(cell, qi)]
 
     return content
