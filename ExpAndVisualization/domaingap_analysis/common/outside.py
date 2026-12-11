@@ -286,7 +286,9 @@ GAP_INK: Dict[str, str] = {'fm:uni2-cls_avg': '#000000', 'fm:gigapath-cls_avg': 
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-vnceonly:cls': '#0d47a1',     # CoAE xV, blue
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wpool0-vnce:cls': '#e67700',  # CoAE RV2, orange
                            'coae:large-mix-vref-sims-bench+bench-real-uni2-wrecon0-vnce-wvnce1:cls': '#2e7d32',   # CoAE xPV2.weightV1, dark green
-                           'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#5d3a1a'}         # CoAE RPV2, dark brown
+                           'coae:large-mix-vref-sims-bench+bench-real-uni2-vnce:cls': '#5d3a1a',         # CoAE RPV2, dark brown
+                           'fullscan:ds8': '#00838f', 'fullscan:ds4': '#1a237e',                         # the exhaustive scans of S4, one colour a read scale
+                           'fullscan:ds2': '#880e4f', 'fullscan:ds1': '#33691e'}
 Z_FILLED_LABEL: str = 'with V'                        # z_plane: the fill of a mark (`FigureSpec.marked`): the encoder's recipe has the V (view contrast) term
 Z_HOLLOW_LABEL: str = 'without V'
 Z_PLANE_HEIGHT_IN: float = 3.40                       # z_plane: a square axes and the legend under it, on a half-width page

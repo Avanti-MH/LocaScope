@@ -35,6 +35,7 @@ FOLDERS: Dict[str, str] = {
     'S_phasetiles': 'S/1_phasetiles_search',                    # not in the story
     'S2_routes': 'S/2_routes',
     'S3_ladder': 'S/3_ladder',
+    'S4_pipeline': 'S/4_pipeline',
     'X1_head_scan': 'X/1_head_scan',                            # not in the story: X_stain.py
     'X2_head_photo': 'X/2_head_photo',
     'M1Real': 'M1Real',

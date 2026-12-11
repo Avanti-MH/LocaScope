@@ -14,14 +14,14 @@ from ExpAndVisualization.tests.harness import Checks
 def report_names() -> Set[str]:
     """Every name a story program writes a report folder under (the experiments of each program, and the report of its own: S_phasetiles)."""
     return ({A_phenomenon.EXPERIMENT.name, A_phenomenon.TABLE_NAME, M1_real.EXPERIMENT.name, B_intervention.CARD.name, B_intervention.CAUSE.name, S_phasetiles.NAME,
-            S_phasetiles.ROUTES_NAME, S_phasetiles.LADDER_NAME}
+            S_phasetiles.ROUTES_NAME, S_phasetiles.LADDER_NAME, S_phasetiles.PIPELINE_NAME}
             | set(D_coae.TABLE_NAMES.values()) | set(C_signals.NAMED) | set(D_coae.NAMED) | set(X_stain.NAMED))
 
 
 def programs() -> Dict[str, Set[str]]:
     """Step letter -> the report names its program writes (M1Real is not a step)."""
     return {'A': {A_phenomenon.EXPERIMENT.name, A_phenomenon.TABLE_NAME}, 'B': {B_intervention.CARD.name, B_intervention.CAUSE.name}, 'C': {n for n in C_signals.NAMED if not n.startswith('XC')},
-            'XC': {n for n in C_signals.NAMED if n.startswith('XC')}, 'D': set(D_coae.NAMED) | set(D_coae.TABLE_NAMES.values()),'S': {S_phasetiles.NAME, S_phasetiles.ROUTES_NAME, S_phasetiles.LADDER_NAME}, 'X': set(X_stain.NAMED)}
+            'XC': {n for n in C_signals.NAMED if n.startswith('XC')}, 'D': set(D_coae.NAMED) | set(D_coae.TABLE_NAMES.values()),'S': {S_phasetiles.NAME, S_phasetiles.ROUTES_NAME, S_phasetiles.LADDER_NAME, S_phasetiles.PIPELINE_NAME}, 'X': set(X_stain.NAMED)}
 
 
 def inside(a: str, b: str) -> bool:

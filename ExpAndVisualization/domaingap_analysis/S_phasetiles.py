@@ -17,6 +17,8 @@ Nothing is scored here: the RealTest caches already hold every number, and `core
 
 Two more tables are counted the same way and written to their own folders: `S2_routes` (the found rate of four routes, the seconds a photo from the cache's `t_s` (different nodes) and the map
 size a slide from `results/measurements/map_size.tsv`, TODO until that file has the row) and `S3_ladder` (UNI2 and CoAE xP2 under slidewin, WinConv and WinViT vit1024).
+`S4_pipeline` (`common/pipeline_cost.py`, `tables/S4_pipeline.tsv`) writes whole pipelines' found rate against the candidates and the seconds a photo: two figures (the
+main one, the ablation), table.md, table_pipeline.tex and arms.tsv.
 
 Conditions to state with the numbers: phasetiles searches the level stage 1 gives; the times are the cache's `t_s`, taken on different nodes in different jobs. If C's winner is not (8, 24)
 the extra line comes from one more screening run (-J ExpRealTest, STAGE2=phasetiles:localphase EXTRA="--stage2-freqs <f...>"), a validation, not a choice on real photos.
@@ -40,6 +42,7 @@ from ExpAndVisualization.core import figure_check, measurements, page, screen_la
 from ExpAndVisualization.core.figures import CURVE_MARKER_PX, INK_SOFT, LEGEND_COLUMNS, PX, mark, marker_style      # noqa: E402
 from ExpAndVisualization.core.screen_layouts import render                                 # noqa: E402
 from ExpAndVisualization.core.screening import Found, Key, Line, Population, measure                    # noqa: E402
+from ExpAndVisualization.domaingap_analysis.common import pipeline_cost                                # noqa: E402
 from ExpAndVisualization.domaingap_analysis.common.layout import report_dir                             # noqa: E402
 
 NAME: str = 'S_phasetiles'
@@ -48,6 +51,8 @@ ROUTES_NAME: str = 'S2_routes'
 LADDER_NAME: str = 'S3_ladder'
 ROUTES_TABLE: Path = Path(__file__).parent / 'tables' / f'{ROUTES_NAME}.tsv'
 LADDER_TABLE: Path = Path(__file__).parent / 'tables' / f'{LADDER_NAME}.tsv'
+PIPELINE_NAME: str = 'S4_pipeline'
+PIPELINE_TABLE: Path = Path(__file__).parent / 'tables' / f'{PIPELINE_NAME}.tsv'
 
 RowKey = Tuple[str, str]                                           # (row, col) of a line of the table file
 PHASE: RowKey = ('phasetiles localphase (8, 24)', 'screening list')
@@ -175,6 +180,7 @@ def main() -> int:
     routes = measurements.attach(routes, 'map_size')
     render(routes, pops, ('routes', 'long', 'time'), report_dir(ROUTES_NAME), ROUTES_NAME)
     rc = max(rc, screen_layouts.screen_report(LADDER_TABLE, report_dir(LADDER_NAME), ('grid', 'long', 'time'), LADDER_NAME))
+    rc = max(rc, pipeline_cost.report(PIPELINE_TABLE, report_dir(PIPELINE_NAME), PIPELINE_NAME))
     return rc
 
 

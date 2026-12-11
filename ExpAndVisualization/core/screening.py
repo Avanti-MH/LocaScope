@@ -44,6 +44,9 @@ summed) and the windows checked, a photo; means over the photos. stage 3 1 worke
 mean over the photos: the estimate of ONE worker that confirms the candidates one after the other, no parallelism (a FullScan's stage 3 is
 its scan; an output without `check_s` gives nan). total = stage 1 + stage 2 search + stage 3 (a missing stage counts 0); total 1 worker uses
 the 1-worker stage 3. The map build is not in them (stage 2 is the search with the map built).
+`windows_listed` = the rows of the photo's stage 2 list (N), a mean over the photos. `windows_expected` = the checks expected when the whole list is gone through in an
+order that does not know the place: (N + 1) / 2 for a found photo, N for one not found; a mean. `read_mp` = the photo's `read_px` summed over its checked rows, in
+megapixels, a mean (an output without `read_px` gives nan).
 
 Output: `measure(table)` = the long table (LONG_COLUMNS, one line per table line, every number; `ran` / `needed` = the photos the entry ran of those its
 sample needs / needs, `SAMPLES`) and the population of each dataset the file uses.
@@ -205,15 +208,20 @@ def find_cache(pinned: str, s1: str, s2: str, s3: str, sample: str, seg: str, pe
 
 
 def read_lines(path: Path) -> List[Line]:
-    t: pd.DataFrame = pd.read_csv(path, sep='\t', dtype=str).fillna('')
+    """The lines of the table file `path` (`lines_of`)."""
+    return lines_of(pd.read_csv(path, sep='\t', dtype=str).fillna(''), str(path))
+
+
+def lines_of(t: pd.DataFrame, source: str) -> List[Line]:
+    """The lines of a table frame (the table file's columns, all str, '' for empty); `source` names where it comes from in the messages."""
     need: List[str] = ['row', 'col', 'stage3', 's2', 's3']
     miss: List[str] = [c for c in need if c not in t.columns]
     if miss:
-        raise SystemExit(f'{path}: the columns {miss} are missing (need {need}; optional cache, s1, parts, sample, seg, dataset, pending, ranked)')
+        raise SystemExit(f'{source}: the columns {miss} are missing (need {need}; optional cache, s1, parts, sample, seg, dataset, pending, ranked)')
     lines: List[Line] = []
     r: pd.Series
     for _, r in t.iterrows():
-        what: str = f'{path}: line {r["row"]!r} | {r["col"]!r}'
+        what: str = f'{source}: line {r["row"]!r} | {r["col"]!r}'
         dataset: str = str(r.get('dataset', '')) or DEFAULT_DATASET
         if dataset not in DATASETS:
             raise SystemExit(f'{what}: dataset {dataset!r} is not in {sorted(DATASETS)}')
@@ -236,12 +244,12 @@ def read_lines(path: Path) -> List[Line]:
     for line in lines:
         unknown: List[str] = [p for p in line.parts.split(',') if p and p not in PARTS]
         if unknown:
-            raise SystemExit(f'{path}: row {line.row!r}: parts {unknown} are not in {PARTS}')
+            raise SystemExit(f'{source}: row {line.row!r}: parts {unknown} are not in {PARTS}')
         if row_parts.setdefault(line.row, line.parts) != line.parts:
-            raise SystemExit(f'{path}: row {line.row!r} gives different parts on its lines ({row_parts[line.row]!r} and {line.parts!r})')
+            raise SystemExit(f'{source}: row {line.row!r} gives different parts on its lines ({row_parts[line.row]!r} and {line.parts!r})')
     samples: List[str] = sorted({ln.sample for ln in lines})
     if len(samples) > 1:
-        raise SystemExit(f'{path}: lines of the samples {samples}: a table file counts one sample (one population)')
+        raise SystemExit(f'{source}: lines of the samples {samples}: a table file counts one sample (one population)')
     return lines
 
 
@@ -371,13 +379,17 @@ def coverage(f: Found, pop: Population, sample: str) -> Tuple[int, int]:
 # ── the time of each stage (from the cache) ─────────────────────────────────────────────────────────────────────────────────────────
 
 def time_of(f: Found, s2: str, listed: Set[Key]) -> Dict[str, float]:
-    """Means over the listed photos the entry holds: stage 1 t_s, stage 2 t_s (a photo), stage 3 summed t_s and windows checked (a photo)."""
+    """Means over the listed photos the entry holds: stage 1 t_s, stage 2 t_s (a photo), stage 3 summed t_s and windows checked (a photo), the rows of the stage 2 list,
+    the expected checks of an order that does not know the place, and the MP stage 3 read."""
     t1: List[float] = []
     t2: List[float] = []
     builds: List[float] = []                                                            # a slide: the map build (its first photo minus the median)
     t3: List[float] = []
     t3_serial: List[float] = []                                                         # a photo: its checked windows' check_s summed (one worker)
     n3: List[float] = []
+    n2: List[float] = []                                                                # a photo: the rows of its stage 2 list
+    expected: List[float] = []                                                          # a photo: the expected checks of a place-blind order of that list
+    mp: List[float] = []                                                                # a photo: its checked windows' read_px summed, in MP
     slide: str
     stage3: Path
     for slide, stage3 in f.stage3_dirs:
@@ -389,20 +401,32 @@ def time_of(f: Found, s2: str, listed: Set[Key]) -> Dict[str, float]:
         if s1_file.is_file():
             d1: pd.DataFrame = keep(pd.read_csv(s1_file, usecols=['index', 't_s']))
             t1 += d1.groupby('index')['t_s'].first().tolist()
-        whole2: pd.Series = pd.read_csv(stage2_dir / f'output_{s2}.csv', usecols=['index', 't_s']).groupby('index', sort=False)['t_s'].first()
+        g2: Any = pd.read_csv(stage2_dir / f'output_{s2}.csv', usecols=['index', 't_s']).groupby('index', sort=False)   # a row a candidate of a photo's list
+        whole2: pd.Series = g2['t_s'].first()
+        i: Any
+        rows: int
+        for i, rows in g2.size().items():
+            key: Key = (slide, int(i))
+            if key in listed:
+                n2.append(float(rows))
+                expected.append((rows + 1) / 2 if key in f.rank else float(rows))          # found: the place is anywhere in the order; not found: every row is checked
         if len(whole2) > 1:                         # the slide's first photo also builds the map: its excess over the median is the map build
             builds.append(float(whole2.iloc[0] - whole2.iloc[1:].median()))
         first: Any = whole2.index[0]
         t2 += [float(v) for i, v in whole2.items() if i != first and (slide, int(i)) in listed]   # the search alone (the map built)
         out3: Path = stage3 / f'output_{f.stage3_name}.csv'
-        has_check: bool = 'check_s' in pd.read_csv(out3, nrows=0).columns              # an output without check_s has no one-worker time
-        cols3: List[str] = ['index', 't_s', 'check_s'] if has_check else ['index', 't_s']
+        names3: List[str] = list(pd.read_csv(out3, nrows=0).columns)
+        has_check: bool = 'check_s' in names3                                          # an output without check_s has no one-worker time
+        has_read: bool = 'read_px' in names3                                           # an output without read_px has no read MP
+        cols3: List[str] = ['index', 't_s'] + [c for c, has in (('check_s', has_check), ('read_px', has_read)) if has]
         d3: pd.DataFrame = keep(pd.read_csv(out3, usecols=cols3))
         g3: Any = d3.groupby('index')['t_s']
         t3 += g3.first().tolist()                                                 # the photo's stage 3 wall time, repeated on every checked row
         n3 += g3.size().tolist()
         if has_check:
             t3_serial += d3.groupby('index')['check_s'].sum().tolist()            # the photo's checks one after the other
+        if has_read:
+            mp += (d3.groupby('index')['read_px'].sum() / 1e6).tolist()
     mean: Callable[[List[float]], float] = lambda v: float(np.nanmean(v)) if v else float('nan')
     med: Callable[[List[float]], float] = lambda v: float(np.nanmedian(v)) if v else float('nan')
     t1_mean: float = mean(t1)
@@ -412,7 +436,7 @@ def time_of(f: Found, s2: str, listed: Set[Key]) -> Dict[str, float]:
     head: float = (0.0 if np.isnan(t1_mean) else t1_mean) + (0.0 if np.isnan(t2_med) else t2_med)   # stages 1 + 2 (a missing stage counts 0)
     return {'t_stage1_s': t1_mean, 't_stage2_search_s': t2_med, 't_map_build_s': mean(builds), 't_stage3_s': t3_mean,
             't_stage3_serial_s': t3_serial_mean, 't_total_s': head + t3_mean, 't_total_serial_s': head + t3_serial_mean,
-            'windows_checked': mean(n3), 'timed_photos': len(t3)}
+            'windows_checked': mean(n3), 'windows_listed': mean(n2), 'windows_expected': mean(expected), 'read_mp': mean(mp), 'timed_photos': len(t3)}
 
 
 def line_found(line: Line) -> Tuple[str, Found]:
@@ -431,7 +455,7 @@ ID_COLUMNS: Tuple[str, ...] = ('row', 'col', 'stage3', 'parts', 'dataset', 'seg'
 RATE_COLUMNS: Tuple[str, ...] = ('found', 'rate', 'lo95', 'hi95')
 RANK_COLUMNS: Tuple[str, ...] = tuple(f'R@{k}' for k in KS)
 TIME_COLUMNS: Tuple[str, ...] = ('t_stage1_s', 't_stage2_search_s', 't_map_build_s', 't_stage3_s', 't_stage3_serial_s', 't_total_s', 't_total_serial_s',
-                                 'windows_checked', 'timed_photos')
+                                 'windows_checked', 'windows_listed', 'windows_expected', 'read_mp', 'timed_photos')
 TAIL_COLUMNS: Tuple[str, ...] = ('slides', 'ran', 'needed', 'stage2_entry', 'stage3_entry')
 #: the columns of long.tsv, in order: the one contract between the counting and the layouts
 LONG_COLUMNS: Tuple[str, ...] = ID_COLUMNS + RATE_COLUMNS + RANK_COLUMNS + TIME_COLUMNS + TAIL_COLUMNS
@@ -461,8 +485,12 @@ def line_numbers(line: Line, pop: Population) -> Dict[str, object]:
 
 
 def measure(table: Path) -> Tuple[pd.DataFrame, Dict[str, Population]]:
-    """Every line of the table file counted: the long table (LONG_COLUMNS, a line a row, in file order) and the population of each dataset the file uses."""
-    lines: List[Line] = read_lines(table)
+    """Every line of the table file counted (`measure_lines`)."""
+    return measure_lines(read_lines(table))
+
+
+def measure_lines(lines: List[Line]) -> Tuple[pd.DataFrame, Dict[str, Population]]:
+    """Every line counted: the long table (LONG_COLUMNS, a line a row, in the order given) and the population of each dataset the lines use."""
     pops: Dict[str, Population] = {d: DATASETS[d].population(lines) for d in dict.fromkeys(ln.dataset for ln in lines)}
     rows: List[Dict[str, object]] = []
     line: Line
