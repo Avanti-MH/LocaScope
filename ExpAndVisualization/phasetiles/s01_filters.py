@@ -54,6 +54,7 @@ SPACE_SPAN: float = 2.0                          # figure 4 shows each band to +
 CHECK_TOL: float = 1e-5                          # the largest |difference| allowed between this script's unit vectors and the repo's
 SEED: int = 0                                    # the test image of the check
 ROW_OFFSET_PT: float = 4.0                       # a row label's distance left of its panel, points (figures 4 and 5: the panel has no tick labels)
+FY_LABEL_PAD_PT: float = -6.0                    # figure 3: the f_y label stands close to its ticks, clear of the row's name left of it
 FREQ_ROW_OFFSET_PT: float = YAXIS_IN * 72.0      # the same in figure 3, where the lower left panel keeps its tick labels and its axis label
 IMPULSE_GAP_IN: float = 0.4                      # figure 4: the room between its columns, for the profile's y tick labels
 LEGEND_BAND_IN: float = 0.25                     # the band under a picture grid that holds a figure legend
@@ -184,7 +185,8 @@ def fig_frequency_plane(out: Path) -> Path:
             ax[i][j].set_aspect('equal')
             page.function_image(ax[i][j])
             if i == nb - 1 and j == 0:
-                ax[i][j].set(xlabel=r'$f_x$', ylabel=r'$f_y$')
+                ax[i][j].set_xlabel(r'$f_x$')
+                ax[i][j].set_ylabel(r'$f_y$', labelpad=FY_LABEL_PAD_PT)
             else:
                 ax[i][j].tick_params(labelbottom=False, labelleft=False)
         ax[i][0].annotate(rf'$f_0 = {f0:g}$', xy=(0.0, 0.5), xycoords='axes fraction', xytext=(-FREQ_ROW_OFFSET_PT, 0.0), textcoords='offset points',

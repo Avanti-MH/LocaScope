@@ -274,7 +274,7 @@ def tolerance_figure(pq: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
         if xr is not None:
             ax.axvline(xr, color=REFERENCE, ls=':', lw=0.8, zorder=0)
         ax.set_xticks([x for _, x, _ in pts])
-        ax.set_xticklabels([f'{x:g}' for _, x, _ in pts])
+        ax.set_xticklabels([f'{x:.2g}' for _, x, _ in pts])
         ax.set_ylim(0.0, 1.02)
         ax.set_xlabel(axis.xlabel)
         page.percent_axis(ax)

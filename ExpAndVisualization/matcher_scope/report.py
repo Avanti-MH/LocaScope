@@ -151,7 +151,7 @@ def label_panels(grid: List[List[Axes]], regime: str) -> None:
 
 def set_ticks(ax: Axes, regime: str, ks: List[int]) -> None:
     ax.set_xticks(ks)
-    ax.set_xticklabels([HEAD_X[regime][0](k) for k in ks], fontsize=page.SMALL_PT)
+    ax.set_xticklabels([HEAD_X[regime][0](k) for k in ks], fontsize=page.SMALL_PT, rotation=45, ha='right', rotation_mode='anchor')
 
 
 def plot_time_memory(pts: pd.DataFrame, regime: str, stem: Path) -> None:

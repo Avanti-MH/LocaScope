@@ -22,6 +22,7 @@ from matplotlib.axes import Axes                                                
 from matplotlib.figure import Figure                                                 # noqa: E402
 from matplotlib.lines import Line2D                                                  # noqa: E402
 from matplotlib.patches import Rectangle                                             # noqa: E402
+from matplotlib.transforms import Bbox                                               # noqa: E402
 import numpy as np                                                                   # noqa: E402
 import pandas as pd                                                                  # noqa: E402
 
@@ -33,7 +34,7 @@ from locascope.core.tiles.PatchingLib import PatchGrid                          
 from ExpAndVisualization.core.figures import marker_style                              # noqa: E402
 from ExpAndVisualization.core import figure_check, page                              # noqa: E402
 from ExpAndVisualization.core.figure_check import in_view                            # noqa: E402
-from ExpAndVisualization.core.picture_grid import LABEL_IN, TICK_IN, PictureGrid, picture_grid   # noqa: E402
+from ExpAndVisualization.core.picture_grid import LABEL_IN, TICK_IN, YAXIS_IN, PictureGrid, picture_grid   # noqa: E402
 from ExpAndVisualization.phasetiles import demo                                      # noqa: E402
 from ExpAndVisualization.phasetiles.demo import CFG, Pick                            # noqa: E402
 
@@ -88,6 +89,9 @@ def fig_score_map(out: Path, p: Pick, w: Dict[str, Any], rows: pd.DataFrame) -> 
                                   aspects=[[float(d.shape[0]) / float(d.shape[1]), 1.0, None]], legend_in=LEGEND_BAND_IN)
     fig: Figure = g.fig
     ax: List[Axes] = g.axes[0]
+    box: Bbox = ax[2].get_position()
+    room: float = YAXIS_IN / float(fig.get_size_inches()[0])                      # (c) has its own y axis: room for it right of (b)'s colourbar
+    ax[2].set_position((box.x0 + room, box.y0, box.width - room, box.height))
     j: int
     for j in range(2):
         im = ax[j].imshow(d, cmap='viridis', extent=ext)

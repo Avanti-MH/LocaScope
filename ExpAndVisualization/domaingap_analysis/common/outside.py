@@ -267,7 +267,7 @@ def null_band(f: pd.DataFrame, w: np.ndarray) -> Tuple[float, float, float]:
 # files at report time (the twin file of the feature for x, its pool file for y), on the same queries.
 
 PHOTO_MARKER: str = '^'                                  # the real photo is a triangle in every figure that does not use the shape for the model
-PHOTO_PX: float = 12.0
+PHOTO_PX: float = 9.0
 GAP_EVALSET: str = 'tile256'
 GAP_MAIN: str = 'turn-known'                          # the recipe of the main figure: the turn is known, as in the `H` twin group (a ceiling condition); every feature has it
 GAP_RAW: str = 'realistic'                            # the recipe of the secondary figure (`photo:raw`: scale and turn unknown)

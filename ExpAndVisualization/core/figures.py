@@ -67,8 +67,8 @@ REFERENCE: str = '#8c8c8c'
 #: the marks are sized in pixels of a MARK_DPI raster: their size on paper is fixed, whatever resolution the figure is written at (locascope.core.FigureFile.FIGURE_DPI)
 MARK_DPI: float = 150.0
 PX: float = 72.0 / MARK_DPI                # one mark pixel in points
-MARKER_PX: float = 16.0                  # marker diameter (>= 8 px)
-CURVE_MARKER_PX: float = 12.0           # marker diameter on curves (shift, arms): many points share one line, so smaller than a scatter's population point
+MARKER_PX: float = 11.0                  # marker diameter (>= 8 px)
+CURVE_MARKER_PX: float = 8.0            # marker diameter on curves (shift, arms): many points share one line, so smaller than a scatter's population point
 CURVE_DODGE_PX: float = 1.2              # level px between the rows of one shift step, so the error bars of overlapping curves stay apart
 ERROR_PX: float = 1.5                    # error bar width
 ERROR_ALPHA: float = 0.7
