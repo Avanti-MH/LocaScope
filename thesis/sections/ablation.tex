@@ -11,20 +11,33 @@ a 95\% Wilson interval, R@K as a share of the 729 photos, stage 3 \cascade.
 
 \subsection{Stage 1: \texttt{knn} against prototype}
 \label{sec:ablation-stage1}
-\todo{knn vs prototype on real photos: level accuracy and the found rate with the same stage 2 / stage 3 (knn arm: needs run)}
+With the same stage 2 (\slidewin{} on UNI2) and stage 3, \texttt{knn} and the prototype head both find 1867 of the 2009
+photos (92.9\% [91.7, 94.0]); R@1 is 75.5\% against 76.5\%, and stage 1 takes 0.09 against 0.44\,s per photo.
+\todo{level accuracy of both on real photos; the same comparison on PLISM}
 \todo{figure: level accuracy of each stage 1 method on simulated photos}
 
 \subsection{Stage 2: \slidewin, \WinConv, \WinViT}
 \label{sec:ablation-stage2}
-On the FM's \texttt{cls\_avg}, the trained window encoders find fewer photos than the untrained window mean: \slidewin{}
-678 / 729 (93.0\% [90.9, 94.6]), \WinConv{} 645 / 729 (88.5\% [86.0, 90.6]), \WinViT{} 628 / 729 (86.1\% [83.4, 88.5])
-(\texttt{vit1024}); R@1 67.1\%, 49.0\%, 47.1\%.
-On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 433 / 729 (59.4\% [55.8, 62.9]), \WinConv{}
-699 / 729 (95.9\% [94.2, 97.1]), \WinViT{} 707 / 729 (97.0\% [95.5, 98.0]); R@1 39.0\%, 54.6\%, 76.3\%.
+On all 2009 photos (\Cref{tab:stage2}), the trained window encoders find fewer photos than the untrained window mean on the
+FM's \texttt{cls\_avg}: \slidewin{} 1867, \WinConv{} 1825, \WinViT{} 1774; R@1 76.5\%, 54.8\%, 50.8\%.
+On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 1279, \WinConv{} 1906, \WinViT{} 1918; R@1
+43.1\%, 66.0\%, 79.4\%.
 \begin{table}[H]
   \centering
-  \todo{table: \slidewin, \WinConv{} and \WinViT{} on the FM feature and on \CoAE{} xP2: found / 729 with 95\% interval, R@1, R@10, seconds per photo; the numbers of this section are to be re-measured}
-  \caption{Stage 2 search on the FM feature and on \CoAE{}~\texttt{xP2}: photos found of the 729 screening photos and R@K.}
+  \begin{tabular}{llrrrr}
+  \toprule
+  Feature & Search & Found (\%) [95\%] & R@1 (\%) & R@10 (\%) & s/photo \\
+  \midrule
+  UNI2 & \slidewin{} & 92.9 [91.7, 94.0] & 76.5 & 89.4 & 2.97 \\
+  UNI2 & \WinConv{} & 90.8 [89.5, 92.0] & 54.8 & 81.0 & 5.54 \\
+  UNI2 & \WinViT{} & 88.3 [86.8, 89.6] & 50.8 & 77.0 & 5.79 \\
+  \CoAE{} xP2 & \slidewin{} & 63.7 [61.5, 65.7] & 43.1 & 56.6 & 19.66 \\
+  \CoAE{} xP2 & \WinConv{} & 94.9 [93.8, 95.8] & 66.0 & 89.1 & 2.96 \\
+  \CoAE{} xP2 & \WinViT{} & 95.5 [94.5, 96.3] & 79.4 & 93.3 & 1.69 \\
+  \bottomrule
+  \end{tabular}
+  \caption{Stage 2 search on the FM feature and on \CoAE{}~\texttt{xP2}: found rate of the 2009 photos, R@K and seconds per
+  photo (1 GPU + 1 CPU, map prebuilt), \WinViT{} \texttt{vit512}, stage 3 \cascade.}
   \label{tab:stage2}
 \end{table}
 
@@ -48,7 +61,17 @@ The direct signal search \phasetiles{} finds 706 / 729 (96.8\% [95.3, 97.9]) aga
 \CoAE{} + \WinViT. Its stage 2 search takes 1.92\,s per photo against 0.29\,s.
 \begin{table}[H]
   \centering
-  \todo{table: \CoAE{} variants (xP2, RP2, RPV2, RV2, xV2) under \slidewin{} and \WinViT: found / 729 with 95\% interval and R@K; the numbers of this section are to be re-measured}
+  \begin{tabular}{lccc rr rr}
+  \toprule
+  & & & & \multicolumn{2}{c}{\slidewin{}} & \multicolumn{2}{c}{\WinViT{}} \\
+  Feature & $R$ & $P$ & $V$ & Found (\%) & R@1 (\%) & Found (\%) & R@1 (\%) \\
+  \midrule
+  UNI2 & & & & 93.0 & 67.1 & 86.2 & 46.0 \\
+  \texttt{xP2} & & \checkmark & & 59.4 & 39.0 & 97.1 & 75.9 \\
+  \texttt{xV2.weightV1} & & & \checkmark & 90.8 & 64.8 & 79.3 & 41.3 \\
+  \texttt{RP2} & \checkmark & \checkmark & & 53.1 & 34.0 & 96.7 & 74.8 \\
+  \bottomrule
+  \end{tabular}
   \caption{\CoAE{} ablation: training terms $R$, $P$, $V$ against the search head (untrained \slidewin, trained \WinViT{}
   \texttt{vit512}); photos found of the 729 screening photos and R@K.}
   \label{tab:coae}
@@ -67,9 +90,8 @@ With the same stage 2 lists, a single SIFT list (300 windows) and the \cascade{}
 706 and 707 of 729; \slidewin{} on UNI2 678 and 678), and the \cascade{} raises R@100 (96.7\% against 95.9\%; 93.0\% against
 89.4\%). The stage 3 time falls from 3.31 to 0.55\,s for ours and from 6.19 to 0.58\,s for \slidewin{} on UNI2, with 10.1
 against 4.8 and 27.9 against 6.4 windows checked.
-For the three deployed arms the single list takes 3.7\,s (ours, \texttt{vit512}), 6.2\,s (\slidewin{} UNI2) and 17.2\,s
-(\slidewin{} Prov-GigaPath) in stage 3 on 12 CPU cores. On all 2009 photos, ours finds 1819 with either list; each list finds one photo the
-other misses.
+On all 2009 photos with ours (\texttt{vit512}), the single list finds 1922 and the \cascade{} 1918, and the stage 3 time
+falls from 4.02 to 0.68\,s per photo (13.84 to 0.74\,s with one CPU worker), with 6.7 against 3.2 windows checked.
 \todo{\nccstop: stage 3 with and without early stopping (time and found); no result yet}
 Appendix~\ref{app:stage3} gives the read downsampling and box merging that the \cascade{} is built from.
 

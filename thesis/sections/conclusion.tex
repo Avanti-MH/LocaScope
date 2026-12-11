@@ -9,8 +9,7 @@ estimates the level; a window embedding retrieves candidates; SIFT, MAGSAC and a
 through a two-list cascade with early stopping. Training the window embedding contrastively on simulated photos improves it on simulations and
 lowers it on real photos, and calibrating the simulator to summary statistics does not close that gap. A target built
 from analysed signals of the scan (local phase, phase congruency, amplitude-weighted band-pass), learned on the kept FM by
-\CoAE{} and ranked by \WinViT, keeps its recall on real photos. On 2009 Ki67 photos the pipeline finds 1819, against 1903
-and 1701 for a brute-force SIFT scan at downsample 4 and 8; inside the searched region it finds 99.2\% against 99.6\%, about
+\CoAE{} and ranked by \WinViT, keeps its recall on real photos. On 2009 Ki67 photos the pipeline finds 1918 at 1.69\,s per photo, against 1903
+and 1701 for a brute-force SIFT scan at downsample 4 and 8; \todo{recount for the 1918 run} inside the searched region it finds 99.2\% against 99.6\%, about
 seven times faster than the downsample-4 scan.
 Open are the photos outside the tissue region, the stage 1 comparison, and other stains and microscopes.
-\todo{final numbers: found / 2009 and seconds per photo of the pipeline}

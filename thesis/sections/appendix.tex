@@ -42,7 +42,8 @@ finds as many as merging with \texttt{seed} at $\times2$ (663) at 0.71 instead o
 \label{app:latentmap}
 A variant of \slidewin{} compares latent maps instead of tile vectors: the map has 32 px cells, a tile is $8\times8$ cells,
 two tiles are compared by the cosine of their cell blocks, and each tile may move by up to $\pm96$ px before the window
-score is formed. \todo{results of the latent-map variant on the current stage 3: found / 729 and R@K}
+score is formed. On all 2009 photos with the \cascade{} it finds 1867 (92.9\%), as many as \slidewin{} on UNI2, with R@1 86.2\%, R@10
+89.8\%, R@30 91.2\% and R@100 92.8\%, at 5.89 against 2.97\,s per photo.
 
 \section{Earlier \CoAE{} studies and a negative result}
 \label{app:earlier}

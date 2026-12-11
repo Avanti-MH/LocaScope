@@ -21,8 +21,8 @@ amplitude-weighted band-pass image of the scan. A Co-figure Autoencoder (\CoAE) 
 trained on WSIs alone to produce, from a simulated photo, a pooled descriptor of these signals at the scan's place, and a
 contrastive window ranker (\WinViT) on top supplies discrimination. The pipeline estimates the pyramid level, retrieves
 candidate windows with \CoAE{} and \WinViT, and localizes the photo in them with SIFT, MAGSAC and an NCC test. On the 2009 Ki67 photos it
-finds 1819, against 1903 and 1701 for an exhaustive SIFT scan of the tissue at downsample 4 and 8; inside the searched
+finds 1918, against 1903 and 1701 for an exhaustive SIFT scan of the tissue at downsample 4 and 8; \todo{recount for the 1918 run} inside the searched
 tissue region it finds 1605 of 1618 photos against 1612 for the scan at downsample 4, at
-\todo{deploy table: s/photo} against \todo{deploy table: s/photo} seconds per photo.
+1.69 against \todo{\FullScan{} ds4 timed on the same machine} seconds per photo.
 Real photos never train a model or choose a setting, and all pipeline results are read with the photo's scale unknown.
 \end{abstract}
