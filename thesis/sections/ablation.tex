@@ -24,6 +24,7 @@ On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 127
 43.1\%, 66.0\%, 79.4\%.
 \begin{table}[H]
   \centering
+  \begin{adjustbox}{max width=\textwidth}
   \begin{tabular}{llrrrr}
   \toprule
   Feature & Search & Found (\%) [95\%] & R@1 (\%) & R@10 (\%) & s/photo \\
@@ -36,6 +37,7 @@ On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 127
   \CoAE{} xP2 & \WinViT{} & 95.5 [94.5, 96.3] & 79.4 & 93.3 & 1.69 \\
   \bottomrule
   \end{tabular}
+  \end{adjustbox}
   \caption{Stage 2 search on the FM feature and on \CoAE{}~\texttt{xP2}: found rate of the 2009 photos, R@K and seconds per
   photo (1 GPU + 1 CPU, map prebuilt), \WinViT{} \texttt{vit512}, stage 3 \cascade.}
   \label{tab:stage2}
@@ -61,6 +63,7 @@ The direct signal search \phasetiles{} finds 706 / 729 (96.8\% [95.3, 97.9]) aga
 \CoAE{} + \WinViT. Its stage 2 search takes 1.92\,s per photo against 0.29\,s.
 \begin{table}[H]
   \centering
+  \begin{adjustbox}{max width=\textwidth}
   \begin{tabular}{lccc rr rr}
   \toprule
   & & & & \multicolumn{2}{c}{\slidewin{}} & \multicolumn{2}{c}{\WinViT{}} \\
@@ -72,6 +75,7 @@ The direct signal search \phasetiles{} finds 706 / 729 (96.8\% [95.3, 97.9]) aga
   \texttt{RP2} & \checkmark & \checkmark & & 53.1 & 34.0 & 96.7 & 74.8 \\
   \bottomrule
   \end{tabular}
+  \end{adjustbox}
   \caption{\CoAE{} ablation: training terms $R$, $P$, $V$ against the search head (untrained \slidewin, trained \WinViT{}
   \texttt{vit512}); photos found of the 729 screening photos and R@K.}
   \label{tab:coae}

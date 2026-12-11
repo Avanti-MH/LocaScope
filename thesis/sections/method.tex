@@ -45,6 +45,7 @@ $\pm0.04$; the scale is drawn in 0.95--1.05 for \SimGeneric{} and in 1.08--1.16 
   \caption{Photometric ranges of the simulators. A range is drawn uniformly per photo; a single value is fixed.}
   \label{tab:sims}
   \footnotesize\setlength{\tabcolsep}{4pt}
+  \begin{adjustbox}{max width=\textwidth}
   \begin{tabular}{lccccc}
     \toprule
     & \SimGeneric & \SimLab & \SimLabMild & \SimLabStrong & \SimLabLowres \\
@@ -60,6 +61,7 @@ $\pm0.04$; the scale is drawn in 0.95--1.05 for \SimGeneric{} and in 1.08--1.16 
     resolution loss & -- & -- & -- & -- & 1.5 to 2.5$\times$ \\
     \bottomrule
   \end{tabular}
+  \end{adjustbox}
 \end{table}
 Training uses two simulators: \SimGeneric{}, with wide photometric ranges and vignetting, and \SimLab{},
 whose photometric ranges are taken from summary statistics of microscope photos (darker, no vignetting, sharper,
@@ -194,7 +196,7 @@ photo and map size per slide.
 \begin{table}[H]
   \centering
   \IfFileExists{tables/method/routes.tex}%
-    {\input{tables/method/routes.tex}}%
+    {\adjustbox{max width=\textwidth}{\input{tables/method/routes.tex}}}%
     {\todo{routes table: per route of window retrieval, found / 729, seconds per photo, map size}}
   \caption{Routes of window retrieval: found rate (of 2009 photos), seconds per photo and map size per slide, each with the
   \cascade.}
