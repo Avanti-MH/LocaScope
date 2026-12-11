@@ -4,7 +4,7 @@ no statistic."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import matplotlib
 
@@ -38,8 +38,13 @@ X_PAD: float = 0.5
 CONFUSER_INK: str = '#8c8c8c'
 FILL_ALPHA: float = 0.35
 UNREAD_GREY: int = 200                          # the grey of a tile that does not read
-LABEL_TEXT: Dict[str, str] = {'true': 'true place', 'pool': 'pool', 'pool_wrong': 'pool, turned', 'pos_wrong': 'true place, turned',
-                              'other_pos': 'other photo', 'other_soft': 'near other photo'}
+#: (kind, whether an outcome (hit or miss per signal) is of it) of the confusers' files: the first that holds is the outcome's kind
+OUTCOME_KINDS: Tuple[Tuple[str, Callable[[Tuple[bool, ...]], bool]], ...] = (('both', all), ('neither', lambda outcome: not any(outcome)), ('one', lambda outcome: True))
+FOOT_LINES: int = 2                             # the lines of text under a tile of the confusers
+FOOT_LINE_IN: float = page.SMALL_PT * LINE_EM / 72.0
+FOOT_IN: float = TITLE_PAD_IN + FOOT_LINES * FOOT_LINE_IN      # the band under a row of tiles of the confusers, inches
+LEGEND_BAND_IN: float = 0.25                    # the band under the confusers' grid that holds the figure legend
+LEGEND_LW: float = 3.0                          # the line width of a signal's entry in that legend
 #: (recipe, source) of a column of the distributions -> its title
 COLUMN_TITLES: Dict[Tuple[str, str], str] = {('turn-known', 'photo:H'): 'aligned', ('realistic', 'photo:raw'): 'raw'}
 
@@ -204,15 +209,23 @@ def pairs_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     return first
 
 
+def under_tile(ax: plt.Axes, line: int, text: str, colour: str) -> None:
+    """Writes `text` centred under the panel `ax`, as line `line` (0 the upper) of the foot band."""
+    drop_pt: float = (TITLE_PAD_IN + line * FOOT_LINE_IN) * 72.0
+    ax.annotate(text, xy=(0.5, 0.0), xycoords='axes fraction', xytext=(0.0, -drop_pt), textcoords='offset points', ha='center', va='top', fontsize=page.SMALL_PT, color=colour)
+
+
 @figure(CONFUSERS)
 def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
-    """How to read it: one file, `confusers<tag>_<recipe>.png`, from the frame rows of its own `select`: a row per chosen query (the outcomes of the strategy, then the draws; an
-    empty outcome is a row that says `none`), the columns the query tile (its title `#<index>` is the query's index in its slide), the true place and per row id of `spec.rows` its
-    top TOP confusers (the title colour is the signal's, `ink_of`; the title says what the tile is: the true place, a pool tile, another photo's place, a place near another photo's
-    place, each turned when the candidate was scored against the query turned). A candidate scored against the query turned k times is shown turned back (np.rot90(tile, -k)): in
-    the query's direction. A tile that cannot be read says `does not read`. Strata = hit or miss (centre-aligned rank <= HIT_K) per signal; a confuser within the set's `same_place`
-    of a higher one is skipped (distinct places). The slide, the way the query was chosen, the stratum, z, rank and turns of each tile, the strategy's rule and the counts that
-    qualify are printed in the log. More rows than a page holds go to further pages, `confusers<tag>_<recipe>_p2.png` ... Returns the path of the first page (`out` when nothing is
+    """How to read it: `confusers<tag>_<recipe>.png`, from the frame rows of its own `select`: a row per chosen query (the outcomes of the strategy, then the draws; an
+    empty outcome is a row that says `none`), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. Strata = hit or miss
+    (centre-aligned rank <= HIT_K) per signal; when the strategy's outcomes are of more than one kind of OUTCOME_KINDS (every signal finds the place: `both`, none does:
+    `neither`, otherwise: `one`), each kind has its own file, `confusers<tag>_<recipe>_<kind>.png`. Under each tile: the query `#<index>` (the query's index in its slide); the
+    true place a line per signal, in the order of `spec.rows`, `rank <r>` and a check mark (rank <= HIT_K) or a cross; a confuser `rank <r>` and `rot <degrees>`, the turn of the
+    query it was scored against. The signal's lines and confusers are in its colour (`ink_of`), named in the legend under the figure. A candidate scored against the query turned
+    k times is shown turned back (np.rot90(tile, -k)): in the query's direction. A tile that cannot be read says `does not read`. A confuser within the set's `same_place`
+    of a higher one is skipped (distinct places). The slide, the way the query was chosen, the stratum, z, rank, label and turns of each tile, the strategy's rule and the counts
+    that qualify are printed in the log. More rows than a page holds go to further pages, `..._p2.png` ... Returns the path of the first page saved (`out` when nothing is
     drawn)."""
     from ExpAndVisualization.core.contract import TILE                                                     # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.context import QueryContext, load_geometry, read_tiles  # noqa: PLC0415  (datasets needs locascope)
@@ -236,31 +249,40 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     n_cols: int = 2 + len(rids) * TOP
     blank: np.ndarray = np.full((TILE, TILE, 3), UNREAD_GREY, dtype=np.uint8)
     sub: pd.DataFrame = data
-    stem: str = f'{CONFUSERS}{spec.tag}_{spec.recipe}'
-    lines: List[Tuple[str, Optional[int]]] = []                 # (outcome, draw); draw None: the outcome has no query
+    base: str = f'{CONFUSERS}{spec.tag}_{spec.recipe}'
+    outcomes: List[Tuple[bool, ...]] = selection.outcomes(len(rids))
+    kinds: List[str] = [next(kind for kind, holds in OUTCOME_KINDS if holds(o)) for o in outcomes]
+    files: Dict[str, List[Tuple[str, Optional[int]]]] = {}      # file stem -> its rows (outcome, draw); draw None: the outcome has no query
     counts: Dict[str, int] = {}                                 # outcome label -> how many queries qualify
     outcome: Tuple[bool, ...]
-    for outcome in selection.outcomes(len(rids)):
+    kind: str
+    for outcome, kind in zip(outcomes, kinds):
         name: str = outcome_label(features, outcome)
         draws: List[int] = sorted(int(d) for d in sub.loc[sub['outcome'] == name, 'draw'].unique())
-        lines += [(name, d) for d in draws] if draws else [(name, None)]
+        files.setdefault(f'{base}_{kind}' if len(set(kinds)) > 1 else base, []).extend([(name, d) for d in draws] if draws else [(name, None)])
         counts[name] = int(sub.loc[sub['outcome'] == name, 'stratum_n'].iloc[0]) if draws else 0
-    page.log_values(stem, {'source': source, 'rule': selection.rule(features).strip(), 'qualifying': counts,
+    page.log_values(base, {'source': source, 'rule': selection.rule(features).strip(), 'qualifying': counts,
                            'same_place_px': f'{float(es.config["same_place"]) * TILE:g}'})
     panel_in: float = (page.WIDTHS['full'] - 2.0 * EDGE_IN - (n_cols - 1) * GAP_IN) / n_cols
-    row_in: float = panel_in + TITLE_PAD_IN + page.FONT_PT * LINE_EM / 72.0 + ROW_GAP_IN
-    slices: List[range] = page.page_slices(len(lines), row_in, 2.0 * EDGE_IN)
-    stems: List[Path] = page.page_stems(out / stem, len(slices))
+    row_in: float = panel_in + FOOT_IN + ROW_GAP_IN
+    pages: List[Tuple[str, Path, List[Tuple[str, Optional[int]]]]] = []     # (file stem, the page's path stem, its rows)
+    file_stem: str
+    lines: List[Tuple[str, Optional[int]]]
+    for file_stem, lines in files.items():
+        slices: List[range] = page.page_slices(len(lines), row_in, 2.0 * EDGE_IN + LEGEND_BAND_IN)
+        pages += [(file_stem, path, [lines[i] for i in rng]) for path, rng in zip(page.page_stems(out / file_stem, len(slices)), slices)]
+    handles: List[Line2D] = [Line2D([], [], color=ink_of(f), lw=LEGEND_LW, label=feature_label(f, labels)) for f in features]
     first: Optional[Path] = None
-    pi: int
-    rng: range
-    for pi, rng in enumerate(slices):
-        chunk: List[Tuple[str, Optional[int]]] = [lines[i] for i in rng]
-        grid: PictureGrid = picture_grid('full', [[1] * n_cols for _ in chunk], [['.'] * n_cols for _ in chunk], [0.0] * len(chunk))
+    stem: str
+    page_path: Path
+    chunk: List[Tuple[str, Optional[int]]]
+    for stem, page_path, chunk in pages:
+        grid: PictureGrid = picture_grid('full', [[1] * n_cols for _ in chunk], [[''] * n_cols for _ in chunk], [FOOT_IN] * len(chunk), legend_in=LEGEND_BAND_IN)
         ax: plt.Axes
         for ax in [a for row in grid.axes for a in row]:
+            ax.set_xticks([])
+            ax.set_yticks([])
             ax.axis('off')
-            ax.set_title('')
         li: int
         draw: Optional[int]
         for li, (name, draw) in enumerate(chunk):
@@ -289,11 +311,11 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                     readable[present[start + j]] = bool(ok[j])
                     tiles[present[start + j]] = batch[j] if ok[j] else blank
             page.log_values(stem, {'row': f'#{int(q["index"])}', 'slide': str(q['slide'])[:8], 'outcome': name, 'chosen': f'{got["chosen"].iloc[0]}: {draw + 1} of {int(got["stratum_n"].iloc[0])}'})
-            # the query, its index the row's title
+            # the query, its index under it
             grid.axes[li][0].axis('on')
             grid.axes[li][0].imshow(blank if made is None else made[0])
             page.picture(grid.axes[li][0])
-            grid.axes[li][0].set_title(f'#{int(q["index"])}', fontsize=page.SMALL_PT, color=INK)
+            under_tile(grid.axes[li][0], 0, f'#{int(q["index"])}', INK)
             if made is None:
                 grid.axes[li][0].text(0.5, 0.5, 'no query tile', transform=grid.axes[li][0].transAxes, ha='center', va='center', color=INK)
             # the true place
@@ -303,7 +325,6 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 grid.axes[li][1].axis('on')
                 grid.axes[li][1].imshow(tiles[true_key])
                 page.picture(grid.axes[li][1])
-                grid.axes[li][1].set_title(LABEL_TEXT['true'], fontsize=page.SMALL_PT, color=INK)
                 if not readable[true_key]:
                     grid.axes[li][1].text(0.5, 0.5, 'does not read', transform=grid.axes[li][1].transAxes, ha='center', va='center', fontsize=page.SMALL_PT, color=INK)
                 n: int
@@ -311,6 +332,8 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                 for n, rid in enumerate(rids):
                     if (rid, 0) in cand.index:
                         true_row: pd.Series = cand.loc[(rid, 0)]
+                        true_rank: float = float(true_row['rank'])
+                        under_tile(grid.axes[li][1], n, f'rank {true_rank:.0f} {"✓" if true_rank <= HIT_K else "✗"}', ink_of(features[n]))
                         page.log_values(stem, {'row': f'#{int(q["index"])}', 'tile': 'true place', 'feature': feature_label(features[n], labels), 'z': f'{float(true_row["z"]):.2f}',
                                                'rank': f'{float(true_row["rank"]):.0f}'})
             # the confusers
@@ -325,12 +348,14 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
                     ax.axis('on')
                     ax.imshow(np.rot90(tiles[(rid, slot)], -turn))
                     page.picture(ax)
-                    ax.set_title(LABEL_TEXT[str(row['label'])], fontsize=page.SMALL_PT, color=ink_of(features[n]))
+                    under_tile(ax, 0, f'rank {float(row["rank"]):.0f}', ink_of(features[n]))
+                    under_tile(ax, 1, f'rot {turn * 90}°', ink_of(features[n]))
                     page.log_values(stem, {'row': f'#{int(q["index"])}', 'tile': f'{feature_label(features[n], labels)} #{slot}', 'label': str(row['label']), 'turn': turn,
                                            'z': f'{float(row["z"]):.2f}', 'rank': f'{float(row["rank"]):.0f}'})
                     if not readable[(rid, slot)]:
                         ax.text(0.5, 0.5, 'does not read', transform=ax.transAxes, ha='center', va='center', fontsize=page.SMALL_PT, color=INK)
-        saved: Path = figure_check.save_checked(grid.fig, stems[pi], note=spec.notes)
+        grid.fig.legend(handles=handles, loc='lower center', ncol=len(handles), bbox_to_anchor=(0.5, 0.0), frameon=False)
+        saved: Path = figure_check.save_checked(grid.fig, page_path, note=spec.notes)
         first = first if first is not None else saved
         plt.close(grid.fig)
     if first is None:
