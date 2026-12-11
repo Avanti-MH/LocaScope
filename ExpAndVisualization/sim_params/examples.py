@@ -1,4 +1,4 @@
-"""The example panels of the simulated photos: ONE WSI field of view (a query of the whole-photo set `fov`, a seeded draw), shown as the scan, through each single change alone
+"""The example panels of the simulated photos: ONE WSI field of view (a query of the whole-photo set `fov`: the photo the phase-tile demo shows), shown as the scan, through each single change alone
 (the `sim-only-*` domains of `core.evalsets.domains`) and through each of the five named simulators (`sim-<k>`). Every image is made by the existing domain code (`domain_picture`,
 `write_examples`: one PNG per image, nothing drawn on it). `panels.tsv` lists the panels in order with their group and display name (`SIM_NAMES`), so the reader lays them out and
 labels them. All images are on the photo's grid, photometric only, so the panels differ in the change alone.
@@ -8,7 +8,6 @@ labels them. All images are on the photo's grid, photometric only, so the panels
 """
 from __future__ import annotations
 
-import random
 import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
@@ -22,9 +21,9 @@ from ExpAndVisualization.core.evalsets.sets import EvalSet
 from ExpAndVisualization.core.paths import EVALSET_ROOT, report_root
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.domaingap_analysis.common.examples import ExampleImage, Place, domain_picture, write_examples
+from ExpAndVisualization.phasetiles.demo import SELECTED
 
 EXAMPLE_EVALSET: str = 'fov'                                  # the evaluation set whose queries are the fields of view
-EXAMPLE_SEED: int = 20261209                                  # the seeded draw of the field of view among the queries
 PLACE_PREFIX: str = 'example_field'
 OUT: Path = report_root('sim_params') / 'examples'
 PANEL_COLUMNS: Tuple[str, ...] = ('file', 'group', 'domain', 'label')
@@ -44,10 +43,15 @@ def named_simulators() -> Tuple[str, ...]:
 
 
 def chosen_qid() -> str:
-    """The field of view: a seeded draw among the sorted ids of the reported queries of EXAMPLE_EVALSET."""
+    """The field of view: the phase-tile demo's main photo (`demo.SELECTED`), which must be a reported query of EXAMPLE_EVALSET."""
     es: EvalSet = EvalSet.load(EVALSET_ROOT / EXAMPLE_EVALSET).reported()
-    qids: List[str] = sorted(es.queries['qid'].astype(str))
-    return random.Random(f'{EXAMPLE_SEED}').choice(qids)
+    slide: str
+    index: int
+    slide, index = SELECTED['main']
+    qid: str = f'{slide}|{index}'
+    if qid not in es.qids:
+        raise ValueError(f'sim_examples: {qid} is not a query of {EXAMPLE_EVALSET}')
+    return qid
 
 
 def panel_file(written: List[Path], domain: str) -> str:
@@ -77,7 +81,7 @@ def main() -> int:
     domains: Tuple[str, ...] = tuple(d for make in GROUPS.values() for d in make())
     pictures: Tuple[ExampleImage, ...] = tuple(domain_picture(d) for d in domains)
     qid: str = chosen_qid()
-    places: List[Place] = [(PLACE_PREFIX, qid, f', a seeded draw among the queries of {EXAMPLE_EVALSET}')]
+    places: List[Place] = [(PLACE_PREFIX, qid, f', the phase-tile demo photo, a query of {EXAMPLE_EVALSET}')]
     written: List[Path] = write_examples('sim_examples', EXAMPLE_EVALSET, places, pictures, OUT)
     if not written:
         raise ValueError(f'sim_examples: no image written for qid {qid}')

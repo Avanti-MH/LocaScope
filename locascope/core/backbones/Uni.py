@@ -20,5 +20,6 @@ if os.environ.get('HF_TOKEN_UNI'):
 class UniEncoderConfig(Uni2EncoderConfig):
     model: ModelConfig = field(default_factory=lambda: ModelConfig(source='timm', arch=UNI_ARCH, dtype='fp16'))
     transform: TransformConfig = field(default_factory=lambda: TransformConfig(scale_size=224, crop_size=224, interpolation='bilinear'))
+    BASELINE = {'model': 'ModelConfig', 'transform': 'TransformConfig', 'head': '', 'pooling': 'cls'}
     POOLINGS = {'': 'cls', 'cls': 'cls', 'cls_avg': 'cls_avg', 'cls_std': 'cls_std', 'rings3': 'rings3',
                 'grid2x2': 'grid2x2', 'grid7x7': 'grid7x7', 'tokens': 'tokens'}
