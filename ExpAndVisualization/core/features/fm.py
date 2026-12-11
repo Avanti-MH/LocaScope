@@ -26,8 +26,11 @@ def fm_features(encoder: Any, rgb: np.ndarray) -> torch.Tensor:
     return (f / f.norm(dim=1, keepdim=True).clamp(min=1e-9)).half()
 
 
+FM_NUMERICS: str = 'bf16'          # the numerics of an FM spec without `@`
+
+
 def parse_fm(arg: str) -> Tuple[str, str, str]:
-    """`(encoder, pooling, numerics)` of `<encoder>-<pooling>[@<numerics>]`; no `@`: 'fp16' (what the spec has always meant)."""
+    """`(encoder, pooling, numerics)` of `<encoder>-<pooling>[@<numerics>]`; no `@`: FM_NUMERICS."""
     head: str
     at: str
     name: str
@@ -35,7 +38,7 @@ def parse_fm(arg: str) -> Tuple[str, str, str]:
     encoder: str
     pooling: str
     encoder, _, pooling = head.rpartition('-')
-    return encoder, pooling, name if at else 'fp16'
+    return encoder, pooling, name if at else FM_NUMERICS
 
 
 def fm_config(arg: str) -> TileEncoderConfig:
@@ -68,7 +71,7 @@ class FmFeature:
         name: str
         encoder, pooling, name = parse_fm(arg)
         self.name: str = f'fm:{arg}'
-        self.measures: Tuple[str, ...] = (FM_MEASURE.get(arg, f'FM {encoder} {pooling} cosine' if name == 'fp16' else f'FM {encoder} {pooling} {name} cosine'),)
+        self.measures: Tuple[str, ...] = (FM_MEASURE.get(arg, f'FM {encoder} {pooling} cosine' if name == FM_NUMERICS else f'FM {encoder} {pooling} {name} cosine'),)
         self.info: Dict[str, Any] = {}
         self.encoder: Any = EncoderPool(device).get(replace(fm_config(arg), batch_size=FM_BATCH))
         self.cand: Memo = Memo(self._encode)
