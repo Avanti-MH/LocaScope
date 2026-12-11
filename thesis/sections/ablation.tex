@@ -39,45 +39,39 @@ On \CoAE{}~\texttt{xP2}'s $\mathrm{cls}'$ the order is reversed: \slidewin{} 127
   \end{tabular}
   \end{adjustbox}
   \caption{Stage 2 search on the FM feature and on \CoAE{}~\texttt{xP2}: found rate of the 2009 photos, R@K and seconds per
-  photo (1 GPU + 1 CPU, map prebuilt), \WinViT{} \texttt{vit512}, stage 3 \cascade. Seconds are from other hardware than those of Table~\ref{tab:main}.}
+  photo (1 GPU + 1 CPU, map prebuilt), \WinViT{}512, stage 3 \cascade. Seconds are from other hardware than those of Table~\ref{tab:main}.}
   \label{tab:stage2}
 \end{table}
 
 \subsection{FM against \CoAE}
 \label{sec:ablation-coae}
-Table~\ref{tab:coae} crosses the \CoAE{} training terms with the two search heads.
+Table~\ref{tab:coae} crosses the \CoAE{} training terms $P$ and $V$ with the two search heads.
 \begin{itemize}
-  \item \textbf{$P$, untrained search}: \texttt{xP2} + \slidewin{} 433 / 729 (59.4\% [55.8, 62.9]), \texttt{RP2} + \slidewin{}
-        387 / 729 (53.1\% [49.5, 56.7]).
+  \item \textbf{$P$, untrained search}: \texttt{xP2} + \slidewin{} 433 / 729 (59.4\% [55.8, 62.9]).
   \item \textbf{Contrast learned on simulations only}: UNI2 + \WinViT{} 628 / 729 (86.1\% [83.4, 88.5]);
-        \texttt{xV2.weightV1} + \WinViT{} 578 / 729 (79.3\% [76.2, 82.1]).
-  \item \textbf{$P$ and one contrastive stage}: \texttt{xP2} + \WinViT{} 708 / 729 (97.1\% [95.6, 98.1]), \texttt{RP2} +
-        \WinViT{} 705 / 729 (96.7\% [95.1, 97.8]), \texttt{RPV2} + \slidewin{} 698 / 729 (95.7\% [94.0, 97.0]).
-  \item \textbf{Two contrastive stages}: \texttt{RPV2} + \WinViT{} 644 / 729 (88.3\% [85.8, 90.5]), \texttt{RV2} + \WinViT{}
-        615 / 729 (84.4\% [81.5, 86.8]).
+        \texttt{xV2} + \WinViT{} 578 / 729 (79.3\% [76.2, 82.1]).
+  \item \textbf{$P$ and one contrastive stage}: \texttt{xP2} + \WinViT{} 708 / 729 (97.1\% [95.6, 98.1]).
 \end{itemize}
-$V$ raises the untrained head (\texttt{RV2} 683 / 729, \texttt{RPV2} 698 / 729 under \slidewin) and lowers the trained one. All
-variants and UNI2 + \WinViT{} are trained on the same simulator sources (\SimGeneric{}, \SimLab{}).
+$P$ needs the trained head, and with it gives the best result; $V$ alone lowers both heads below UNI2. All variants and
+UNI2 + \WinViT{} are trained on the same simulator sources (\SimGeneric{}, \SimLab{}).
 The direct signal search \phasetiles{} finds 706 / 729 (96.8\% [95.3, 97.9]) against 707 / 729 (97.0\% [95.5, 98.0]) for
-\CoAE{}~\texttt{xP2} + \WinViT{} (\texttt{vit1024}); paired, 701 photos are found by both, 5 only by \phasetiles{} and 6 only by
+\CoAE{}~\texttt{xP2} + \WinViT{}1024; paired, 701 photos are found by both, 5 only by \phasetiles{} and 6 only by
 \CoAE{} + \WinViT. Its stage 2 search takes 1.92\,s per photo against 0.29\,s.
 \begin{table}[H]
   \centering
   \begin{adjustbox}{max width=\textwidth}
-  \begin{tabular}{lccc rr rr}
+  \begin{tabular}{lcc rr rr}
   \toprule
-  & & & & \multicolumn{2}{c}{\slidewin{}} & \multicolumn{2}{c}{\WinViT{}} \\
-  Feature & $R$ & $P$ & $V$ & Found (\%) & R@1 (\%) & Found (\%) & R@1 (\%) \\
+  & & & \multicolumn{2}{c}{\slidewin{}} & \multicolumn{2}{c}{\WinViT{}} \\
+  Feature & $P$ & $V$ & Found (\%) & R@1 (\%) & Found (\%) & R@1 (\%) \\
   \midrule
-  UNI2 & & & & 93.0 & 67.1 & 86.2 & 46.0 \\
-  \texttt{xP2} & & \checkmark & & 59.4 & 39.0 & 97.1 & 75.9 \\
-  \texttt{xV2.weightV1} & & & \checkmark & 90.8 & 64.8 & 79.3 & 41.3 \\
-  \texttt{RP2} & \checkmark & \checkmark & & 53.1 & 34.0 & 96.7 & 74.8 \\
+  UNI2 & & & 93.0 & 67.1 & 86.2 & 46.0 \\
+  \texttt{xP2} & \checkmark & & 59.4 & 39.0 & 97.1 & 75.9 \\
+  \texttt{xV2} & & \checkmark & 90.8 & 64.8 & 79.3 & 41.3 \\
   \bottomrule
   \end{tabular}
   \end{adjustbox}
-  \caption{\CoAE{} ablation: training terms $R$, $P$, $V$ against the search head (untrained \slidewin, trained \WinViT{}
-  \texttt{vit512}); photos found of the 729 screening photos and R@K.}
+  \caption{\CoAE{} ablation: training terms $P$, $V$ against the search head (untrained \slidewin, trained \WinViT{}512); photos found of the 729 screening photos and R@K.}
   \label{tab:coae}
 \end{table}
 \begin{figure}[H]
@@ -94,14 +88,14 @@ With the same stage 2 lists, a single SIFT list (300 windows) and the \cascade{}
 706 and 707 of 729; \slidewin{} on UNI2 678 and 678), and the \cascade{} raises R@100 (96.7\% against 95.9\%; 93.0\% against
 89.4\%). The stage 3 time falls from 3.31 to 0.55\,s for ours and from 6.19 to 0.58\,s for \slidewin{} on UNI2, with 10.1
 against 4.8 and 27.9 against 6.4 windows checked.
-On all 2009 photos with ours (\texttt{vit512}), the single list finds 1922 and the \cascade{} 1918, and the stage 3 time
+On all 2009 photos with ours (\WinViT{}512), the single list finds 1922 and the \cascade{} 1918, and the stage 3 time
 falls from 4.02 to 0.68\,s per photo (13.84 to 0.74\,s with one CPU worker), with 6.7 against 3.2 windows checked.
 \todo{\nccstop: stage 3 with and without early stopping (time and found); no result yet}
 Appendix~\ref{app:stage3} gives the read downsampling and box merging that the \cascade{} is built from.
 
-\subsection{\texttt{vit512} against \texttt{vit1024}}
+\subsection{\WinViT{}512 against \WinViT{}1024}
 \label{sec:ablation-vit}
 Truncating \WinViT's output to 512 dimensions keeps the accuracy: 708 / 729 (97.1\% [95.6, 98.1]) against 707 / 729
 (97.0\% [95.5, 98.0]), R@1 75.9\% against 76.3\%; stage 2 search 0.26 against 0.29\,s and stage 3 0.52 against 0.55\,s per photo.
 On PLISM, 638 against 634 photos.
-\todo{map memory per slide for vit512 and vit1024}
+\todo{map memory per slide for \WinViT{}512 and \WinViT{}1024}

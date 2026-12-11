@@ -27,6 +27,30 @@ Of the 51 screening photos that \slidewin{} on UNI2 \texttt{cls\_avg} misses, \C
 19 are found by neither.
 \todo{recount on all 2009 photos after the rerun of both pipelines}
 
+\paragraph{A reconstruction term did not help.}
+We also tried a further training term, $R$, which reconstructs the co-figure of the scan's view from the simulated photo
+through a decoder on the latent map. Added to $P$ (\texttt{RP2}), it finds no more photos than $P$ alone under either head
+(\Cref{tab:recon}), so \CoAE{} is trained without it.
+\begin{table}[H]
+  \centering
+  \begin{adjustbox}{max width=\textwidth}
+  \begin{tabular}{lccc rr rr}
+  \toprule
+  & & & & \multicolumn{2}{c}{\slidewin{}} & \multicolumn{2}{c}{\WinViT{}} \\
+  Feature & $R$ & $P$ & $V$ & Found (\%) & R@1 (\%) & Found (\%) & R@1 (\%) \\
+  \midrule
+  UNI2 & & & & 93.0 & 67.1 & 86.2 & 46.0 \\
+  \texttt{xP2} & & \checkmark & & 59.4 & 39.0 & 97.1 & 75.9 \\
+  \texttt{xV2} & & & \checkmark & 90.8 & 64.8 & 79.3 & 41.3 \\
+  \texttt{RP2} & \checkmark & \checkmark & & 53.1 & 34.0 & 96.7 & 74.8 \\
+  \bottomrule
+  \end{tabular}
+  \end{adjustbox}
+  \caption{The reconstruction term $R$ against the other \CoAE{} variants, under the untrained \slidewin{} and the trained
+  \WinViT{}512; photos found of the 729 screening photos and R@1.}
+  \label{tab:recon}
+\end{table}
+
 \paragraph{The signal.}
 On real tiles as taken, local phase alone is weaker than grey or the amplitude-weighted band-pass, and the three signals
 together are the strongest; at the pipeline level, the direct search finds more photos on local phase than on grey (706 against 692 of the 729 screening photos).

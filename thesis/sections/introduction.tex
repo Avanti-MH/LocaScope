@@ -81,7 +81,7 @@ photos does not close the gap: a window ranker trained with a contrastive (InfoN
 simulated photos (\WinViT, on the FM) beats the untrained sliding-window baseline on every simulator we tried and falls
 behind it on real photos of the same places (\Cref{sec:motivation}).
 On all 2009 real photos, \slidewin{} on UNI2 finds 1867 (92.9\%), a trained convolutional window encoder (\WinConv) 1825
-(90.8\%) and \WinViT{} (\texttt{vit512}) 1774 (88.3\%).
+(90.8\%) and \WinViT{}512 1774 (88.3\%).
 We hypothesize that contrastive training picks up cues of the simulator rather than what survives the change of
 domain~\cite{geirhos2020shortcut}, and look instead for signals that the gap leaves unchanged at the same place. Local
 phase and phase congruency are insensitive to contrast and illumination~\cite{oppenheim1981importance,kovesi1999image},

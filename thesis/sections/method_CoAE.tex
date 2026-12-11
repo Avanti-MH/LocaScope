@@ -68,20 +68,16 @@ For UNI2 (a $16\times16$ grid of 1536-dimensional patch tokens per 256\,px tile)
 \end{enumerate}
 In training, Gaussian noise of relative strength 0.5 is added to the latent map and to $\mathrm{cls}'$ before the head.
 Stage 2 reads $\mathrm{cls}'$, not the head's output.
-A decoder from the latent map back to a ``common figure'' (\texttt{cofig}, the analysed signals on a coarse grid) and a
-discriminator exist as variants; the main line does not train them.
-The training terms are:
+The \emph{co-figure} (\texttt{cofig}) of a place is the analysed signals on a coarse grid. The training terms are:
 \begin{description}
-  \item[$R$] reconstruct the \texttt{cofig} of the WSI view of the same place from the simulated photo;
   \item[$P$] regress, from the head, the place descriptor: the first and second raw moments of the \texttt{cofig} of the
         WSI view of the place, on a $4\times4$ grid of cells (each cell widened by $\pm64$ px); every photo of the place
         has this same target (mean squared error);
   \item[$V$] a cross-view InfoNCE on $\mathrm{cls}'$ between differently perturbed photos of the same place.
 \end{description}
-A variant is written \texttt{<local><global><sources>}: \texttt{xP2} has no local loss, $P$ on the global branch, and the
-two simulator sources \SimGeneric{} and \SimLab{}; the ablation also uses \texttt{RP2}, \texttt{RPV2},
-\texttt{RV2} and \texttt{xV2.weightV1} ($V$ only, weight 1). The main line is \texttt{xP2}.
-The targets of $R$ and $P$ are computed on the WSI at the same place for every perturbed photo of that place: the network
+The main line, \texttt{xP2}, trains $P$ on two simulator sources, \SimGeneric{} and \SimLab{}; the ablation also uses
+\texttt{xV2}, which trains $V$ only on the same sources.
+The target of $P$ is computed on the WSI at the same place for every perturbed photo of that place: the network
 is asked to produce, from a photo, the WSI's signals. The invariance thus comes from the target, not from a loss on the
 difference between simulator and scan. Stage 2 then reads $\mathrm{cls}'$ through \slidewin{} or a trained ranker
 (\WinConv, \WinViT) exactly as it reads the FM's \texttt{cls\_avg}.
@@ -89,15 +85,14 @@ difference between simulator and scan. Stage 2 then reads $\mathrm{cls}'$ throug
 \paragraph{What $P$ changes.}
 Repeating the domain comparison of \Cref{sec:motivation} for every feature (Fig.~\ref{fig:arms}): under \WinViT, the
 UNI2 feature falls from \texttt{wsi:invH} and \SimLabMild{} to the real photos, whereas \CoAE{}~\texttt{xP2} keeps its
-level. The variants with $V$ under \WinViT{} (\texttt{RPV2}, \texttt{xV2.weightV1}) fall like UNI2.
-\todo{R@100\textsubscript{lattice} of UNI2, \texttt{xP2}, \texttt{RPV2} and \texttt{xV2.weightV1} under \WinViT, on \texttt{wsi:invH}, \SimLabMild{} and the real photos, over all 387 photos}
+level. \texttt{xV2}, trained with $V$, falls like UNI2 under \WinViT.
+\todo{R@100\textsubscript{lattice} of UNI2, \texttt{xP2} and \texttt{xV2} under \WinViT, on \texttt{wsi:invH}, \SimLabMild{} and the real photos, over all 387 photos}
 For a tile, let $s_\text{self}$ be the score of the scan with itself, $s_\text{pos}$ that of the photo at the true place and
 $\mu,\sigma$ the mean and standard deviation of the scores at other places. \emph{Consumed} $=(s_\text{self}-s_\text{pos})/(s_\text{self}-\mu)$
 is the share of the scan's margin used up by the domain shift; \emph{spread} $=(s_\text{self}-\mu)/\sigma$ is how far places
 are apart; the photo's $z$ is $(1-\text{consumed})\cdot\text{spread}$.
-On real photo tiles, \texttt{xP2} consumes less of the margin than UNI2 and has a smaller spread; \texttt{RPV2} keeps more
-spread at a higher consumed (Fig.~\ref{fig:zplane}).
-\todo{consumed, spread and $z$ of UNI2, \texttt{xP2} and \texttt{RPV2} on all real photo tiles of the set, with 95\% intervals}
+On real photo tiles, \texttt{xP2} consumes less of the margin than UNI2 and has a smaller spread (Fig.~\ref{fig:zplane}).
+\todo{consumed, spread and $z$ of UNI2 and \texttt{xP2} on all real photo tiles of the set, with 95\% intervals}
 $P$ thus reduces the shift between scan and photo and also the spread between places; the trained ranker on top supplies
 the discrimination (we hypothesize; \Cref{sec:ablation-coae} measures the combinations).
 \begin{figure}[H]
@@ -112,7 +107,7 @@ the discrimination (we hypothesize; \Cref{sec:ablation-coae} measures the combin
   \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{figures/method/z_plane}\caption{gap plane, realistic}\end{subfigure}
   \begin{subfigure}{0.48\linewidth}\resultfig{\linewidth}{figures/method/offset}\caption{offset from the true place}\end{subfigure}
   \caption{(a) $z$ of the scan against $z$ of the real photo at the true place, per feature. (b) $z$ and share within rank
-  100 as the true place moves 0--96 px from the window centre, for UNI2, \texttt{xV}, \texttt{xP2} and \texttt{RPV2}. \todo{final caption}}
+  100 as the true place moves 0--96 px from the window centre, for UNI2, \texttt{xV} and \texttt{xP2}. \todo{final caption}}
   \label{fig:zplane}
 \end{figure}
 

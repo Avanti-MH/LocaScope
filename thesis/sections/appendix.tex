@@ -49,12 +49,10 @@ score is formed. On all 2009 photos with the \cascade{} it finds 1867 (92.9\%), 
 
 \section{Earlier \CoAE{} studies and a negative result}
 \label{app:earlier}
-\CoAE{} is not tied to UNI2: trained on Prov-GigaPath tokens (\texttt{RN3}), it is compared with \slidewin{} on Prov-GigaPath and on UNI2.
-\todo{numbers: found / 2009 of \slidewin{} and \WinConv{} on the Prov-GigaPath \CoAE{} \texttt{RN3}, against \slidewin{} on Prov-GigaPath and on UNI2}
 Trained on reference views only (no simulator source), it already reduced the score shift between views to 11--17\% of the
 FM's, which locates the invariance in the target rather than in the simulator.
 Removing the descriptor loss lowered the probe hit rate from 69.8\% / 44.0\% to 31.1\% / 21.0\%.
-Replacing both signal targets by contrastive ones lowered the real-photo tile R@100 of the head from 53.9\% to 44.0\% and its
+Replacing the signal targets by contrastive ones lowered the real-photo tile R@100 of the head from 53.9\% to 44.0\% and its
 R@1 from 16.8\% to 5.3\%.
 A query tower that sees only the analysed signals and is trained to answer in the frozen FM's feature space can at best
 reproduce the FM: its target is the FM's space, so it cannot rank better than the FM, and on real photo tiles it tied the FM.
@@ -77,7 +75,7 @@ reproduce the FM: its target is the FM's space, so it cannot rank better than th
     \FullScan                                                  & \texttt{FullScan} \\
     \cascade                                                   & \texttt{cascade-list} \\
     \nccstop                                                   & \texttt{ncc-stop} \\
-    Co-figure Autoencoder (\CoAE)                              & \texttt{CoAE} (variants \texttt{xP2}, \texttt{RPV2}, \dots) \\
+    Co-figure Autoencoder (\CoAE)                              & \texttt{CoAE} (variants \texttt{xP2}, \texttt{xV2}) \\
     co-figure                                                  & \texttt{cofig} \\
     \bottomrule
   \end{tabular}

@@ -102,7 +102,7 @@ Both map the tile features of a window (and of the photo) to one unit vector, an
 \WinViT{} projects each tile feature by a linear map started from a PCA, runs two pre-LN~\cite{xiong2020layer} self-attention blocks with
 axial 2D rotary position encoding~\cite{su2024roformer,heo2024rotary} (each branch scaled by a LayerScale~\cite{touvron2021going} started at 0), pools with $5\times5$ anchors
 (each a softmax over the window's tokens with a Gaussian prior on the distance to the anchor plus a content term started
-at 0), and projects to 1024 dimensions (\texttt{vit1024}); \texttt{vit512} is the same network truncated to the first 512
+at 0), and projects to 1024 dimensions (\WinViT{}1024); \WinViT{}512 is the same network truncated to the first 512
 output rows.
 Both are trained on simulated photos (\SimGeneric{} and \SimLab{}, alternating by slide) with a ranking InfoNCE~\cite{oord2018representation}
 over the candidate windows of each photo (the retriever's top windows and random windows of the level as negatives), soft
@@ -125,8 +125,7 @@ photos, as \WinViT{} is trained above. We ask whether what it learns there carri
 \paragraph{Design.}
 We take 387 photos of the Ki67 test set (inside the tissue) and score, for each, the
 same candidate windows with the same FM tile features (UNI2 \texttt{cls\_avg}) at the photo's level, every quarter turn
-of a window being its own candidate. Only two things change: the window scorer (the untrained \slidewin{} or \WinViT{}
-\texttt{vit1024} trained as above) and the domain of the query at the same place and geometry. The queries are the WSI
+of a window being its own candidate. Only two things change: the window scorer (the untrained \slidewin{} or \WinViT{}1024 trained as above) and the domain of the query at the same place and geometry. The queries are the WSI
 warped onto the photo's grid by the inverse of the homography stage 3 found (\texttt{wsi:invH}, geometry only); that image
 passed through each simulator, the two seen in training (\SimGeneric{}, \SimLab{}) and three never seen
 (\SimLabMild{}, \SimLabStrong{}, \SimLabLowres{}); and the real photo as taken (\texttt{photo:raw}). Two
