@@ -45,7 +45,7 @@ Table~\ref{tab:main} compares the exhaustive scan with stage 1 + stage 2 + stage
   \IfFileExists{tables/experiments/main.tex}%
     {\resizebox{\textwidth}{!}{\input{tables/experiments/main.tex}}}%
     {\todo{main table: per method, found / 2009 with 95\% interval and seconds per photo}}
-  \caption{Found rate (NCC $\ge0.6$, of 2009 photos), R@1/10/30/100 and seconds per photo (1 GPU + 1 CPU, map prebuilt; timed on the screening subset) for
+  \caption{Found rate (NCC $\ge0.6$, of 2009 photos), R@1/10/30/100 and seconds per photo (1 GPU + 1 CPU, map prebuilt; timed on the screening subset; map build scaled to the number of tiles the tissue regions hold) for
   \FullScan{} at $ds$\,4 and $ds$\,8 (tissue box), prototype + \slidewin{} on UNI2 and on GigaPath (\texttt{cls\_avg}),
   and ours (prototype + \CoAE{}~\texttt{xP2} + \WinViT{}512). Stage 2 searches the tissue regions extended by
   1024 px; stage 3 of every pipeline row is the \cascade; \FullScan{} localizes in its own scan crops.}
