@@ -10,28 +10,32 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Type
 
+import cv2
 import numpy as np
 import pandas as pd
 import torch
 
 from locascope.core.FigureFile import figure_snapshot, remove_stale_figures
+from locascope.core.slides.SlideReader import SlideReader
 from locascope.host.cpu import cpus_available
 
 from ExpAndVisualization.core.availability import (MIN_GROUPS, PARTIAL_RC, Availability, Groups, Lack, availability_of, enough, log_lines, narrow_figure, narrow_table,
                                                    note_lines, partial_head, resolve_groups, table_needs)
 from ExpAndVisualization.core.card.cells import READS, ScoreCell, ScoreRead, TwinCell, row_parts
-from ExpAndVisualization.core.card.confusion import CellPlaces, confuser_band, confusers, pair_frame, score_dist
+from ExpAndVisualization.core.card.confusion import CellPlaces, Content, confuser_band, confusers, pair_frame, score_dist
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import NEGATIVES
 from ExpAndVisualization.core.card.stats import QUERY_COLUMNS, per_query, per_twin
 from ExpAndVisualization.core.card.tables import TABLES, TableSpec, table_name, write_tables
 from ExpAndVisualization.core.contract import TILE
+from ExpAndVisualization.core.evalsets.context import read_tiles
 from ExpAndVisualization.core.evalsets.sets import EvalSet, query_topleft
 from ExpAndVisualization.core.figures import FIGURES, FigureSpec
 from ExpAndVisualization.core.paths import EVALSET_ROOT, SCORE_CACHE
 from ExpAndVisualization.core.registry import register
 from ExpAndVisualization.core.scorecache import MADE_BY, Need, cell_address
 from ExpAndVisualization.core.scoring.scorer import SCORERS, CellScorer, FillOptions
+from ExpAndVisualization.core.slides.reading import open_slide
 
 
 @dataclass(frozen=True)
@@ -305,8 +309,28 @@ def places_of(es: EvalSet, cells: Sequence[ScoreCell]) -> Dict[str, CellPlaces]:
         rows: np.ndarray = es.rows_of(name)
         qs: pd.DataFrame = es.queries.iloc[rows]
         out[name] = CellPlaces(name, qs['qid'].to_numpy().astype(str), qs['qweight'].to_numpy(np.float64), qs['mask_frac'].to_numpy(np.float64), query_topleft(qs),
-                               es.pool(name).centres.astype(np.float64), es.soft[rows], float(es.config['same_place']) * TILE)
+                               es.pool(name).centres.astype(np.float64), es.soft[rows], float(es.config['same_place']) * TILE,
+                               qs['slide'].to_numpy().astype(str), qs['index'].to_numpy(np.int64))
     return out
+
+
+def content_of(es: EvalSet, places: Mapping[str, CellPlaces]) -> Content:
+    """(cell, query row) -> the number of SIFT keypoints of the scan tile at the query's true place (`query_tl`, the query's own level), 0 when the tile does not read;
+    a query is read once."""
+    sift: cv2.SIFT = cv2.SIFT_create()
+    seen: Dict[Tuple[str, int], int] = {}
+
+    def content(cell: str, qi: int) -> int:
+        if (cell, qi) not in seen:
+            q: pd.Series = es.queries.iloc[es.rows_of(cell)[qi]]
+            reader: SlideReader = open_slide(str(q['slide']), es.slide_dataset)
+            tiles: np.ndarray
+            ok: np.ndarray
+            _, tiles, ok = next(read_tiles(reader, places[cell].query_tl[qi:qi + 1], int(q['level']), float(q['ds']), TILE))
+            seen[(cell, qi)] = len(sift.detect(cv2.cvtColor(tiles[0], cv2.COLOR_RGB2GRAY), None)) if ok[0] else 0
+        return seen[(cell, qi)]
+
+    return content
 
 
 def wants_frame(name: str) -> Callable[[Experiment], bool]:
@@ -330,7 +354,8 @@ def confusers_frame(exp: Experiment, es: EvalSet, cells: List[ScoreCell], twins:
     """The drawn examples and their confusers of the `confusers` figures (`card.confusion.confusers`); `evalset` names the set the figure reads the tiles of."""
     places: Dict[str, CellPlaces] = places_of(es, cells)
     have: Set[str] = {c.feature for c in cells}
-    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), fs.select) for fs in exp.figures
+    content: Content = content_of(es, places)
+    parts: List[pd.DataFrame] = [confusers(cells, places, fs.recipe, tuple(r for r in fs.rows if row_parts(r)[0] in have), content, fs.select) for fs in exp.figures
                                  if fs.frame == 'confusers']
     out: pd.DataFrame = pd.concat(parts, ignore_index=True)
     out.insert(0, 'evalset', exp.evalset)

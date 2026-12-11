@@ -10,8 +10,8 @@ import pandas as pd
 
 from ExpAndVisualization.core.card.boot import Boot, mcnemar
 from ExpAndVisualization.core.card.cells import ScoreCell
-from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, EXAMPLE_MIN_TISSUE, PLACES, SEEDED, TOP, CellPlaces, confuser_band, confusers,
-                                                     outcomes_of, positive_points, score_dist, stratum_draws)
+from ExpAndVisualization.core.card.confusion import (BAND_QS, DRAW_SEED, DRAWS, EXAMPLE_MIN_TISSUE, FAMILY_MIN_KEYPOINTS, PLACES, SEEDED, SELECTIONS, TOP, CellPlaces,
+                                                     Selection, confuser_band, confusers, outcomes_of, positive_points, score_dist, stratum_draws)
 from ExpAndVisualization.core.card.offset import lattice_by_feature, offset_curve
 from ExpAndVisualization.core.card.negatives import KS, NEGATIVE_SETS, NEGATIVES, NegativePart, NegativeRecipe, NegTable, block_negatives, neg_table, negative_parts, weighted_stats
 from ExpAndVisualization.core.card.stats import LATTICE_KS, STATS, derived, lattice_weights, per_query
@@ -124,6 +124,7 @@ def main() -> int:
     contrast(ck)
     confusion(ck)
     example_choice(ck)
+    family_choice(ck)
     offset(ck)
     weights(ck)
     true_place(ck)
@@ -210,7 +211,13 @@ def contrast(ck: Checks) -> None:
 def synthetic_places(c: ScoreCell, same_place_px: float) -> CellPlaces:
     """Hand places of the synthetic file: pool tile n at (2n, 2n + 1), query q's true place at (2000q, 2000q + 1000), no soft shift, every query all tissue."""
     return CellPlaces('cell', c.arrays['qid'].astype(str), np.ones(Q), np.ones(Q), np.arange(Q * 2, dtype=np.float64).reshape(Q, 2) * 1000.0,
-                      np.arange(N * 2, dtype=np.float64).reshape(N, 2), np.zeros((Q, 2, 2, 2), dtype=np.int16), same_place_px)
+                      np.arange(N * 2, dtype=np.float64).reshape(N, 2), np.zeros((Q, 2, 2, 2), dtype=np.int16), same_place_px,
+                      np.array([str(q).split('|')[0] for q in c.arrays['qid']]), np.arange(Q, dtype=np.int64))
+
+
+def unread(cell: str, qi: int) -> int:
+    """The `Content` of a selection that reads no pixels."""
+    raise AssertionError(f'{cell}, query {qi}: its pixels were asked for')
 
 
 def confusion(ck: Checks) -> None:
@@ -249,7 +256,7 @@ def confusion(ck: Checks) -> None:
     dist: pd.DataFrame = score_dist([c], places, [('realistic', 'syn|m|a'), ('turn-known', 'syn|m|a')])
     sums: pd.Series = dist.groupby(['row', 'recipe', 'kind'])['share'].sum()
     ck.ok(len(sums) == 4 and bool(np.allclose(sums.to_numpy(), 1.0, rtol=0.0, atol=1e-9)), 'score_dist: the shares of every (row, recipe, kind) add to 1')
-    got: pd.DataFrame = confusers([c], places, 'realistic', ('syn|m|a',))
+    got: pd.DataFrame = confusers([c], places, 'realistic', ('syn|m|a',), unread)
     nt: NegTable = neg_table(c, rec)
     qids: List[str] = [str(s) for s in c.arrays['qid']]
     truth: pd.DataFrame = got[got['slot'] == 0]
@@ -262,7 +269,7 @@ def confusion(ck: Checks) -> None:
     ck.ok(falling, f'confusers: {TOP} confusers a query, z falling with the slot')
     ck.ok(set(got['chosen']) == {SEEDED}, 'confusers: every query is a seeded draw')
     tissue: np.ndarray = np.array([1.0, 0.5, EXAMPLE_MIN_TISSUE, EXAMPLE_MIN_TISSUE - 0.01, 1.0, 0.0])     # 3 queries pass, fewer than DRAWS a stratum: all are drawn
-    thin: pd.DataFrame = confusers([c], {'cell': dataclasses.replace(places['cell'], tissue=tissue)}, 'realistic', ('syn|m|a',))
+    thin: pd.DataFrame = confusers([c], {'cell': dataclasses.replace(places['cell'], tissue=tissue)}, 'realistic', ('syn|m|a',), unread)
     ck.ok(set(thin['qid']) == {qids[0], qids[2], qids[4]}, 'confusers: no query below EXAMPLE_MIN_TISSUE is an example, one at it is')
     ck.ok(int(thin.drop_duplicates('outcome')['stratum_n'].sum()) == 3, 'confusers: stratum_n counts the queries that pass the tissue share')
     pl: CellPlaces = places['cell']
@@ -278,13 +285,31 @@ def example_choice(ck: Checks) -> None:
     `outcomes_of` enumerates them."""
     qids: np.ndarray = np.array(['q3', 'q1', 'q5', 'a2', 'a0', 'a5', 'a1', 'a4', 'a3'])
     outcomes: Dict[str, np.ndarray] = {'g': np.array([False] * 3 + [True] * 6), 'l': np.ones(len(qids), dtype=bool)}
-    got: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, qids, 2)
+    got: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, qids, np.full(len(qids), np.nan), 2)
     by: Dict[Tuple[bool, ...], Tuple[int, List[str]]] = {o: (n, [str(qids[i]) for i in drawn]) for o, n, drawn in got}
     oi: int = outcomes_of(2).index((True, True))
     want: List[str] = [f'a{i}' for i in np.random.default_rng([DRAW_SEED, oi]).choice(6, size=DRAWS, replace=False)]
     ck.ok(DRAWS == 4 and by[(True, True)] == (6, want), 'examples: 4 queries a stratum, the seeded draw, numbered as outcomes_of enumerates it')
     ck.ok(by[(False, True)][0] == 3 and sorted(by[(False, True)][1]) == ['q1', 'q3', 'q5'], 'examples: a stratum smaller than DRAWS gives all of it')
     ck.ok([o for o, _, _ in got] == outcomes_of(2), 'examples: every outcome once, as outcomes_of enumerates them')
+
+
+def family_choice(ck: Checks) -> None:
+    """one-finds-the-other: only the queries exactly one row finds are read; those below FAMILY_MIN_KEYPOINTS are left out; the rest come with the most keypoints first,
+    whatever their tissue share."""
+    selection: Selection = SELECTIONS['one-finds-the-other']
+    qids: np.ndarray = np.array(['q0', 'q1', 'q2', 'q3'])
+    hit: np.ndarray = np.array([[True, False], [True, False], [True, False], [True, True]])
+    counts: Dict[int, int] = {0: FAMILY_MIN_KEYPOINTS, 1: FAMILY_MIN_KEYPOINTS - 1, 2: FAMILY_MIN_KEYPOINTS + 50}     # query 3 (both find) has none: reading it raises
+    passed: np.ndarray
+    keypoints: np.ndarray
+    passed, keypoints = selection.qualify(hit, np.zeros(len(qids)), counts.__getitem__)
+    ck.ok(passed.tolist() == [True, False, True, False], 'families: eligible = exactly one finds and at least FAMILY_MIN_KEYPOINTS keypoints, no tissue share asked')
+    outcomes: Dict[str, np.ndarray] = {'g': hit[passed, 0], 'l': hit[passed, 1]}
+    got: List[Tuple[Tuple[bool, ...], int, List[int]]] = stratum_draws(outcomes, qids[passed], keypoints[passed], 2, selection)
+    by: Dict[Tuple[bool, ...], Tuple[int, List[str]]] = {o: (n, [str(qids[passed][i]) for i in drawn]) for o, n, drawn in got}
+    ck.ok(by[(True, False)] == (2, ['q2', 'q0']), 'families: the query below the threshold is not shown, the others from the most keypoints down')
+    ck.ok(by[(False, True)] == (0, []), 'families: a stratum without a query draws none')
 
 
 def offset(ck: Checks) -> None:

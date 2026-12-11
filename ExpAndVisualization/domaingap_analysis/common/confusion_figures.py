@@ -218,15 +218,15 @@ def under_tile(ax: plt.Axes, line: int, text: str, colour: str) -> None:
 @figure(CONFUSERS)
 def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     """How to read it: `confusers<tag>_<recipe>.png`, from the frame rows of its own `select`: a row per chosen query (the outcomes of the strategy, then the draws; an
-    empty outcome is a row that says `none`), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. Strata = hit or miss
+    outcome without a query has no row, and a file without a row is not made), the columns the query tile, the true place and per row id of `spec.rows` its top TOP confusers. Strata = hit or miss
     (centre-aligned rank <= HIT_K) per signal; when the strategy's outcomes are of more than one kind of OUTCOME_KINDS (every signal finds the place: `both`, none does:
     `neither`, otherwise: `one`), each kind has its own file, `confusers<tag>_<recipe>_<kind>.png`. Under each tile: the query `#<index>` (the query's index in its slide); the
     true place a line per signal, in the order of `spec.rows`, `rank <r>` and a check mark (rank <= HIT_K) or a cross; a confuser `rank <r>` and `rot <degrees>`, the turn of the
     query it was scored against. The signal's lines and confusers are in its colour (`ink_of`), named in the legend under the figure. A candidate scored against the query turned
     k times is shown turned back (np.rot90(tile, -k)): in the query's direction. A tile that cannot be read says `does not read`. A confuser within the set's `same_place`
     of a higher one is skipped (distinct places). The slide, the way the query was chosen, the stratum, z, rank, label and turns of each tile, the strategy's rule and the counts
-    that qualify are printed in the log. More rows than a page holds go to further pages, `..._p2.png` ... Returns the path of the first page saved (`out` when nothing is
-    drawn)."""
+    that qualify (0 for an outcome without a query) are printed in the log. More rows than a page holds go to further pages, `..._p2.png` ... Returns the path of the first
+    page saved (`out` when nothing is drawn: no row id, or no outcome has a query)."""
     from ExpAndVisualization.core.contract import TILE                                                     # noqa: PLC0415
     from ExpAndVisualization.core.evalsets.context import QueryContext, load_geometry, read_tiles  # noqa: PLC0415  (datasets needs locascope)
     from ExpAndVisualization.core.evalsets.queries import tile_queries                                      # noqa: PLC0415
@@ -237,37 +237,42 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     rids: Tuple[str, ...] = spec.rows
     selection: Selection = SELECTIONS[spec.select]
     data: pd.DataFrame = frame[(frame['recipe'] == spec.recipe) & frame['row'].isin(rids) & (frame['select'] == spec.select)]
-    if not len(data):
-        print(f'{CONFUSERS} [{spec.recipe}]: no drawn example of the rows {rids}; no figure', flush=True)
+    if not rids:
+        print(f'{CONFUSERS} [{spec.recipe}]: no row id; no figure', flush=True)
         return out
     sources: Set[str] = {row_parts(r)[2] for r in rids}
     if len(sources) != 1:
         raise ValueError(f'{CONFUSERS}: the rows must share one query source, got {sorted(sources)}')
     source: str = next(iter(sources))
     features: List[str] = [row_parts(r)[0] for r in rids]
-    es: EvalSet = EvalSet.load(EVALSET_ROOT / str(data['evalset'].iloc[0]))
     n_cols: int = 2 + len(rids) * TOP
     blank: np.ndarray = np.full((TILE, TILE, 3), UNREAD_GREY, dtype=np.uint8)
     sub: pd.DataFrame = data
     base: str = f'{CONFUSERS}{spec.tag}_{spec.recipe}'
     outcomes: List[Tuple[bool, ...]] = selection.outcomes(len(rids))
     kinds: List[str] = [next(kind for kind, holds in OUTCOME_KINDS if holds(o)) for o in outcomes]
-    files: Dict[str, List[Tuple[str, Optional[int]]]] = {}      # file stem -> its rows (outcome, draw); draw None: the outcome has no query
+    files: Dict[str, List[Tuple[str, int]]] = {}                # file stem -> its rows (outcome, draw)
     counts: Dict[str, int] = {}                                 # outcome label -> how many queries qualify
     outcome: Tuple[bool, ...]
     kind: str
     for outcome, kind in zip(outcomes, kinds):
         name: str = outcome_label(features, outcome)
         draws: List[int] = sorted(int(d) for d in sub.loc[sub['outcome'] == name, 'draw'].unique())
-        files.setdefault(f'{base}_{kind}' if len(set(kinds)) > 1 else base, []).extend([(name, d) for d in draws] if draws else [(name, None)])
+        if draws:
+            files.setdefault(f'{base}_{kind}' if len(set(kinds)) > 1 else base, []).extend((name, d) for d in draws)
         counts[name] = int(sub.loc[sub['outcome'] == name, 'stratum_n'].iloc[0]) if draws else 0
-    page.log_values(base, {'source': source, 'rule': selection.rule(features).strip(), 'qualifying': counts,
-                           'same_place_px': f'{float(es.config["same_place"]) * TILE:g}'})
+    said: Dict[str, object] = {'source': source, 'rule': selection.rule(features).strip(), 'qualifying': counts}
+    if not files:
+        page.log_values(base, said)
+        print(f'{CONFUSERS} [{spec.recipe}]: no drawn example of the rows {rids}; no figure', flush=True)
+        return out
+    es: EvalSet = EvalSet.load(EVALSET_ROOT / str(data['evalset'].iloc[0]))
+    page.log_values(base, {**said, 'same_place_px': f'{float(es.config["same_place"]) * TILE:g}'})
     panel_in: float = (page.WIDTHS['full'] - 2.0 * EDGE_IN - (n_cols - 1) * GAP_IN) / n_cols
     row_in: float = panel_in + FOOT_IN + ROW_GAP_IN
-    pages: List[Tuple[str, Path, List[Tuple[str, Optional[int]]]]] = []     # (file stem, the page's path stem, its rows)
+    pages: List[Tuple[str, Path, List[Tuple[str, int]]]] = []     # (file stem, the page's path stem, its rows)
     file_stem: str
-    lines: List[Tuple[str, Optional[int]]]
+    lines: List[Tuple[str, int]]
     for file_stem, lines in files.items():
         slices: List[range] = page.page_slices(len(lines), row_in, 2.0 * EDGE_IN + LEGEND_BAND_IN)
         pages += [(file_stem, path, [lines[i] for i in rng]) for path, rng in zip(page.page_stems(out / file_stem, len(slices)), slices)]
@@ -275,7 +280,7 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
     first: Optional[Path] = None
     stem: str
     page_path: Path
-    chunk: List[Tuple[str, Optional[int]]]
+    chunk: List[Tuple[str, int]]
     for stem, page_path, chunk in pages:
         grid: PictureGrid = picture_grid('full', [[1] * n_cols for _ in chunk], [[''] * n_cols for _ in chunk], [FOOT_IN] * len(chunk), legend_in=LEGEND_BAND_IN)
         ax: plt.Axes
@@ -284,12 +289,8 @@ def confusers_figure(frame: pd.DataFrame, spec: FigureSpec, out: Path) -> Path:
             ax.set_yticks([])
             ax.axis('off')
         li: int
-        draw: Optional[int]
+        draw: int
         for li, (name, draw) in enumerate(chunk):
-            if draw is None:
-                grid.axes[li][0].text(0.0, 0.5, 'none', transform=grid.axes[li][0].transAxes, ha='left', va='center', color=INK)
-                page.log_values(stem, {'outcome': name, 'rows': 'none'})
-                continue
             got: pd.DataFrame = sub[(sub['outcome'] == name) & (sub['draw'] == draw)]
             qid: str = str(got['qid'].iloc[0])
             q: pd.Series = es.queries[es.queries['qid'].astype(str) == qid].iloc[0]

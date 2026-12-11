@@ -234,8 +234,8 @@ CLAIMS['confusion'] = (
     'confusers above the rank-100 line that both signals share, by weight (top_overlap); real photos: it describes, it does not select the signals. '
     'A second examples figure (`confusers_families`) shows the two families of the xP2 target, the phase family '
     '`sig:lp-8+24` and the intensity family `phase:cofig-tw1-8` (bp1-8-wimg), on photo:raw, realistic: only the strata where one finds the place (centre-aligned rank <= 100) and '
-    'the other does not, 4 photos each (all when fewer) by a seeded draw (seed 20261205) among those that qualify (tissue share at least 0.8, as above), the count that '
-    'qualifies printed in the log, the top 3 distinct confusers of each signal as above. '
+    'the other does not, the 4 photos (all when fewer) whose scan tile at the true place has the most SIFT keypoints among those with at least 30, so that no example is '
+    'almost blank, the count that qualifies printed in the log, the top 3 distinct confusers of each signal as above. '
     'Descriptive. Report only, from the existing score files.')
 
 #: the signals of the C4 families examples figure: the phase family, then the intensity family; the selection strategy of `core.card.confusion.SELECTIONS` it draws by
@@ -310,7 +310,7 @@ CLAIMS['xc_r100'] = (CONTEXT_XC + ' XC3 lists R@100_lattice of each signal at on
                      '(photo:raw, realistic: the conclusion), with the paired tables of lp-8+24 against each other signal.')
 CLAIMS['xc_confusion'] = (CONTEXT_XC + ' XC4 draws, per signal of XC3, the scores of the true place against those of the confusers (score_dist), the pairs of signals (pairs: lp-bp1-8-wimg, lp-pc, '
                           'lp-uni2, bp1-8-wimg-grey; the counts are weighted, a place 1) and the examples where one of lp and bp1-8-wimg finds the place and the other does not '
-                          '(confusers_families: 4 a stratum, the seeded rule of C4, tissue share at least 0.8). Report only.')
+                          '(confusers_families: 4 a stratum, the keypoint rule of C4). Report only.')
 CLAIMS['xc_offset'] = (CONTEXT_XC + ' XC5 draws the z and R@100 of the true place against the offset of its centre, for the same domain (wsi:raw), photo:H and photo:raw, on the signals of C5 '
                        '(the kept signals, uni2 and the counter-example poc-4-48). Report only.')
 

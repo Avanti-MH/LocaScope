@@ -35,7 +35,7 @@ class FigureSpec:
     evalset: str = ''                    # draw the score files of this evaluation set (read by the report, with `features`) instead of the experiment's own frame; empty: the experiment's
     features: Tuple[str, ...] = ()       # with `evalset`: the feature specs whose score files are read
     tag: str = ''                        # added to the file name of scatter_e30 / shift / confusers, so two specs of one figure kind do not write one file
-    select: str = ''                     # confusers: the SELECTIONS key (`core.card.confusion`) of the strata and the way the examples are chosen; '' = the grey-vs-lp rule
+    select: str = ''                     # confusers: the SELECTIONS key (`core.card.confusion`) of the strata and the way the examples are chosen; '' = every stratum
     marked: Tuple[str, ...] = ()         # the feature specs that share a property the figure names: arms_by_source grid draws their cell title in MARK_INK, z_plane their marker filled (the others hollow)
     pairs: Tuple[Tuple[str, str], ...] = ()      # gain_by_domain: a row of panels per (WinViT scorer spec, slidewin scorer spec) of one feature
     ylim: Tuple[float, ...] = ()         # gain_by_domain: the y range (low, high) of every panel, so two analyses can pin one range; empty: the data's own, shared by the panels
